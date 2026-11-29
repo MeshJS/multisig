@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, Clock, Network } from "lucide-react";
 
 import { Reveal } from "@/components/ui/reveal";
+import { scrollableRegion } from "@/components/common/scrollable-blocks";
 import {
   Table,
   TableBody,
@@ -349,7 +350,12 @@ export function PageRoadmap() {
               </p>
             </div>
             <div className="overflow-x-auto rounded-xl border border-border bg-card/40">
-              <Table>
+              {/* Four text columns overflow a phone screen and nothing in the
+                  rows takes focus, so the scroller itself has to. */}
+              <Table
+                containerProps={scrollableRegion()}
+                aria-label="Capabilities that landed ahead of schedule"
+              >
                 <TableHeader>
                   <TableRow>
                     <TableHead>Capability</TableHead>

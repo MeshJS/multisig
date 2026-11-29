@@ -254,28 +254,30 @@ export default function VaultBrowser({ view }: { view: VaultTrustView }) {
                 <div className="mb-1.5 text-xs text-muted-foreground">
                   Withheld — hash only
                 </div>
+                {/* Plain muted-foreground, not a /50–/70 tint: at 11px the
+                    tints fell to 4.3:1 on the dark card, under WCAG AA. */}
                 <div className="space-y-1">
                   {disclosure.withheld.slice(0, 8).map((id) => (
                     <div
                       key={id}
-                      className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground/70"
+                      className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground"
                     >
                       <span className="h-1 w-1 rounded-full bg-muted-foreground/40" />
                       {short(byId.get(id)?.hash ?? "")}
                     </div>
                   ))}
                   {disclosure.withheld.length > 8 && (
-                    <div className="font-mono text-[11px] text-muted-foreground/50">
+                    <div className="font-mono text-[11px] text-muted-foreground">
                       +{disclosure.withheld.length - 8} more
                     </div>
                   )}
                   {disclosure.withheld.length === 0 && (
-                    <div className="text-[11px] text-muted-foreground/60">
+                    <div className="text-[11px] text-muted-foreground">
                       Nothing withheld.
                     </div>
                   )}
                 </div>
-                <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground/70">
+                <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
                   A verifier receives the path, these hashes, and the signed
                   root — then re-hashes upward. Titles never leave.
                 </p>

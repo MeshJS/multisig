@@ -2,6 +2,7 @@ import type { GetServerSideProps } from "next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { scrollableMarkdownBlocks } from "@/components/common/scrollable-blocks";
 import { buildBotSetupGuide } from "@/lib/botSetupGuide";
 
 // Match the blog's Markdown styling; this project has no typography plugin.
@@ -40,7 +41,12 @@ export default function BotSetupPage({ markdown }: Props) {
         </a>
       </div>
       <article className={GUIDE_STYLES}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={scrollableMarkdownBlocks}
+        >
+          {markdown}
+        </ReactMarkdown>
       </article>
     </main>
   );

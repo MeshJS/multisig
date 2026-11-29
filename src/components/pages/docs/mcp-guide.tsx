@@ -3,6 +3,7 @@ import CardUI from "@/components/ui/card-content";
 import { MCP_TOOL_SUMMARIES } from "@/data/mcp-tools";
 import { MCP_SCOPES } from "@/lib/mcp/scopes";
 import { SITE_URL } from "@/lib/seo";
+import { scrollableRegion } from "@/components/common/scrollable-blocks";
 const MCP_ENDPOINT = SITE_URL + "/api/mcp";
 export default function McpGuide() {
   return (
@@ -56,7 +57,9 @@ export default function McpGuide() {
                   <p className="font-medium text-foreground">
                     In a client that reads a config file
                   </p>
-                  <pre className="mt-1 overflow-x-auto rounded bg-muted p-3">
+                  <pre
+                    {...scrollableRegion("mt-1 overflow-x-auto rounded bg-muted p-3")}
+                  >
                     {`{
   "mcpServers": {
     "mesh-multisig": {
@@ -68,7 +71,7 @@ export default function McpGuide() {
                   </pre>
                   <p className="mt-1 text-muted-foreground">
                     Or from a terminal:{" "}
-                    <code className="rounded bg-muted px-1">
+                    <code className="rounded bg-muted px-1 text-foreground">
                       claude mcp add --transport http mesh-multisig{" "}
                       {MCP_ENDPOINT}
                     </code>
@@ -162,7 +165,7 @@ export default function McpGuide() {
                           key={t.name}
                           className="text-xs text-muted-foreground"
                         >
-                          <code className="rounded bg-muted px-1">
+                          <code className="rounded bg-muted px-1 text-foreground">
                             {t.name}
                           </code>{" "}
                           — {t.blurb}

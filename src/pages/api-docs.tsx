@@ -141,14 +141,14 @@ export default function ApiDocs() {
               connect a wallet and use{" "}
               <span className="font-medium text-foreground">Generate Token</span>{" "}
               (bottom-right), or call{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
                 POST /api/v1/botAuth
               </code>{" "}
               for bots.
             </li>
             <li>
               <span className="font-medium text-foreground">Authorize:</span> send{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
                 Authorization: Bearer &lt;token&gt;
               </code>{" "}
               on each request.
@@ -156,7 +156,7 @@ export default function ApiDocs() {
             <li>
               <span className="font-medium text-foreground">Machine spec:</span>{" "}
               fetch the OpenAPI JSON at{" "}
-              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+              <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
                 GET /api/swagger
               </code>
               .

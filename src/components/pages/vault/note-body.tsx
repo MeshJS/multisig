@@ -1,6 +1,8 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { scrollableMarkdownBlocks } from "@/components/common/scrollable-blocks";
+
 /**
  * Renders a vault note the way Obsidian does: as prose, with `[[wikilinks]]`
  * inline and clickable rather than left as source.
@@ -67,6 +69,7 @@ export default function NoteBody({
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
+          ...scrollableMarkdownBlocks,
           a: ({ href, children, ...rest }) => {
             if (!href?.startsWith(HREF_PREFIX)) {
               return (
