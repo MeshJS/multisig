@@ -5,7 +5,7 @@ import { ArrowLeft, Download } from "lucide-react";
 import type { BlogPost } from "@/lib/blog";
 import { Reveal } from "@/components/ui/reveal";
 import { Separator } from "@/components/ui/separator";
-import { scrollableMarkdownBlocks } from "@/components/common/scrollable-blocks";
+import { scrollableMarkdownCode } from "@/components/common/scrollable-blocks";
 import { Button } from "@/components/ui/button";
 import { formatDate } from "@/components/pages/blog";
 
@@ -64,7 +64,7 @@ export default function PageBlogPost({ post }: { post: BlogPost }) {
           <div className={PROSE}>
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
-              components={scrollableMarkdownBlocks}
+              components={scrollableMarkdownCode}
             >
               {content}
             </ReactMarkdown>

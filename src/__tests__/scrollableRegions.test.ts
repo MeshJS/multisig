@@ -4,7 +4,11 @@ import ReactDOMServer from "react-dom/server";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
-import { scrollableMarkdownBlocks } from "@/components/common/scrollable-blocks";
+import {
+  scrollableMarkdownBlocks,
+  scrollableMarkdownCode,
+  scrollableRegion,
+} from "@/components/common/scrollable-blocks";
 import McpGuide from "@/components/pages/docs/mcp-guide";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { buildBotSetupGuide } from "@/lib/botSetupGuide";
@@ -30,7 +34,7 @@ const expectScrollable = (tag: string) => {
   expect(tag).toContain("focus-visible:ring-2");
 };
 
-describe("markdown code blocks and tables (/bot-setup, /blog/[slug], /vault)", () => {
+describe("markdown code blocks and scrolling tables (/bot-setup)", () => {
   const html = render(
     React.createElement(
       ReactMarkdown,
@@ -58,6 +62,34 @@ describe("markdown code blocks and tables (/bot-setup, /blog/[slug], /vault)", (
       ),
     );
     expect(inline).not.toContain("tabindex");
+  });
+});
+
+describe("markdown where tables do not scroll (/blog/[slug], /vault)", () => {
+  const html = render(
+    React.createElement(
+      ReactMarkdown,
+      { remarkPlugins: [remarkGfm], components: scrollableMarkdownCode },
+      "```\ncode\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+    ),
+  );
+
+  it("makes the code block a Tab stop", () => {
+    openingTags(html, "pre").forEach(expectScrollable);
+  });
+
+  it("adds no Tab stop to a table that never scrolls", () => {
+    expect(openingTags(html, "table")).toEqual(["<table>"]);
+  });
+});
+
+describe("scrollableRegion", () => {
+  it("lets the caller recolour the ring for a dark surface", () => {
+    // The landing page's config sample sits on a zinc-950 card, where the
+    // default near-black ring would be invisible in light mode.
+    const { className } = scrollableRegion("focus-visible:ring-zinc-400");
+    expect(className).toContain("focus-visible:ring-zinc-400");
+    expect(className).not.toContain("focus-visible:ring-ring");
   });
 });
 

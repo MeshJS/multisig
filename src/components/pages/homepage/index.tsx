@@ -393,7 +393,9 @@ export function PageHomepage() {
                   </div>
                   <pre
                     {...scrollableRegion(
-                      "mt-2 overflow-x-auto leading-relaxed text-zinc-300",
+                      // The card is zinc-950 in both themes; the default ring
+                      // is near-black in light mode and would not show.
+                      "mt-2 overflow-x-auto leading-relaxed text-zinc-300 focus-visible:ring-zinc-400",
                     )}
                   >
 {`{

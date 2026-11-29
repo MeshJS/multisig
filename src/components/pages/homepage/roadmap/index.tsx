@@ -349,41 +349,43 @@ export function PageRoadmap() {
                 absorb new work.
               </p>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-border bg-card/40">
-              {/* Four text columns overflow a phone screen and nothing in the
-                  rows takes focus, so the scroller itself has to. */}
-              <Table
-                containerProps={scrollableRegion()}
-                aria-label="Capabilities that landed ahead of schedule"
-              >
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Capability</TableHead>
-                    <TableHead>Planned</TableHead>
-                    <TableHead>Delivered</TableHead>
-                    <TableHead>Effect on the plan</TableHead>
+            {/* Four text columns overflow a phone screen and nothing in the
+                rows takes focus, so the scroller itself has to. The frame
+                lives on that scroller rather than on an outer overflow-x-auto
+                div, which would clip the focus ring. */}
+            <Table
+              containerProps={scrollableRegion(
+                "rounded-xl border border-border bg-card/40",
+              )}
+              aria-label="Capabilities that landed ahead of schedule"
+            >
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Capability</TableHead>
+                  <TableHead>Planned</TableHead>
+                  <TableHead>Delivered</TableHead>
+                  <TableHead>Effect on the plan</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {AHEAD_OF_SCHEDULE.map((r) => (
+                  <TableRow key={r.capability}>
+                    <TableCell className="font-medium">
+                      {r.capability}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+                      {r.planned}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+                      {r.delivered}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {r.effect}
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {AHEAD_OF_SCHEDULE.map((r) => (
-                    <TableRow key={r.capability}>
-                      <TableCell className="font-medium">
-                        {r.capability}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-                        {r.planned}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-                        {r.delivered}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {r.effect}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                ))}
+              </TableBody>
+            </Table>
           </section>
 
           {/* delivered inventory */}
