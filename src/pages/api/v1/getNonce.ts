@@ -3,7 +3,12 @@ import { randomBytes } from "crypto";
 import { db } from "@/server/db";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit } from "@/lib/security/requestGuards";
-import { normalizeAddressToBech32 } from "@/utils/addressCompatibility";
+import {
+  isCardanoBech32Address,
+  normalizeAddressToBech32,
+} from "@/utils/addressCompatibility";
+
+const MAX_ADDRESS_LENGTH = 256;
 
 export default async function handler(
   req: NextApiRequest,
@@ -24,14 +29,26 @@ export default async function handler(
   if (req.method === "GET") {
     try {
       const { address: rawAddress } = req.query;
-      if (typeof rawAddress !== "string") {
-        console.error("[getNonce] Invalid address param:", rawAddress);
+      // The length cap only bounds the work below: the longest Cardano
+      // address is well under 256 characters in either bech32 or hex form.
+      if (typeof rawAddress !== "string" || rawAddress.length > MAX_ADDRESS_LENGTH) {
         return res.status(400).json({ error: "Invalid address" });
       }
       // Store the nonce under the bech32 form. authSigner and wallet-session
       // both normalize hex CIP-30 addresses before looking the nonce up, so a
       // nonce keyed by the raw hex would never be found.
       const address = normalizeAddressToBech32(rawAddress);
+
+      // Only canonical Cardano addresses get a row. This endpoint is
+      // unauthenticated, and the Nonce table is keyed by a free-form string it
+      // shares with the wallet-export flow ("export:{walletId}:{address}").
+      // Without this check a caller could create rows under arbitrary keys —
+      // including rotating a pending export nonce out from under the signer
+      // who is mid-way through signing it. Volume of well-formed addresses is
+      // still bounded only by the rate limit above.
+      if (!isCardanoBech32Address(address)) {
+        return res.status(400).json({ error: "Invalid address" });
+      }
 
       // Log whether the address has a corresponding user, but don't block nonce issuance.
       // This allows first-time wallet connections to authorize via nonce signing.
