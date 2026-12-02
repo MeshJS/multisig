@@ -194,6 +194,14 @@ export const routeSeo: Record<string, RouteSeo> = {
     title: "Your Profile",
     noindex: true,
   },
+  // Error pages render at whatever URL failed, so without these they went out
+  // as the homepage: its title, "index, follow", and a canonical pointing at the
+  // broken URL. Search engines drop 404/500 responses anyway, but social
+  // scrapers and link previews read the head regardless of status. The static
+  // 404 is built once, so its canonical is /404 for every unknown URL.
+  "/404": { title: "Page Not Found", noindex: true },
+  "/500": { title: "Something Went Wrong", noindex: true },
+  "/_error": { title: "Something Went Wrong", noindex: true },
 };
 
 /**
