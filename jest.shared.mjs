@@ -40,6 +40,8 @@ export const ESM_TESTS = [
   'og',
   'pendingTransactions',
   'reviewSignersCardKey',
+  // react-markdown and remark-gfm are ESM-only.
+  'scrollableRegions',
   'signing',
   'signTransaction',
   // next/og is an ESM bundle (import.meta.url for its WASM and font); the

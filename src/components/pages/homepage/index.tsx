@@ -34,6 +34,7 @@ import {
 // the tool registry it describes.
 
 import { SITE_URL } from "@/lib/seo";
+import { scrollableRegion } from "@/components/common/scrollable-blocks";
 
 /**
  * The endpoint a user pastes into their client.
@@ -390,7 +391,13 @@ export function PageHomepage() {
                   <div className="mt-4 border-t border-zinc-800 pt-3 text-[11px] uppercase tracking-wide text-zinc-500">
                     Any MCP client
                   </div>
-                  <pre className="mt-2 overflow-x-auto leading-relaxed text-zinc-300">
+                  <pre
+                    {...scrollableRegion(
+                      // The card is zinc-950 in both themes; the default ring
+                      // is near-black in light mode and would not show.
+                      "mt-2 overflow-x-auto leading-relaxed text-zinc-300 focus-visible:ring-zinc-400",
+                    )}
+                  >
 {`{
   "mcpServers": {
     "mesh-multisig": {
