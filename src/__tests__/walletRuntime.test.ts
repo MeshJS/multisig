@@ -67,7 +67,9 @@ describe("wallet runtime policy", () => {
     // budget, and a page that starts importing the Cardano stack would pass.
     const pages = budget.pages as Record<string, number>;
     for (const route of LIGHT_ROUTES) {
-      if (["/404", "/500", "/_error"].includes(route)) continue;
+      // /500 and /_error are both served by _error, which has no manifest
+      // entry of its own to budget. /404 is a real page since pages/404.tsx.
+      if (["/500", "/_error"].includes(route)) continue;
       expect(pages[route]).toBeLessThanOrEqual(500);
     }
   });
