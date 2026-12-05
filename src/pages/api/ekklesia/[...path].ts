@@ -1,8 +1,12 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { env } from "@/env";
 import {
+  EKKLESIA_UPSTREAM_TIMEOUT_MS,
+  EkklesiaResponseTooLargeError,
+  MAX_EKKLESIA_RESPONSE_BYTES,
   MAX_EKKLESIA_SET_COOKIES,
   buildUpstreamUrl,
+  readTextCapped,
   rewriteSetCookie,
   upstreamCookieHeader,
 } from "@/lib/ekklesia/proxy";
@@ -67,12 +71,21 @@ export default async function handler(
 
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
 
+  const controller = new AbortController();
+  // The deadline covers the body too: clearing it once headers arrive would
+  // let an upstream that trickles its body hold the function open anyway.
+  const timer = setTimeout(() => controller.abort(), EKKLESIA_UPSTREAM_TIMEOUT_MS);
   try {
     const upstream = await fetch(url.toString(), {
       method: req.method,
       headers,
       body: hasBody ? JSON.stringify(req.body ?? {}) : undefined,
+      signal: controller.signal,
     });
+
+    // Read the body before touching our response, so a failed read answers
+    // with a clean 502/504 and never with Ekklesia's cookies already attached.
+    const text = await readTextCapped(upstream, MAX_EKKLESIA_RESPONSE_BYTES);
 
     // Pass Ekklesia's Set-Cookie (the session JWT) to the browser, namespaced
     // and scoped to this proxy so it can neither shadow nor read our cookies.
@@ -82,16 +95,22 @@ export default async function handler(
       .filter((c): c is string => c !== null);
     if (setCookie.length > 0) res.setHeader("Set-Cookie", setCookie);
 
-    const text = await upstream.text();
     res.status(upstream.status);
     const contentType = upstream.headers.get("content-type");
     if (contentType) res.setHeader("Content-Type", contentType);
     res.send(text);
   } catch (error) {
+    // The cause stays in our logs. It used to be echoed to the caller, which
+    // told anyone probing the route about our network path to Ekklesia.
     console.error("Ekklesia proxy error:", error);
-    res.status(502).json({
-      error: "Ekklesia proxy failed",
-      details: error instanceof Error ? error.message : String(error),
-    });
+    if (controller.signal.aborted) {
+      res.status(504).json({ error: "Ekklesia did not respond in time" });
+    } else if (error instanceof EkklesiaResponseTooLargeError) {
+      res.status(502).json({ error: "Ekklesia response too large" });
+    } else {
+      res.status(502).json({ error: "Ekklesia proxy failed" });
+    }
+  } finally {
+    clearTimeout(timer);
   }
 }
