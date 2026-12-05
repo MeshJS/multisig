@@ -38,6 +38,35 @@ const assertWalletAccess = async (ctx: AuthCtx, walletId: string) => {
   return wallet;
 };
 
+/**
+ * Loads a ballot and authorizes the caller against its wallet before anything
+ * else about the ballot is looked at. Index checks used to run first, so a
+ * caller with no access to the wallet could tell a ballot's length from
+ * "Invalid ... index" versus FORBIDDEN; and a missing ballot threw a bare
+ * Error, which tRPC reports as a 500 instead of a 404.
+ */
+const loadAuthorizedBallot = async (ctx: AuthCtx, ballotId: string) => {
+  const ballot = await ctx.db.ballot.findUnique({ where: { id: ballotId } });
+  if (!ballot) {
+    throw new TRPCError({ code: "NOT_FOUND", message: "Ballot not found" });
+  }
+  await assertWalletAccess(ctx, ballot.walletId);
+  return ballot;
+};
+
+/**
+ * Positions are array indices. A negative or fractional number would not fail
+ * a length check — it would write a stray "-1" / "1.5" property that Prisma
+ * drops, so the call reported success and changed nothing.
+ */
+const ballotIndex = z.number().int().nonnegative();
+
+const assertIndexInRange = (index: number, length: number) => {
+  if (index >= length) {
+    throw new TRPCError({ code: "BAD_REQUEST", message: "Invalid proposal index" });
+  }
+};
+
 type BallotArrays = {
   items: string[];
   itemDescriptions: string[];
@@ -107,11 +136,7 @@ export const ballotRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const ballot = await ctx.db.ballot.findUnique({ where: { id: input.ballotId } });
-      if (!ballot) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Ballot not found" });
-      }
-      await assertWalletAccess(ctx, ballot.walletId);
+      const ballot = await loadAuthorizedBallot(ctx, input.ballotId);
       const existingAligned = alignBallotArrays(ballot);
       const aligned = alignBallotArrays(
         {
@@ -145,11 +170,7 @@ export const ballotRouter = createTRPCRouter({
   delete: protectedProcedure
     .input(z.object({ ballotId: z.string() }))
     .mutation(async ({ ctx, input }) => {
-      const ballot = await ctx.db.ballot.findUnique({ where: { id: input.ballotId } });
-      if (!ballot) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Ballot not found" });
-      }
-      await assertWalletAccess(ctx, ballot.walletId);
+      await loadAuthorizedBallot(ctx, input.ballotId);
       return ctx.db.ballot.delete({
         where: {
           id: input.ballotId,
@@ -184,17 +205,13 @@ export const ballotRouter = createTRPCRouter({
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      // Find the ballot
-      const ballot = await ctx.db.ballot.findUnique({
-        where: { id: input.ballotId },
-      });
-      if (!ballot) {
-        throw new Error("Ballot not found");
-      }
-      await assertWalletAccess(ctx, ballot.walletId);
+      const ballot = await loadAuthorizedBallot(ctx, input.ballotId);
       // Check if proposal already exists to prevent duplicates
       if (Array.isArray(ballot.items) && ballot.items.includes(input.item)) {
-        throw new Error("Proposal already exists in this ballot");
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: "Proposal already exists in this ballot",
+        });
       }
       const aligned = alignBallotArrays(ballot);
       const updatedItems = [...aligned.items, input.item];
@@ -221,24 +238,20 @@ export const ballotRouter = createTRPCRouter({
         } as any,
       });
     }),
-      removeProposalFromBallot: protectedProcedure
+
+  removeProposalFromBallot: protectedProcedure
     .input(
       z.object({
         ballotId: z.string(),
-        index: z.number(),
+        index: ballotIndex,
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      // Find the ballot
-      const ballot = await ctx.db.ballot.findUnique({
-        where: { id: input.ballotId },
-      });
-      if (!ballot) {
-        throw new Error("Ballot not found");
-      }
-      await assertWalletAccess(ctx, ballot.walletId);
-      // Remove the item at the given index from all arrays
+      const ballot = await loadAuthorizedBallot(ctx, input.ballotId);
+      // Remove the item at the given index from all arrays. An index past the
+      // end used to filter nothing and still report success.
       const aligned = alignBallotArrays(ballot);
+      assertIndexInRange(input.index, aligned.items.length);
       const updatedItems = aligned.items.filter((_, i) => i !== input.index);
       const updatedItemDescriptions = aligned.itemDescriptions.filter((_, i) => i !== input.index);
       const updatedChoices = aligned.choices.filter((_, i) => i !== input.index);
@@ -262,19 +275,14 @@ export const ballotRouter = createTRPCRouter({
     .input(
       z.object({
         ballotId: z.string(),
-        index: z.number(),
+        index: ballotIndex,
         choice: z.string(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const ballot = await ctx.db.ballot.findUnique({
-        where: { id: input.ballotId },
-      });
-      if (!ballot) throw new Error("Ballot not found");
+      const ballot = await loadAuthorizedBallot(ctx, input.ballotId);
       const aligned = alignBallotArrays(ballot);
-      if (!Array.isArray(aligned.choices) || aligned.choices.length <= input.index)
-        throw new Error("Invalid choice index");
-      await assertWalletAccess(ctx, ballot.walletId);
+      assertIndexInRange(input.index, aligned.choices.length);
       const updatedChoices = [...aligned.choices];
       updatedChoices[input.index] = isValidChoice(input.choice) ? input.choice : "Abstain";
       return ctx.db.ballot.update({
@@ -293,20 +301,15 @@ export const ballotRouter = createTRPCRouter({
     .input(
       z.object({
         ballotId: z.string(),
-        index: z.number(),
+        index: ballotIndex,
         anchorUrl: z.string().optional(),
         anchorHash: z.string().optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const ballot = await ctx.db.ballot.findUnique({
-        where: { id: input.ballotId },
-      });
-      if (!ballot) throw new Error("Ballot not found");
+      const ballot = await loadAuthorizedBallot(ctx, input.ballotId);
       const aligned = alignBallotArrays(ballot);
-      if (!Array.isArray(aligned.items) || aligned.items.length <= input.index)
-        throw new Error("Invalid proposal index");
-      await assertWalletAccess(ctx, ballot.walletId);
+      assertIndexInRange(input.index, aligned.items.length);
 
       const updatedAnchorUrls = [...aligned.anchorUrls];
       const updatedAnchorHashes = [...aligned.anchorHashes];
@@ -329,20 +332,14 @@ export const ballotRouter = createTRPCRouter({
     .input(
       z.object({
         ballotId: z.string(),
-        index: z.number(),
+        index: ballotIndex,
         rationaleComment: z.string(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const ballot = await ctx.db.ballot.findUnique({
-        where: { id: input.ballotId },
-      });
-      if (!ballot) throw new Error("Ballot not found");
+      const ballot = await loadAuthorizedBallot(ctx, input.ballotId);
       const aligned = alignBallotArrays(ballot);
-      if (!Array.isArray(aligned.items) || aligned.items.length <= input.index) {
-        throw new Error("Invalid proposal index");
-      }
-      await assertWalletAccess(ctx, ballot.walletId);
+      assertIndexInRange(input.index, aligned.items.length);
 
       const updatedRationaleComments = [...aligned.rationaleComments];
       updatedRationaleComments[input.index] = input.rationaleComment;
