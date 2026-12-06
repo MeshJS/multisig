@@ -21,6 +21,7 @@ jest.mock("@/server/db", () => ({ __esModule: true, db: {} }));
 const drainNotificationOutbox = jest.fn<(...args: unknown[]) => Promise<unknown[]>>();
 jest.mock("@/lib/notifications/worker", () => ({
   __esModule: true,
+  DRAIN_TIME_BUDGET_MS: 40_000,
   drainNotificationOutbox,
 }));
 
@@ -161,5 +162,34 @@ describe("/api/notifications/drain failures", () => {
     expect(res.statusCode).toBe(500);
     expect(res.json).toHaveBeenCalledWith({ error: "Notification outbox drain failed" });
     spy.mockRestore();
+  });
+});
+
+describe("/api/notifications/ballot-deadlines time budget", () => {
+  it("hands the drain only the budget the chain scan left over", async () => {
+    enqueueBallotDeadlineReminders.mockImplementationOnce(async () => {
+      jest.setSystemTime(Date.now() + 15_000);
+      return { remindersEnqueued: 3 };
+    });
+    const res = createMockResponse();
+    await ballotDeadlines(request({ headers: bearer(SECRET) }), res);
+    expect(res.statusCode).toBe(200);
+    expect(drainNotificationOutbox).toHaveBeenCalledWith(expect.anything(), {
+      limit: 100,
+      timeBudgetMs: 25_000,
+    });
+  });
+
+  it("drains nothing when the scan alone used up the budget", async () => {
+    enqueueBallotDeadlineReminders.mockImplementationOnce(async () => {
+      jest.setSystemTime(Date.now() + 45_000);
+      return { remindersEnqueued: 1 };
+    });
+    const res = createMockResponse();
+    await ballotDeadlines(request({ headers: bearer(SECRET) }), res);
+    expect(drainNotificationOutbox).toHaveBeenCalledWith(expect.anything(), {
+      limit: 100,
+      timeBudgetMs: 0,
+    });
   });
 });
