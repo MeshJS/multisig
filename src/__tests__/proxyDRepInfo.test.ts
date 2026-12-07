@@ -141,6 +141,46 @@ describe("proxyDRepInfo API", () => {
     expect(res.json).toHaveBeenCalledWith({ error: "Not authorized for this wallet" });
   });
 
+  it("answers a database failure during authorization with 500, not 403 and the driver's message", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    authorizeProxyReadForV1Mock.mockRejectedValueOnce(
+      new Error("Can't reach database server at `db.internal.example:5432`"),
+    );
+    const res = createMockResponse();
+
+    await handler(infoRequest(), res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+    expect(loadActiveProxyForWalletMock).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it("answers 404 when the wallet has no such active proxy", async () => {
+    (loadActiveProxyForWalletMock as any).mockRejectedValueOnce(
+      Object.assign(new Error("Active proxy not found for this wallet"), { code: "NOT_FOUND" }),
+    );
+    const res = createMockResponse();
+
+    await handler(infoRequest(), res);
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(res.json).toHaveBeenCalledWith({ error: "Active proxy not found for this wallet" });
+  });
+
+  it("answers a database failure during the proxy lookup with 500, not 404", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    (loadActiveProxyForWalletMock as any).mockRejectedValueOnce(new Error("Timed out fetching a new connection from the pool"));
+    const res = createMockResponse();
+
+    await handler(infoRequest(), res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+    expect(global.fetch).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it("rejects stored proxy metadata mismatches", async () => {
     deriveProxyScriptsMock.mockReturnValueOnce({
       authTokenId: "different-policy",

@@ -288,6 +288,33 @@ describe("proxyVote bot API", () => {
     expect(buildProxyVoteTxMock).not.toHaveBeenCalled();
   });
 
+  it("answers a bot whose wallet does not exist with 404, as the other bot routes do", async () => {
+    const { BotAccessError } = await import("@/lib/auth/botAccess");
+    (authorizeWalletSignerForV1TxMock as any).mockRejectedValueOnce(
+      new BotAccessError(404, "Wallet not found"),
+    );
+    const res = createMockResponse();
+    await handler(voteRequest([{ proposalId: `${HASH_A}#0`, voteKind: "Yes" }]), res);
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(res.json).toHaveBeenCalledWith({ error: "Wallet not found" });
+  });
+
+  it("answers a database failure during authorization with 500 and builds nothing", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    (authorizeWalletSignerForV1TxMock as any).mockRejectedValueOnce(
+      new Error("Can't reach database server at `db.internal.example:5432`"),
+    );
+    const res = createMockResponse();
+    await handler(voteRequest([{ proposalId: `${HASH_A}#0`, voteKind: "Yes" }]), res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+    expect(loadActiveProxyForWalletMock).not.toHaveBeenCalled();
+    expect(buildProxyVoteTxMock).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it("rejects a txHash that is not 64 hex characters with 400 instead of failing in the builder", async () => {
     const res = createMockResponse();
     await handler(voteRequest([{ proposalId: "deadbeef#0", voteKind: "Yes" }]), res);

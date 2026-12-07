@@ -8,7 +8,8 @@ import {
   enforceBodySize,
 } from "@/lib/security/requestGuards";
 import { authorizeWalletSignerForV1Tx } from "@/lib/server/v1WalletAuth";
-import { BotAccessError, botHasScope } from "@/lib/auth/botAccess";
+import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
+import { botHasScope } from "@/lib/auth/botAccess";
 import { buildMultisigWallet, buildWallet, getWalletType } from "@/utils/common";
 import { getTxBuilder } from "@/utils/get-tx-builder";
 import { resolveWalletScriptAddress } from "@/lib/server/walletScriptAddress";
@@ -121,17 +122,8 @@ export default async function handler(
   try {
     await authorizeWalletSignerForV1Tx(payload, walletId, address);
   } catch (err) {
-    if (err instanceof BotAccessError) {
-      // Convention: 404 = unknown wallet, 403 = known but not permitted.
-      return res.status(err.status).json({ error: err.message });
-    }
-    const code = (err as { code?: string }).code;
-    if (code === "INSUFFICIENT_SCOPE") {
-      return res.status(403).json({ error: (err as Error).message });
-    }
-    return res.status(403).json({
-      error: err instanceof Error ? err.message : "Not authorized for this wallet",
-    });
+    const failure = walletAccessErrorResponse(err, "v1/botDRepCertificate");
+    return res.status(failure.status).json(failure.body);
   }
 
   const walletRow = await db.wallet.findUnique({ where: { id: walletId } });
