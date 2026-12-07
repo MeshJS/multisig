@@ -359,7 +359,7 @@ Revised 2026-07-26: the governance metadata fix closed in June, and the bot plat
 | Task | Issues |
 |------|--------|
 | User profiles and contacts — the `Contact` model and profile-image storage already exist; this is the UI and the social layer on top, not a from-scratch build | |
-| **Research bulk payment metadata & Midnight integration** — investigate metadata for current task-board bulk payouts, including Midnight use cases, proof consumers, and a suitable integration approach. Proof of completion: a plan file explaining the proposed metadata and how it would work with Midnight, with feasibility, limitations, and implementation steps. [Scope](vault/features/Bulk%20Payment%20Metadata%20%26%20Midnight%20Research.md). | |
+| **Research bulk payment metadata & Midnight integration — research complete (7 December 2026).** [Plan](docs/bulk-payment-metadata-midnight-plan.md) defines five controlled spending categories, individual and monthly reports for Mesh treasury signers, approval-bound Cardano metadata, a dedicated Midnight Compact contract, independent payment/completeness verification, feasibility, limitations, and implementation/validation steps. Implementation remains future work. [Scope](vault/features/Bulk%20Payment%20Metadata%20%26%20Midnight%20Research.md). | |
 | **Social video creation** — create at least **10 videos**, mixing Mesh Multisig feature demos, onboarding tutorials, and promotional clips, using Remotion in a separate repository. Proof of completion: finished video exports and links to the Remotion source. [Scope](vault/features/Social%20Video%20Creation.md). | |
 
 ---
