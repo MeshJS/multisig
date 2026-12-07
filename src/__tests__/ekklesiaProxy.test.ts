@@ -7,6 +7,8 @@ jest.mock("@/env", () => ({
 
 import handler, { EKKLESIA_PROXY_RATE_LIMIT } from "@/pages/api/ekklesia/[...path]";
 import {
+  EKKLESIA_UPSTREAM_TIMEOUT_MS,
+  MAX_EKKLESIA_RESPONSE_BYTES,
   buildUpstreamUrl,
   rewriteSetCookie,
   upstreamCookieHeader,
@@ -243,5 +245,150 @@ describe("Ekklesia proxy: rate limit", () => {
     }
     expect((await fromIp(ip)).statusCode).toBe(429);
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+// A down or slow Ekklesia must cost us one bounded call, not a function held
+// open until the platform kills it, and its failures must not describe our
+// network to the caller. Each test uses its own IP so the limiter stays out
+// of the way.
+describe("Ekklesia proxy: upstream deadline, size cap and error bodies", () => {
+  const callFrom = (ip: string, req: Partial<NextApiRequest> = {}) =>
+    call({
+      query: { path: ["v1", "ballots"] },
+      headers: { "x-forwarded-for": ip },
+      ...req,
+    });
+
+  /** A fetch that never answers until the proxy aborts it. */
+  function hangUntilAborted() {
+    fetchMock.mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("This operation was aborted", "AbortError")),
+          );
+        }),
+    );
+  }
+
+  beforeEach(() => {
+    // The handler logs every upstream failure; keep the test output readable.
+    jest.spyOn(console, "error").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("clears its deadline once upstream has answered", async () => {
+    jest.useFakeTimers();
+    fetchMock.mockResolvedValue(new Response("{}", { status: 200 }));
+    const res = await callFrom("198.51.100.36");
+    expect(res.statusCode).toBe(200);
+    // A leaked timer would abort nothing useful but keep the function alive.
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it("gives upstream a deadline and answers 504 when it is missed", async () => {
+    jest.useFakeTimers();
+    hangUntilAborted();
+
+    const pending = callFrom("198.51.100.30");
+    await jest.advanceTimersByTimeAsync(EKKLESIA_UPSTREAM_TIMEOUT_MS);
+    const res = await pending;
+
+    expect(res.statusCode).toBe(504);
+    expect(res.body).toEqual({ error: "Ekklesia did not respond in time" });
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.signal?.aborted).toBe(true);
+  });
+
+  it("keeps the deadline running while the body streams", async () => {
+    jest.useFakeTimers();
+    fetchMock.mockImplementation(async (_url, init) => {
+      // Headers arrive at once, then the body stalls after its first chunk.
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(new TextEncoder().encode('{"partial":'));
+          init?.signal?.addEventListener("abort", () =>
+            c.error(new DOMException("This operation was aborted", "AbortError")),
+          );
+        },
+      });
+      const headers = new Headers({ "content-type": "application/json" });
+      headers.append("set-cookie", "jwt=abc; Path=/");
+      return new Response(body, { status: 200, headers });
+    });
+
+    const pending = callFrom("198.51.100.31");
+    await jest.advanceTimersByTimeAsync(EKKLESIA_UPSTREAM_TIMEOUT_MS);
+    const res = await pending;
+
+    expect(res.statusCode).toBe(504);
+    // The half-read response must not hand the browser Ekklesia's cookie.
+    expect(res.headers).not.toHaveProperty("set-cookie");
+  });
+
+  it("refuses a body whose declared length is over the cap without reading it", async () => {
+    fetchMock.mockResolvedValue(
+      new Response("{}", {
+        status: 200,
+        headers: { "content-length": String(MAX_EKKLESIA_RESPONSE_BYTES + 1) },
+      }),
+    );
+    const res = await callFrom("198.51.100.32");
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toEqual({ error: "Ekklesia response too large" });
+  });
+
+  it("stops reading an undeclared body once it passes the cap", async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        pulled++;
+        c.enqueue(chunk);
+      },
+    });
+    fetchMock.mockResolvedValue(new Response(body, { status: 200 }));
+
+    const res = await callFrom("198.51.100.33");
+
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toEqual({ error: "Ekklesia response too large" });
+    // Endless upstream, bounded read: one chunk past the 4 MiB cap, plus the
+    // stream's own read-ahead.
+    expect(pulled).toBeLessThanOrEqual(MAX_EKKLESIA_RESPONSE_BYTES / chunk.byteLength + 2);
+  });
+
+  it("relays a body right at the cap, and upstream error statuses as they are", async () => {
+    const atCap = "x".repeat(MAX_EKKLESIA_RESPONSE_BYTES);
+    fetchMock.mockResolvedValueOnce(new Response(atCap, { status: 200 }));
+    const ok = await callFrom("198.51.100.34");
+    expect(ok.statusCode).toBe(200);
+    expect((ok.body as string).length).toBe(MAX_EKKLESIA_RESPONSE_BYTES);
+
+    // The vote flow reads Ekklesia's own 4xx message, so those still pass through.
+    fetchMock.mockResolvedValueOnce(
+      new Response(JSON.stringify({ message: "Ballot closed" }), {
+        status: 409,
+        headers: { "content-type": "application/json" },
+      }),
+    );
+    const conflict = await callFrom("198.51.100.34");
+    expect(conflict.statusCode).toBe(409);
+    expect(conflict.headers["content-type"]).toBe("application/json");
+    expect(conflict.body).toBe(JSON.stringify({ message: "Ballot closed" }));
+  });
+
+  it("answers a network failure with 502 and keeps the cause out of the body", async () => {
+    fetchMock.mockRejectedValue(new TypeError("getaddrinfo ENOTFOUND ekklesia.internal"));
+
+    const res = await callFrom("198.51.100.35");
+
+    expect(res.statusCode).toBe(502);
+    expect(res.body).toEqual({ error: "Ekklesia proxy failed" });
+    expect(JSON.stringify(res.body)).not.toContain("ENOTFOUND");
   });
 });

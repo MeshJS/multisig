@@ -55,12 +55,12 @@ Response:
 {
   "pendingBotId": "cxyz...",
   "claimCode": "base64url_code...",
-  "claimExpiresAt": "ISO-8601 timestamp (10 minutes from now)"
+  "claimExpiresAt": "ISO-8601 timestamp (30 minutes from now)"
 }
 \`\`\`
 
 Persist \`pendingBotId\` and \`claimCode\`. Surface both to the human user so
-they can approve in the UI within 10 minutes.
+they can approve in the UI within 30 minutes.
 
 ### 2. Human claim (in the UI)
 
@@ -84,6 +84,9 @@ Response (one-time only; secret is cleared after pickup):
 \`\`\`
 
 Persist \`botKeyId\` + \`secret\` in your bot config. Never log the secret.
+Collect it promptly: pickup closes 24 hours after the claim deadline and the
+staged secret is then discarded (410 \`pickup_expired\`). A 410
+\`registration_expired\` means nobody claimed the bot in time — register again.
 
 ### 4. Authenticate (exchange secret for JWT)
 

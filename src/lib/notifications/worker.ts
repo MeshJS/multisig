@@ -23,6 +23,20 @@ const RETRY_DELAYS_MS = [
 ];
 const MAX_ATTEMPTS = 5;
 
+// A row is claimed (status "sending") before the provider call and settled
+// after it. If the function dies in between (Vercel maxDuration is 60s, and a
+// drain of 100 rows sends them one after another) the row used to stay
+// "sending" for ever: the queue only picks pending/retrying, so the email was
+// silently lost. Rows left "sending" this long are treated as abandoned and
+// retried. The window is far past any function lifetime, so a send that is
+// still in flight is never taken over.
+export const STALE_SENDING_MS = 10 * 60 * 1000;
+
+// Stop claiming new rows once a drain has run this long, so it finishes inside
+// the 60s function limit instead of being killed mid-send. Unclaimed rows stay
+// queued for the next run.
+export const DRAIN_TIME_BUDGET_MS = 40 * 1000;
+
 function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error(String(error));
 }
@@ -57,17 +71,35 @@ function preferenceFieldFor(delivery: {
   );
 }
 
+// Stable across every attempt of one delivery, so the provider can tell a
+// resend of an email it already accepted from a new one.
+function providerIdempotencyKey(deliveryId: string): string {
+  return `notification-delivery/${deliveryId}`;
+}
+
 export async function drainNotificationOutbox(
   db: PrismaClient,
-  options: { limit?: number } = {},
+  options: { limit?: number; timeBudgetMs?: number } = {},
 ) {
   const limit = Math.max(1, Math.min(options.limit ?? 25, 100));
-  const now = new Date();
+  const timeBudgetMs = options.timeBudgetMs ?? DRAIN_TIME_BUDGET_MS;
+  const startedAt = Date.now();
+  const now = new Date(startedAt);
   const deliveries = await db.notificationDelivery.findMany({
     where: {
-      status: { in: [NOTIFICATION_STATUS_PENDING, NOTIFICATION_STATUS_RETRYING] },
-      nextAttemptAt: { lte: now },
       recipientEmail: { not: null },
+      OR: [
+        {
+          status: {
+            in: [NOTIFICATION_STATUS_PENDING, NOTIFICATION_STATUS_RETRYING],
+          },
+          nextAttemptAt: { lte: now },
+        },
+        {
+          status: NOTIFICATION_STATUS_SENDING,
+          updatedAt: { lte: new Date(startedAt - STALE_SENDING_MS) },
+        },
+      ],
     },
     orderBy: { createdAt: "asc" },
     take: limit,
@@ -94,6 +126,8 @@ export async function drainNotificationOutbox(
   const results = [];
 
   for (const delivery of deliveries) {
+    if (Date.now() - startedAt >= timeBudgetMs) break;
+
     const preferenceField = preferenceFieldFor(delivery);
     if (preferenceField) {
       const setting = settingsByKey.get(
@@ -105,6 +139,7 @@ export async function drainNotificationOutbox(
           where: {
             id: delivery.id,
             status: delivery.status,
+            updatedAt: delivery.updatedAt,
           },
           data: {
             status: skipReason,
@@ -118,10 +153,39 @@ export async function drainNotificationOutbox(
       }
     }
 
+    // An abandoned send already counted its attempt. Once that was the last
+    // one, give up instead of sending a sixth time.
+    if (
+      delivery.status === NOTIFICATION_STATUS_SENDING &&
+      delivery.attempts >= MAX_ATTEMPTS
+    ) {
+      const lastError = "Send did not complete before the worker stopped";
+      const marked = await db.notificationDelivery.updateMany({
+        where: {
+          id: delivery.id,
+          status: delivery.status,
+          updatedAt: delivery.updatedAt,
+        },
+        data: { status: NOTIFICATION_STATUS_FAILED, lastError },
+      });
+      if (marked.count > 0) {
+        results.push({
+          ...delivery,
+          status: NOTIFICATION_STATUS_FAILED,
+          lastError,
+        });
+      }
+      continue;
+    }
+
+    // Matching updatedAt as well as status makes the claim exclusive even for
+    // a reclaimed "sending" row, whose status the claim does not change: a
+    // second drain racing for the same row finds updatedAt moved and backs off.
     const claimed = await db.notificationDelivery.updateMany({
       where: {
         id: delivery.id,
         status: delivery.status,
+        updatedAt: delivery.updatedAt,
       },
       data: {
         status: NOTIFICATION_STATUS_SENDING,
@@ -148,6 +212,7 @@ export async function drainNotificationOutbox(
         subject: delivery.subject,
         html,
         text,
+        idempotencyKey: providerIdempotencyKey(delivery.id),
       });
 
       const updated = await db.notificationDelivery.update({

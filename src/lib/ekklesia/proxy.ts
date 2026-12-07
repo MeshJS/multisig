@@ -111,3 +111,58 @@ export function rewriteSetCookie(setCookie: string): string | null {
     `Path=${EKKLESIA_COOKIE_PATH}`,
   ].join("; ");
 }
+
+/**
+ * One deadline for the whole upstream exchange, headers and body. Without it
+ * a slow or hung Ekklesia held each proxied call open until the platform
+ * killed the function, and every retry from the vote flow stacked another
+ * one. A Hydra session login or ballot submit answers in well under a second
+ * when Ekklesia is healthy, so 15 s only cuts off an upstream that is down.
+ */
+export const EKKLESIA_UPSTREAM_TIMEOUT_MS = 15_000;
+
+/**
+ * The largest upstream body the proxy relays. Vercel refuses to send a
+ * serverless response over 4.5 MB, so a larger body could never reach the
+ * browser — buffering it only cost memory. The biggest real payload (a
+ * ballot with its proposals) is far below this.
+ */
+export const MAX_EKKLESIA_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+export class EkklesiaResponseTooLargeError extends Error {
+  constructor() {
+    super("Ekklesia response exceeds the size limit");
+    this.name = "EkklesiaResponseTooLargeError";
+  }
+}
+
+/**
+ * Read a response body as text, stopping as soon as it passes `maxBytes`.
+ * `response.text()` buffers whatever upstream sends; this cancels the stream
+ * instead, so an oversized body costs at most `maxBytes` of memory. A declared
+ * Content-Length over the cap is refused before any byte is read.
+ */
+export async function readTextCapped(response: Response, maxBytes: number): Promise<string> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new EkklesiaResponseTooLargeError();
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let received = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      throw new EkklesiaResponseTooLargeError();
+    }
+    chunks.push(value);
+  }
+  // TextDecoder, like response.text(), drops a leading BOM; Buffer would keep it.
+  return new TextDecoder().decode(Buffer.concat(chunks, received));
+}

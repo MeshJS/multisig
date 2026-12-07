@@ -29,6 +29,28 @@ export function tryResolveKeyHash(address: string): ResolvedKeyHash | null {
 }
 
 /**
+ * Whether `address` is a well-formed, canonical bech32 Cardano address — a
+ * payment (`addr`/`addr_test`) or reward (`stake`/`stake_test`) address.
+ * CIP-8 sign-in accepts both kinds, so this deliberately does not narrow to
+ * payment addresses.
+ *
+ * The prefix test comes first because other bech32 ids (pool1…, drep1…)
+ * carry valid checksums too. Decoding catches typos and malformed payloads,
+ * but `Address.fromBech32` does not check the prefix against the header
+ * byte: `stake_test1…` wrapping a base-address payload, or `addr1…` wrapping
+ * a testnet header, both decode. Re-encoding and comparing rejects those,
+ * so one address has exactly one accepted spelling.
+ */
+export function isCardanoBech32Address(address: string): boolean {
+  if (!/^(addr|addr_test|stake|stake_test)1/.test(address)) return false;
+  try {
+    return Address.fromBech32(address).toBech32() === address;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * CIP-30 wallets (notably mobile in-app browsers) return addresses from
  * getChangeAddress/getUsedAddresses/getRewardAddresses as hex-encoded CBOR
  * bytes rather than bech32. Bech32-only parsers such as `deserializeAddress`
