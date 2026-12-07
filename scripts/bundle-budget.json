@@ -19,6 +19,7 @@
     "/blog/[slug]": 350,
     "/vault": 400,
     "/bot-setup": 350,
-    "/api-docs": 350
+    "/api-docs": 350,
+    "/404": 350
   }
 }
