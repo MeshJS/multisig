@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createMockResponse, makeApiRequest } from "./apiTestUtils";
 
@@ -58,11 +58,16 @@ type Handler = (req: NextApiRequest, res: NextApiResponse) => Promise<unknown>;
 let sendMessage: Handler;
 let getUser: Handler;
 let lib: typeof import("@/lib/discord/walletNotification");
+let DISCORD_CALL_TIMEOUT_MS: number;
+let DISCORD_DELIVERY_BUDGET_MS: number;
 
 beforeAll(async () => {
   ({ default: sendMessage } = await import("../pages/api/discord/send-message"));
   ({ default: getUser } = await import("../pages/api/discord/get-user"));
   lib = await import("@/lib/discord/walletNotification");
+  ({ DISCORD_CALL_TIMEOUT_MS, DISCORD_DELIVERY_BUDGET_MS } = await import(
+    "@/lib/discord/deliverDms"
+  ));
 });
 
 const WALLET_ID = "cmwalletid0001";
@@ -74,13 +79,14 @@ const STRANGER = "addr_test1_stranger";
 const COSIGNER_DISCORD = "123456789012345678";
 const MY_DISCORD = "223456789012345678";
 const STRANGER_DISCORD = "323456789012345678";
+const DM_CHANNEL = "423456789012345678";
 
-const fetchMock = jest.fn(async (url: unknown, _init?: unknown) => {
+const defaultFetch = async (url: unknown, _init?: unknown): Promise<any> => {
   const u = String(url);
   if (u.endsWith("/users/@me/channels")) {
-    return { ok: true, status: 200, json: async () => ({ id: "dm-channel" }) };
+    return { ok: true, status: 200, json: async () => ({ id: DM_CHANNEL }) };
   }
-  if (u.includes("/channels/dm-channel/messages")) {
+  if (u.includes(`/channels/${DM_CHANNEL}/messages`)) {
     return { ok: true, status: 200, json: async () => ({}) };
   }
   return {
@@ -93,7 +99,10 @@ const fetchMock = jest.fn(async (url: unknown, _init?: unknown) => {
       email: "leak@example.com",
     }),
   };
-});
+};
+const fetchMock = jest.fn(defaultFetch);
+
+let consoleError: { mockRestore: () => void };
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -108,11 +117,25 @@ beforeEach(() => {
     { address: STRANGER, discordId: STRANGER_DISCORD },
   ];
   getWalletSessionFromReq.mockReturnValue({ wallets: [ME] });
+  fetchMock.mockImplementation(defaultFetch);
   global.fetch = fetchMock as unknown as typeof fetch;
+  process.env.DISCORD_BOT_TOKEN = "test-bot-token";
+  // The relay logs every failed DM; the specs below provoke those on purpose.
+  consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  consoleError.mockRestore();
 });
 
 const post = (body: unknown) =>
   makeApiRequest({ method: "POST", body, headers: {}, cookies: {} });
+
+const channelsOpenedFor = () =>
+  fetchMock.mock.calls
+    .filter(([url]) => String(url).endsWith("/users/@me/channels"))
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- Inspect the exact string coercion of the fetch argument supplied by this test.
+    .map(([, init]) => JSON.parse(String((init as RequestInit | undefined)?.body)).recipient_id as string);
 
 const dmsSent = () =>
   fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/messages")).length;
@@ -263,6 +286,183 @@ describe("POST /api/discord/send-message", () => {
     const res = createMockResponse();
     await sendMessage(makeApiRequest({ method: "GET", headers: {} }), res);
     expect(res.statusCode).toBe(405);
+  });
+
+  it("reports what it delivered", async () => {
+    const res = createMockResponse();
+    await sendMessage(notify({ discordIds: [COSIGNER_DISCORD, MY_DISCORD] }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json).toHaveBeenCalledWith({ success: true, sent: 2, failed: 0 });
+  });
+});
+
+describe("POST /api/discord/send-message — delivery per recipient", () => {
+  type Stage = "channel" | "message";
+
+  // Discord refuses `refused` at `stage` with `status`; everyone else gets through.
+  // The DM channel id encodes the recipient so the message call can tell who it is for.
+  const discordRefuses = (refused: string, stage: Stage, status = 403) => {
+    const channelFor = (id: string) => `9${id.slice(0, -1)}`;
+    fetchMock.mockImplementation(async (url: unknown, init?: unknown) => {
+      const u = String(url);
+      // The relay always sends a JSON string body.
+      const body = JSON.parse((init as RequestInit).body as string) as {
+        recipient_id?: string;
+      };
+      if (u.endsWith("/users/@me/channels")) {
+        if (stage === "channel" && body.recipient_id === refused) {
+          return { ok: false, status, json: async () => ({ message: "Cannot send" }) };
+        }
+        return { ok: true, status: 200, json: async () => ({ id: channelFor(body.recipient_id!) }) };
+      }
+      if (stage === "message" && u.includes(`/channels/${channelFor(refused)}/`)) {
+        return { ok: false, status, json: async () => ({ code: 50007 }) };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    });
+  };
+
+  it("still DMs the signers after one whose DMs are closed", async () => {
+    // Discord answers 403 / code 50007 for a user who blocks DMs from the bot.
+    discordRefuses(COSIGNER_DISCORD, "message");
+    const res = createMockResponse();
+    await sendMessage(notify({ discordIds: [COSIGNER_DISCORD, MY_DISCORD] }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json).toHaveBeenCalledWith({ success: false, sent: 1, failed: 1 });
+    expect(channelsOpenedFor()).toEqual([COSIGNER_DISCORD, MY_DISCORD]);
+    expect(dmsSent()).toBe(2);
+  });
+
+  it.each([401, 429])(
+    "stops at a %i — it is about the bot, so every later call would fail too",
+    async (status) => {
+      discordRefuses(COSIGNER_DISCORD, "channel", status);
+      const res = createMockResponse();
+      await sendMessage(notify({ discordIds: [COSIGNER_DISCORD, MY_DISCORD] }), res);
+
+      expect(res.statusCode).toBe(502);
+      expect(res.json).toHaveBeenCalledWith({
+        error: "Failed to send Discord messages",
+        sent: 0,
+        failed: 2,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("counts a DM channel Discord would not open as a failure, not a success", async () => {
+    // A one-recipient reminder: the UI must show its error toast, not "Reminder Sent".
+    discordRefuses(COSIGNER_DISCORD, "channel", 400);
+    const res = createMockResponse();
+    await sendMessage(notify(), res);
+
+    expect(res.statusCode).toBe(502);
+    expect(res.json).toHaveBeenCalledWith({
+      error: "Failed to send Discord messages",
+      sent: 0,
+      failed: 1,
+    });
+    expect(dmsSent()).toBe(0);
+  });
+
+  it.each([401, 403, 429])(
+    "answers 502, never Discord's own %i, when nothing could be delivered",
+    async (status) => {
+      // A 401 here is the bot's token, not the caller's session.
+      discordRefuses(COSIGNER_DISCORD, "message", status);
+      const res = createMockResponse();
+      await sendMessage(notify(), res);
+
+      expect(res.statusCode).toBe(502);
+    },
+  );
+
+  it("treats a channel response without a snowflake id as a failure", async () => {
+    // The id is put into a bot-authenticated URL path.
+    fetchMock.mockImplementation(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: "../../guilds/1" }),
+    }));
+    const res = createMockResponse();
+    await sendMessage(notify(), res);
+
+    expect(res.statusCode).toBe(502);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats a Discord call that throws (timeout, network) as that recipient's failure", async () => {
+    fetchMock.mockImplementationOnce(async () => {
+      throw Object.assign(new Error("The operation was aborted"), { name: "TimeoutError" });
+    });
+    const res = createMockResponse();
+    await sendMessage(notify({ discordIds: [COSIGNER_DISCORD, MY_DISCORD] }), res);
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json).toHaveBeenCalledWith({ success: false, sent: 1, failed: 1 });
+  });
+
+  it("gives every Discord call its own deadline", async () => {
+    const timeout = jest.spyOn(AbortSignal, "timeout");
+    try {
+      const res = createMockResponse();
+      await sendMessage(notify(), res);
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(timeout).toHaveBeenCalledTimes(2);
+      for (const [ms] of timeout.mock.calls) {
+        expect(ms).toBeGreaterThan(0);
+        expect(ms).toBeLessThanOrEqual(DISCORD_CALL_TIMEOUT_MS);
+      }
+      // ...and each fetch carries the signal that deadline produced.
+      fetchMock.mock.calls.forEach(([, init], i) => {
+        expect((init as RequestInit).signal).toBe(timeout.mock.results[i]?.value);
+      });
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
+  it("reports recipients it could not reach within the budget as failed, without calling Discord", async () => {
+    // vercel.json kills the function at 60 s; past the budget the caller gets
+    // an answer instead of a platform timeout.
+    let now = 1_000_000;
+    const clock = jest.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      fetchMock.mockImplementation(async (url: unknown, init?: unknown) => {
+        const response = await defaultFetch(url, init);
+        if (String(url).endsWith("/messages")) now += DISCORD_DELIVERY_BUDGET_MS + 1;
+        return response;
+      });
+      const res = createMockResponse();
+      await sendMessage(notify({ discordIds: [COSIGNER_DISCORD, MY_DISCORD] }), res);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.json).toHaveBeenCalledWith({ success: false, sent: 1, failed: 1 });
+      expect(channelsOpenedFor()).toEqual([COSIGNER_DISCORD]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("answers 503 without calling Discord when the bot token is not configured", async () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    const res = createMockResponse();
+    await sendMessage(notify(), res);
+
+    expect(res.statusCode).toBe(503);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("checks authorization before revealing that the bot is not configured", async () => {
+    delete process.env.DISCORD_BOT_TOKEN;
+    getWalletSessionFromReq.mockReturnValue({ wallets: [STRANGER] });
+    const res = createMockResponse();
+    await sendMessage(notify(), res);
+
+    expect(res.statusCode).toBe(403);
   });
 });
 

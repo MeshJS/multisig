@@ -15,6 +15,7 @@ import {
   isDiscordSnowflake,
   isWalletId,
 } from "@/lib/discord/walletNotification";
+import { deliverDiscordDms } from "@/lib/discord/deliverDms";
 
 /** Same cap as `user.getDiscordIds`, which is where callers get the ids. */
 const MAX_RECIPIENTS = 50;
@@ -96,45 +97,35 @@ export default async function handler(
       return res.status(200).json({ success: true });
     }
 
-    const message = buildDiscordNotification(kind, access.wallet, getSiteUrl());
-
-    for (const discordId of recipients) {
-      // Create DM Channel
-      const response = await fetch(
-        "https://discord.com/api/v10/users/@me/channels",
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ recipient_id: discordId }),
-        },
-      );
-
-      const dmChannel = await response.json();
-
-      if (dmChannel.id) {
-        const messageResponse = await fetch(
-          `https://discord.com/api/v10/channels/${dmChannel.id}/messages`,
-          {
-            method: "POST",
-            headers: {
-              Authorization: `Bot ${process.env.DISCORD_BOT_TOKEN}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ content: message }),
-          },
-        );
-        if (!messageResponse.ok) {
-          return res
-            .status(messageResponse.status)
-            .json({ error: "Failed to send message" });
-        }
-      }
+    // Without a token every call would go out as `Bot undefined` and come back
+    // 401, which the browser used to receive as if its own session had expired.
+    const botToken = process.env.DISCORD_BOT_TOKEN;
+    if (!botToken) {
+      return res
+        .status(503)
+        .json({ error: "Discord notifications are not configured" });
     }
 
-    res.status(200).json({ success: true });
+    const message = buildDiscordNotification(kind, access.wallet, getSiteUrl());
+    const { sent, failed } = await deliverDiscordDms(recipients, message, botToken);
+
+    // Nothing arrived: a failure, so a reminder to one unreachable signer shows
+    // the error toast instead of "Reminder Sent". Discord's own status (401,
+    // 403, 429) is not relayed — it describes our bot, not the caller.
+    if (sent.length === 0) {
+      return res.status(502).json({
+        error: "Failed to send Discord messages",
+        sent: 0,
+        failed: failed.length,
+      });
+    }
+    // Some arrived: the notification went out, and the counts say to whom.
+    // Callers that broadcast (new transaction, CC vote) treat it as best-effort.
+    res.status(200).json({
+      success: failed.length === 0,
+      sent: sent.length,
+      failed: failed.length,
+    });
   } catch (error) {
     console.error("Discord message error:", error);
     res.status(500).json({ error: "Failed to send Discord messages" });
