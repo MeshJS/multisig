@@ -1537,7 +1537,7 @@ This API uses **Bearer Token** authentication (JWT).
           security: [],
           summary: "Retrieve one-time bot secret after claim",
           description:
-            "Returns bot credentials exactly once after a successful claim. Requires pendingBotId query parameter.",
+            "Returns bot credentials exactly once after a successful claim. Requires pendingBotId query parameter. Collect the secret promptly: pickup closes 24 hours after the registration's claim deadline (claimExpiresAt), after which the staged secret is discarded.",
           parameters: [
             {
               in: "query",
@@ -1565,7 +1565,10 @@ This API uses **Bearer Token** authentication (JWT).
             400: { description: "Missing or invalid pendingBotId" },
             404: { description: "Pending bot not found or not yet claimed" },
             405: { description: "Method not allowed" },
-            410: { description: "Secret already picked up" },
+            410: {
+              description:
+                "Gone: already_picked_up (secret already collected), registration_expired (never claimed before claimExpiresAt; register again) or pickup_expired (pickup window closed; revoke the key and register again)",
+            },
             429: { description: "Too many requests" },
             500: { description: "Internal server error" },
           },
