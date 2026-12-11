@@ -21,6 +21,11 @@ import { createNotificationDelivery } from "@/lib/notifications/outbox";
 import { normalizeEmail } from "@/lib/notifications/recipients";
 import { summarizeSignableSignatureContext } from "@/lib/notifications/signatureContext";
 import { renderVerifyEmail } from "@/lib/notifications/templates/verifyEmail";
+import {
+  VERIFY_WINDOW_MS,
+  recipientMailboxWhere,
+  verificationSendBlockReason,
+} from "@/lib/notifications/verificationThrottle";
 import { drainNotificationOutbox } from "@/lib/notifications/worker";
 
 const VERIFY_TOKEN_BYTES = 32;
@@ -282,11 +287,16 @@ export const notificationRouter = createTRPCRouter({
 
       const token = randomBytes(VERIFY_TOKEN_BYTES).toString("base64url");
       const tokenHash = hashToken(token);
+      const now = Date.now();
       const expiresAt = new Date(
-        Date.now() + VERIFY_TOKEN_TTL_HOURS * 60 * 60 * 1000,
+        now + VERIFY_TOKEN_TTL_HOURS * 60 * 60 * 1000,
       );
 
-      await ctx.db.emailVerificationToken.create({
+      // The token row is written first and the limits counted afterwards,
+      // against every OTHER row. Counting first would let a burst of parallel
+      // requests all see "nothing sent yet" and all go out; this way each one
+      // sees the others' rows, so a burst over-refuses instead of over-sends.
+      const created = await ctx.db.emailVerificationToken.create({
         data: {
           walletId: input.walletId,
           signerAddress,
@@ -295,6 +305,47 @@ export const notificationRouter = createTRPCRouter({
           expiresAt,
         },
       });
+      const windowStart = new Date(now - VERIFY_WINDOW_MS);
+      const others = { id: { not: created.id } };
+      const [lastForSigner, sentForSignerInWindow, sentToEmailInWindow] =
+        await Promise.all([
+          ctx.db.emailVerificationToken.findFirst({
+            where: { ...others, walletId: input.walletId, signerAddress },
+            orderBy: { createdAt: "desc" },
+            select: { createdAt: true },
+          }),
+          ctx.db.emailVerificationToken.count({
+            where: {
+              ...others,
+              walletId: input.walletId,
+              signerAddress,
+              createdAt: { gte: windowStart },
+            },
+          }),
+          ctx.db.emailVerificationToken.count({
+            where: {
+              ...others,
+              ...recipientMailboxWhere(setting.emailNormalized),
+              createdAt: { gte: windowStart },
+            },
+          }),
+        ]);
+      const blockReason = verificationSendBlockReason(
+        {
+          lastSentForSignerAt: lastForSigner?.createdAt ?? null,
+          sentForSignerInWindow,
+          sentToEmailInWindow,
+        },
+        now,
+      );
+      if (blockReason) {
+        // Withdraw the claim so a refused request neither mails anyone nor
+        // counts against the next attempt.
+        await ctx.db.emailVerificationToken.deleteMany({
+          where: { id: created.id },
+        });
+        throw new TRPCError({ code: "TOO_MANY_REQUESTS", message: blockReason });
+      }
 
       const preferencesUrl = `${getSiteUrl()}/wallets/${input.walletId}/info`;
       const template = renderVerifyEmail({
