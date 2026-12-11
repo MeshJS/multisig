@@ -11,7 +11,8 @@ import {
 } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
 import { parseScope, scopeIncludes, type BotScope } from "@/lib/auth/botKey";
-import { assertBotWalletAccess, BotAccessError } from "@/lib/auth/botAccess";
+import { assertBotWalletAccess } from "@/lib/auth/botAccess";
+import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
 import { assertWalletAccess } from "@/server/api/auth";
 import { isValidChoice, parseProposalId } from "@/lib/governance";
 import { addressToNetwork } from "@/utils/multisigSDK";
@@ -198,16 +199,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       );
     }
   } catch (err) {
-    if (err instanceof BotAccessError) {
-      return res.status(err.status).json({ error: err.message });
-    }
-    const code = (err as { code?: string })?.code;
-    if (code === "NOT_FOUND") {
-      return res.status(404).json({ error: "Wallet not found" });
-    }
-    return res
-      .status(403)
-      .json({ error: err instanceof Error ? err.message : "Not authorized for this wallet" });
+    // BotAccessError and assertWalletAccess's NOT_FOUND / FORBIDDEN are the
+    // deliberate denials; anything else (a database failure) is answered 500
+    // rather than as "not authorized" with the driver's message.
+    const failure = walletAccessErrorResponse(err, "v1/botBallotsUpsert");
+    return res.status(failure.status).json(failure.body);
   }
 
   const parsedProposals = new Map<string, { txHash: string; certIndex: number }>();
