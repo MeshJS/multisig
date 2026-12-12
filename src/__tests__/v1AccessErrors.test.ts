@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { BotAccessError } from "@/lib/auth/botAccess";
 import type { PrismaClient } from "@prisma/client";
+import { TRPCError } from "@trpc/server";
 import {
+  isWalletAccessDenial,
   proxyLookupErrorResponse,
   walletAccessErrorResponse,
 } from "@/lib/server/v1AccessErrors";
@@ -93,6 +95,37 @@ describe("walletAccessErrorResponse", () => {
   it("treats an unknown code, a non-string code or a non-Error throw as unexpected", () => {
     for (const thrown of [coded("x", "P1001"), { code: 403 }, "boom", null, undefined]) {
       expect(walletAccessErrorResponse(thrown, "t").status).toBe(500);
+    }
+  });
+});
+
+describe("isWalletAccessDenial", () => {
+  // Exactly the errors walletAccessErrorResponse answers with a 4xx, so a
+  // handler can map denials and leave everything else on its own 500 path.
+  it("is true for the denials the helpers throw on purpose", () => {
+    for (const thrown of [
+      new BotAccessError(404, "Wallet not found"),
+      new TRPCError({ code: "NOT_FOUND", message: "Wallet not found" }),
+      new TRPCError({ code: "FORBIDDEN", message: "Not a signer of this wallet" }),
+      coded("Address mismatch", "ADDRESS_MISMATCH"),
+    ]) {
+      expect(isWalletAccessDenial(thrown)).toBe(true);
+      expect(walletAccessErrorResponse(thrown, "t").status).toBeLessThan(500);
+    }
+  });
+
+  it("is false for an outage, an unmapped tRPC code or a non-Error throw", () => {
+    for (const thrown of [
+      prismaOutage,
+      coded("x", "P1001"),
+      new TRPCError({ code: "INTERNAL_SERVER_ERROR" }),
+      new TRPCError({ code: "UNAUTHORIZED" }),
+      { code: 403 },
+      "boom",
+      null,
+      undefined,
+    ]) {
+      expect(isWalletAccessDenial(thrown)).toBe(false);
     }
   });
 });
