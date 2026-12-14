@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { type NextApiRequest, type NextApiResponse } from "next";
 import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
@@ -8,6 +9,7 @@ import {
   applyBotRateLimit,
 } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
+import { sendTrpcRateLimited } from "@/lib/server/trpcRateLimit";
 import { getWalletIdsForBot } from "@/lib/auth/botAccess";
 
 export default async function handler(
@@ -125,6 +127,11 @@ export default async function handler(
     }
     res.status(200).json(walletIds);
   } catch (error) {
+    // The tRPC rate limiter (per IP, on every procedure) is "slow down", not
+    // a server fault.
+    if (error instanceof TRPCError && error.code === "TOO_MANY_REQUESTS") {
+      return sendTrpcRateLimited(res);
+    }
     console.error("Error fetching wallet IDs:", error);
     res.status(500).json({ error: "Internal Server Error" });
   }

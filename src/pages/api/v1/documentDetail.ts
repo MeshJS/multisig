@@ -12,6 +12,7 @@ import { isBotJwt, verifyJwt } from "@/lib/verifyJwt";
 import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
 import { trpcErrorToHttp } from "@/lib/task-payout/serialize";
+import { sendTrpcRateLimited } from "@/lib/server/trpcRateLimit";
 
 /**
  * GET /api/v1/documentDetail?documentId=&address= — one document with its
@@ -105,6 +106,7 @@ export default async function handler(
     // message), so only the mapped 4xx answers pass through; the rest is
     // logged and answered generically below.
     if (error instanceof TRPCError) {
+      if (error.code === "TOO_MANY_REQUESTS") return sendTrpcRateLimited(res);
       const mapped = trpcErrorToHttp(error);
       if (mapped.status < 500) {
         return res.status(mapped.status).json(mapped.body);

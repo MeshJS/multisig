@@ -1,4 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
+import { TRPCError } from "@trpc/server";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { BOT_TEST_ADDRESS, createMockResponse, makeBearerAuth, makeBotJwtPayload } from "./apiTestUtils";
 
@@ -199,5 +200,55 @@ describe("nativeScript bot-runnable API", () => {
 
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.json).toHaveBeenCalledWith({ error: "Wallet could not be constructed" });
+  });
+
+  function rejectGetWallet(error: unknown) {
+    createCallerMock.mockReturnValue({
+      wallet: { getWallet: (jest.fn() as any).mockRejectedValue(error) },
+    });
+  }
+
+  function request(): NextApiRequest {
+    return {
+      method: "GET",
+      headers: makeBearerAuth(),
+      query: { walletId: "wallet-1", address: BOT_TEST_ADDRESS },
+    } as unknown as NextApiRequest;
+  }
+
+  it.each([
+    ["NOT_FOUND", 404],
+    ["FORBIDDEN", 403],
+    // Kept from before: this route reports an unauthorized session as 403.
+    ["UNAUTHORIZED", 403],
+  ] as const)("answers the router's %s with %i", async (code, status) => {
+    rejectGetWallet(new TRPCError({ code }));
+    const res = createMockResponse();
+    await handler(request(), res);
+    expect(res.status).toHaveBeenCalledWith(status);
+    expect(res.json).toHaveBeenCalledWith({ error: "Wallet not found or not accessible" });
+  });
+
+  it("answers the tRPC rate limiter with 429", async () => {
+    rejectGetWallet(new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many requests" }));
+    const res = createMockResponse();
+    await handler(request(), res);
+    expect(res.status).toHaveBeenCalledWith(429);
+    expect(res.setHeader).toHaveBeenCalledWith("Retry-After", "60");
+    expect(res.json).toHaveBeenCalledWith({ error: "Too many requests", code: "TOO_MANY_REQUESTS", retryAfterSeconds: 60 });
+  });
+
+  it("answers a database failure with 500, not a 400 blaming the caller", async () => {
+    // createCaller wraps a Prisma fault as INTERNAL_SERVER_ERROR and keeps its message.
+    rejectGetWallet(
+      new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Can't reach database server at db:5432" }),
+    );
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const res = createMockResponse();
+    await handler(request(), res);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal Server Error" });
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 });

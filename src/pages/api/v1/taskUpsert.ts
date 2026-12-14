@@ -14,6 +14,7 @@ import {
   type DisplayRecipient,
 } from "@/lib/task-payout/recipients";
 import { serializeTask, trpcErrorToHttp } from "@/lib/task-payout/serialize";
+import { sendTrpcRateLimited } from "@/lib/server/trpcRateLimit";
 import { networkFromAddress, TxReviewError } from "@/lib/tx-review/context";
 import { isBotJwt, verifyJwt } from "@/lib/verifyJwt";
 import { createCaller } from "@/server/api/root";
@@ -171,9 +172,14 @@ export default async function handler(
       const result = error.toResult();
       return res.status(result.status).json(result.body);
     }
+    // Router refusals are answers; a wrapped server fault (5xx) falls through
+    // so it is logged here rather than only answered.
     if (error instanceof TRPCError) {
+      if (error.code === "TOO_MANY_REQUESTS") return sendTrpcRateLimited(res);
       const mapped = trpcErrorToHttp(error);
-      return res.status(mapped.status).json(mapped.body);
+      if (mapped.status < 500) {
+        return res.status(mapped.status).json(mapped.body);
+      }
     }
     console.error("Error in taskUpsert handler", {
       message: (error as Error)?.message,
