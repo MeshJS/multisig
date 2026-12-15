@@ -23,11 +23,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(403).json({ error: 'Forbidden origin' });
   }
   
-  // Rate limiting (higher limits for development)
+  // Rate limiting (higher limits for development). Namespaced per endpoint so
+  // this image traffic does not spend the budget of /api/local/og or
+  // /api/v1/import/summon (see og.ts).
   const clientIP = getClientIP(req);
   const isDevelopment = process.env.NODE_ENV === 'development';
   const maxRequests = isDevelopment ? 200 : 20; // 200/min in dev, 20/min in prod
-  if (!checkRateLimit(clientIP, maxRequests, 60 * 1000)) {
+  if (!checkRateLimit(`${clientIP}:local/proxy`, maxRequests, 60 * 1000)) {
     return res.status(429).json({ error: 'Too many requests' });
   }
   

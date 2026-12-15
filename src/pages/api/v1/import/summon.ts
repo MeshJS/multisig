@@ -23,11 +23,13 @@ export default async function handler(
     }
 
     try {
-    // Basic rate limiting to reduce DoS risk
+    // Basic rate limiting to reduce DoS risk. Namespaced per endpoint: on the
+    // bare IP it shared one counter with the dApp card endpoints, so browsing
+    // the landing page could make an import from the same address answer 429.
     const clientIP = getClientIP(req);
     const isDevelopment = process.env.NODE_ENV === "development";
     const maxRequests = isDevelopment ? 50 : 10; // per minute
-    if (!checkRateLimit(clientIP, maxRequests, 60 * 1000)) {
+    if (!checkRateLimit(`${clientIP}:v1/import/summon`, maxRequests, 60 * 1000)) {
       return res.status(429).json({ error: "Too many requests" });
     }
 

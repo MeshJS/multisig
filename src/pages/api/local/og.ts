@@ -58,11 +58,15 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(403).json({ error: 'Forbidden origin' });
   }
   
-  // Rate limiting (higher limits for development)
+  // Rate limiting (higher limits for development). The key is namespaced:
+  // keyed on the bare IP, this counter was shared with /api/local/proxy and
+  // /api/v1/import/summon, so the images of one landing-page load (3 cards,
+  // up to 6 proxied images) used up most of these 10 and a reload within the
+  // minute left two of the three dApp cards without metadata.
   const clientIP = getClientIP(req);
   const isDevelopment = process.env.NODE_ENV === 'development';
   const maxRequests = isDevelopment ? 100 : 10; // 100/min in dev, 10/min in prod
-  if (!checkRateLimit(clientIP, maxRequests, 60 * 1000)) {
+  if (!checkRateLimit(`${clientIP}:local/og`, maxRequests, 60 * 1000)) {
     return res.status(429).json({ error: 'Too many requests' });
   }
   
