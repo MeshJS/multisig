@@ -383,13 +383,34 @@ describe("POST /api/pinata-storage/image/put", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("passes a Pinata failure status through", async () => {
-    fetchMock.mockImplementation(async () => new Response("quota exceeded", { status: 429 }));
+  // Pinata's status describes the project's account, not the caller: its 401
+  // (expired PINATA_JWT) or 429 (account quota) passed through would read as
+  // the caller's own session expiring or the caller being throttled.
+  it.each([401, 429, 500])(
+    "answers 502 for a Pinata %i, without Pinata's error text",
+    async (pinataStatus) => {
+      fetchMock.mockImplementation(
+        async () => new Response("account abc123: token expired", { status: pinataStatus }),
+      );
+      const res = createMockResponse();
+
+      await handler(uploadRequest(multipartBody(validParts())), res);
+
+      expect(res.status).toHaveBeenCalledWith(502);
+      expect(res.json).toHaveBeenCalledWith({ error: "Pinata upload failed" });
+    },
+  );
+
+  it("answers 500 without the exception text when the pin request throws", async () => {
+    fetchMock.mockImplementation(async () => {
+      throw new Error("connect ECONNREFUSED 10.0.0.7:443");
+    });
     const res = createMockResponse();
 
     await handler(uploadRequest(multipartBody(validParts())), res);
 
-    expect(res.status).toHaveBeenCalledWith(429);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal Server Error" });
   });
 
   it("rejects methods other than POST", async () => {

@@ -56,15 +56,19 @@ export default async function handler(
     const pinned = await pinJsonLd(pathname, value);
     return res.status(200).json(pinned);
   } catch (error) {
+    // Pinata's status and body describe the project's Pinata account, not the
+    // caller: an expired PINATA_JWT used to come back as a 401, which the app
+    // reads as "your wallet session is gone", along with Pinata's raw error
+    // text. Only our own size cap is the caller's problem; anything else is an
+    // upstream failure. Same mapping as POST /api/v1/ballotRationaleAnchor.
     if (error instanceof PinataUploadError) {
-      return res
-        .status(error.status)
-        .json({ error: error.message, details: error.details });
+      if (error.status === 413) {
+        return res.status(413).json({ error: error.message });
+      }
+      console.error("Pinata upload failed:", error.status, error.details);
+      return res.status(502).json({ error: "Pinata upload failed" });
     }
     console.error("Error uploading to Pinata:", error);
-    return res.status(500).json({
-      error: "Internal server error",
-      details: error instanceof Error ? error.message : String(error),
-    });
+    return res.status(500).json({ error: "Internal server error" });
   }
 }
