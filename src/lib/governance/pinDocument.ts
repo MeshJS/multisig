@@ -13,9 +13,10 @@ const PIN_ROUTE = "/api/pinata-storage/put";
 
 /**
  * Our wording for a status. Used instead of the route's text for 401 and 429,
- * and as the fallback when a response has no `error` field.
+ * and as the fallback when a response has no `error` field. Shared with the
+ * image pin client (src/lib/storage/pinImage.ts) so both say the same thing.
  */
-function describeStatus(status: number): string {
+export function describeStatus(status: number): string {
   if (status === 401) return "your wallet session is missing or expired — reconnect your wallet and try again";
   if (status === 429) return "too many uploads — wait a minute and try again";
   return `status ${status}`;
