@@ -3,7 +3,7 @@ import { deserializeAddress } from "@meshsdk/core";
 
 import type { AddressLabeler } from "@/types/token-flow";
 import type { Wallet } from "@/types/wallet";
-import { api } from "@/utils/api";
+import useWalletContacts from "@/hooks/useWalletContacts";
 
 /**
  * Shared address labeling: resolves an address to "Self (Multisig)", a
@@ -14,10 +14,7 @@ import { api } from "@/utils/api";
 export default function useAddressLabels(appWallet?: Wallet): {
   labelAddress: AddressLabeler;
 } {
-  const { data: contacts } = api.contact.getAll.useQuery(
-    { walletId: appWallet?.id ?? "" },
-    { enabled: !!appWallet?.id },
-  );
+  const { data: contacts } = useWalletContacts(appWallet?.id);
 
   const contactMap = useMemo(() => {
     const map = new Map<string, string>();

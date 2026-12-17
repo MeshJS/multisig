@@ -16,8 +16,22 @@ import { Plus, Edit2, Trash2, UserPlus, Loader2 } from "lucide-react";
 import { type Wallet } from "@/types/wallet";
 import { toast } from "@/hooks/use-toast";
 import { api } from "@/utils/api";
+import useWalletContacts from "@/hooks/useWalletContacts";
+import { useUserStore } from "@/lib/zustand/user";
 
 export function ManageContacts({ appWallet }: { appWallet: Wallet }) {
+  const activeAddress = useUserStore((state) => state.userAddress);
+  if (!activeAddress) return null;
+  return (
+    <WalletContacts
+      key={`${activeAddress}:${appWallet.id}`}
+      activeAddress={activeAddress}
+      appWallet={appWallet}
+    />
+  );
+}
+
+function WalletContacts({ appWallet, activeAddress }: { appWallet: Wallet; activeAddress: string }) {
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -34,10 +48,7 @@ export function ManageContacts({ appWallet }: { appWallet: Wallet }) {
   });
 
   const utils = api.useUtils();
-  const { data: contacts, isLoading } = api.contact.getAll.useQuery(
-    { walletId: appWallet.id },
-    { enabled: !!appWallet.id }
-  );
+  const { data: contacts, isLoading } = useWalletContacts(appWallet.id);
 
   const createContact = api.contact.create.useMutation({
     onSuccess: () => {
@@ -108,6 +119,7 @@ export function ManageContacts({ appWallet }: { appWallet: Wallet }) {
     }
 
     createContact.mutate({
+      activeAddress,
       walletId: appWallet.id,
       name: formData.name.trim(),
       address: formData.address.trim(),
@@ -127,16 +139,17 @@ export function ManageContacts({ appWallet }: { appWallet: Wallet }) {
     }
 
     updateContact.mutate({
+      activeAddress,
       id: selectedContact.id,
       name: formData.name.trim(),
-      address: formData.address.trim(),
-      description: formData.description.trim() || undefined,
+      address: formData.address.trim() === selectedContact.address ? undefined : formData.address.trim(),
+      description: formData.description.trim() || null,
     });
   };
 
   const handleDelete = () => {
     if (!selectedContact) return;
-    deleteContact.mutate({ id: selectedContact.id });
+    deleteContact.mutate({ id: selectedContact.id, activeAddress });
   };
 
   const openEditDialog = (contact: {

@@ -105,9 +105,7 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
   const { mutate: updateWalletVerifiedList } =
     api.wallet.updateWalletVerifiedList.useMutation({
       onSuccess: async (updated) => {
-        // The server only ever records the signed-in session address, and
-        // returns success even when that isn't the connected wallet's address
-        // (wallet switched after sign-in). Don't claim success in that case.
+        // The connected account can change while verification is in flight.
         if (userAddress && !updated.verified.includes(userAddress)) {
           toast({
             title: "Verification not recorded",
@@ -167,7 +165,8 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
       if (result) {
         updateWalletVerifiedList({
           walletId: appWallet.id,
-          verified: [...appWallet.verified, userAddress],
+          activeAddress: userAddress,
+          verified: [userAddress],
         });
       }
     }

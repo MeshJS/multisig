@@ -18,6 +18,7 @@ import useAppWallet from "@/hooks/useAppWallet";
 import useMultisigWallet from "@/hooks/useMultisigWallet";
 
 import { useUserStore } from "@/lib/zustand/user";
+import useWalletContacts from "@/hooks/useWalletContacts";
 import { useSiteStore } from "@/lib/zustand/site";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import { cn } from "@/lib/utils";
@@ -132,12 +133,7 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
   const discordIds = Object.values(discordData ?? {}).filter(Boolean);
 
   // Fetch contacts
-  const { data: contacts } = api.contact.getAll.useQuery(
-    { walletId: appWallet?.id ?? "" },
-    {
-      enabled: !!appWallet?.id,
-    },
-  );
+  const { data: contacts } = useWalletContacts(appWallet?.id);
 
   // Create address lookup maps
   const contactMap = useMemo<

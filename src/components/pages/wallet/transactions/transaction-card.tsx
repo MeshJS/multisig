@@ -19,6 +19,7 @@ import {
   truncateTokenSymbol,
 } from "@/utils/strings";
 import { useUserStore } from "@/lib/zustand/user";
+import useWalletContacts from "@/hooks/useWalletContacts";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import { api } from "@/utils/api";
 import useAppWallet from "@/hooks/useAppWallet";
@@ -394,10 +395,7 @@ export default function TransactionCard({
   });
 
   // Fetch contacts for address labeling
-  const { data: contacts } = api.contact.getAll.useQuery(
-    { walletId: appWallet?.id ?? "" },
-    { enabled: !!appWallet?.id },
-  );
+  const { data: contacts } = useWalletContacts(appWallet?.id);
 
   // Create contact map
   const contactMap = useMemo(() => {

@@ -29,6 +29,7 @@ import {
 import SectionTitle from "@/components/ui/section-title";
 import useActiveWallet from "@/hooks/useActiveWallet";
 import useAddressLabels from "@/hooks/useAddressLabels";
+import useWalletContacts from "@/hooks/useWalletContacts";
 import { useAddressUtxos } from "@/hooks/useAddressUtxos";
 import useAppWallet from "@/hooks/useAppWallet";
 import useAvailableUtxos from "@/hooks/useAvailableUtxos";
@@ -353,10 +354,7 @@ export default function PageBuild() {
     return appWallet.numRequiredSigners ?? appWallet.signersAddresses.length;
   }, [appWallet]);
 
-  const { data: contacts } = api.contact.getAll.useQuery(
-    { walletId: appWallet?.id ?? "" },
-    { enabled: !!appWallet?.id },
-  );
+  const { data: contacts } = useWalletContacts(appWallet?.id);
   const contactEntries = useMemo(
     () =>
       (contacts ?? []).map((contact: { address: string; name: string }) => ({

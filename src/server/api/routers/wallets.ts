@@ -7,6 +7,7 @@ import {
   publicProcedure,
 } from "@/server/api/trpc";
 import type { AuthCtx } from "@/server/api/trpc";
+import { activeAddress, assertSessionAddress } from "../activeUser";
 
 import { Prisma } from "@prisma/client";
 import { audit } from "@/lib/observability/audit";
@@ -387,37 +388,28 @@ export const walletRouter = createTRPCRouter({
       z.object({
         walletId: z.string(),
         verified: z.array(z.string()),
+        activeAddress: activeAddress.optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
-      const sessionAddress = requireSessionAddress(ctx);
-      await assertWalletAccess(ctx, input.walletId, sessionAddress);
-
-      const wallet = await ctx.db.wallet.findUnique({
-        where: { id: input.walletId },
-        select: { verified: true },
-      });
-      if (!wallet) {
-        throw new TRPCError({ code: "NOT_FOUND", message: "Wallet not found" });
-      }
-
-      // Verification proves control of YOUR OWN address, so a caller may only
-      // add or remove themselves. Everyone else's entries are read back from
-      // the database and whatever the client submitted for them is ignored.
-      //
-      // Taking the array verbatim let any member of a wallet write any address
-      // into `verified` — including one that had never signed anything. That
-      // matters more than it looks: acceptance is what decides whether a
-      // wallet's attacker-choosable name is trusted enough to show, so a
-      // forgeable `verified` would forge trust along with it.
-      const others = wallet.verified.filter((a) => a !== sessionAddress);
-      const verified = input.verified.includes(sessionAddress)
-        ? [...others, sessionAddress]
-        : others;
-
-      return ctx.db.wallet.update({
-        where: { id: input.walletId },
-        data: { verified },
+      const address = input.activeAddress ?? requireSessionAddress(ctx);
+      assertSessionAddress(ctx, address);
+      // Acceptance also controls profile sharing. Serialize edits so a stale
+      // signer list cannot restore another member's concurrent revocation.
+      return ctx.db.$transaction(async (tx) => {
+        const [wallet] = await tx.$queryRaw<{ verified: string[] | null }[]>`
+          SELECT "verified" FROM "Wallet"
+          WHERE id = ${input.walletId}
+            AND (${address} = ANY("signersAddresses") OR "ownerAddress" = ${address})
+          FOR UPDATE
+        `;
+        if (!wallet) {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized for this wallet" });
+        }
+        // Only the caller's own entry comes from the client.
+        const verified = (wallet.verified ?? []).filter((a) => a !== address);
+        if (input.verified.includes(address)) verified.push(address);
+        return tx.wallet.update({ where: { id: input.walletId }, data: { verified } });
       });
     }),
 

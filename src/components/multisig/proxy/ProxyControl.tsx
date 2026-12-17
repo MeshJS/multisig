@@ -5,6 +5,7 @@ import { toast } from "@/hooks/use-toast";
 import { getTxBuilder } from "@/utils/get-tx-builder";
 import useAppWallet from "@/hooks/useAppWallet";
 import { api } from "@/utils/api";
+import useWalletContacts from "@/hooks/useWalletContacts";
 import useTransaction from "@/hooks/useTransaction";
 import ProxyOverview from "./ProxyOverview";
 import ProxySetup from "./ProxySetup";
@@ -140,10 +141,7 @@ export default function ProxyControl() {
     [appWallet?.signersAddresses, appWallet?.signersDescriptions],
   );
 
-  const { data: walletContacts } = api.contact.getAll.useQuery(
-    { walletId: appWallet?.id ?? "" },
-    { enabled: !!appWallet?.id && membersProxyId !== null },
-  );
+  const { data: walletContacts } = useWalletContacts(appWallet?.id, membersProxyId !== null);
 
   const contactSuggestions = useMemo(
     () =>

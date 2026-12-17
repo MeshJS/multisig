@@ -29,6 +29,9 @@ export const api = createTRPCNext<AppRouter>({
       links: [
         loggerLink({
           enabled: (opts) => {
+            // Avoid logging private address books, notes and profile edits.
+            const path = "path" in opts ? opts.path : undefined;
+            if (!path || /^(contact|personalContact|profile)\./.test(path)) return false;
             // Don't log expected authorization errors (403/401 errors)
             if (opts.direction === "down" && opts.result instanceof Error) {
               const error = opts.result as { 

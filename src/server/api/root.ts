@@ -8,6 +8,8 @@ import { proxyRouter } from "./routers/proxy";
 import { migrationRouter } from "./routers/migrations";
 import { authRouter } from "./routers/auth";
 import { contactRouter } from "./routers/contacts";
+import { personalContactRouter } from "./routers/personalContacts";
+import { profileRouter } from "./routers/profiles";
 import { botRouter } from "./routers/bot";
 import { governanceRouter } from "./routers/governance";
 import { documentRouter } from "./routers/documents";
@@ -31,6 +33,8 @@ export const appRouter = createTRPCRouter({
   migration: migrationRouter,
   auth: authRouter,
   contact: contactRouter,
+  personalContact: personalContactRouter,
+  profile: profileRouter,
   bot: botRouter,
   governance: governanceRouter,
   notification: notificationRouter,

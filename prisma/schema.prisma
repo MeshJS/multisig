@@ -14,12 +14,44 @@ datasource db {
 }
 
 model User {
-  id           String  @id @default(cuid())
-  address      String  @unique
-  stakeAddress String  @unique
-  drepKeyHash  String  @default("")
-  nostrKey     String? @unique
-  discordId    String  @default("")
+  id               String            @id @default(cuid())
+  address          String            @unique
+  stakeAddress     String            @unique
+  drepKeyHash      String            @default("")
+  nostrKey         String?           @unique
+  discordId        String            @default("")
+  profile          UserProfile?
+  personalContacts PersonalContact[]
+}
+
+enum ProfileVisibility {
+  PRIVATE
+  ACCEPTED_WALLETS
+}
+
+model UserProfile {
+  userId      String            @id
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName String?           @db.VarChar(128)
+  bio         String?           @db.VarChar(160)
+  avatarCid   String?           @db.VarChar(64)
+  visibility  ProfileVisibility @default(PRIVATE)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+}
+
+model PersonalContact {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name        String   @db.VarChar(128)
+  address     String   @db.VarChar(512)
+  description String?  @db.VarChar(1000)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([userId, address])
+  @@index([userId, name, id])
 }
 
 model Wallet {
