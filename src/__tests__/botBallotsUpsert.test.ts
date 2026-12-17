@@ -371,17 +371,35 @@ describe("botBallotsUpsert API", () => {
       expect(scopeIncludesMock).not.toHaveBeenCalled();
     });
 
-    it("still requires cosigner access for bot callers", async () => {
+    it("still requires wallet access for bot callers", async () => {
       // Regression guard: the human branch must not weaken the bot branch.
+      const { BotAccessError } = await import("@/lib/auth/botAccess");
       assertBotWalletAccessMock.mockRejectedValue(
-        new Error("Bot observer cannot perform this action"),
+        new BotAccessError(403, "Bot not allowed for this wallet"),
       );
       const res = createMockResponse();
 
       await handler(humanRequest(), res);
 
       expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({ error: "Bot not allowed for this wallet" });
       expect(assertWalletAccessMock).not.toHaveBeenCalled();
+    });
+
+    it("answers a database failure in the signer check with 500, not 403 and the driver's message", async () => {
+      asHuman();
+      const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+      assertWalletAccessMock.mockRejectedValue(
+        new Error("Can't reach database server at `db.internal.example:5432`"),
+      );
+      const res = createMockResponse();
+
+      await handler(humanRequest(), res);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+      expect(transactionMock).not.toHaveBeenCalled();
+      consoleError.mockRestore();
     });
   });
 });

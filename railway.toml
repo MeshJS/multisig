@@ -1,5 +1,12 @@
 [build]
-buildCommand = "npm install && npm run build"
+# The Railway service environment sets NODE_ENV=development so that
+# `npm install` keeps the devDependencies the build needs (TypeScript,
+# Tailwind, PostCSS). `next build` must not inherit that value: it then
+# prerenders static pages with Next's development pages runtime against a
+# production bundle, the two RouterContexts differ, and every prerendered page
+# (/404, /about, /docs/mcp, ...) fails with "NextRouter was not mounted".
+# Override NODE_ENV for the build step only.
+buildCommand = "npm install && NODE_ENV=production npm run build"
 
 [deploy]
 startCommand = "npm run start"

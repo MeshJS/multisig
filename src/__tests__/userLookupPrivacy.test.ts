@@ -19,8 +19,58 @@ const aliceRow = {
 };
 
 const db = {
-  user: { findUnique: jest.fn<(args: any) => Promise<any>>() },
+  user: {
+    findUnique: jest.fn<(args: any) => Promise<any>>(),
+    findMany: jest.fn<(args: any) => Promise<any>>(),
+  },
+  wallet: { findMany: jest.fn<(args: any) => Promise<any>>() },
 };
+
+// getDiscordIds fixtures. CAROL co-signs a wallet with ALICE; DAVE's only
+// wallet is with ERIN; OWNER owns ALICE+CAROL's wallet without signing it.
+const CAROL = "addr_test1qcarol";
+const DAVE = "addr_test1qdave";
+const ERIN = "addr_test1qerin";
+const OWNER = "addr_test1qowner";
+
+const discordByAddress: Record<string, string> = {
+  [ALICE]: "111111111111111111",
+  [BOB]: "222222222222222222",
+  [CAROL]: "333333333333333333",
+  [DAVE]: "444444444444444444",
+  [ERIN]: "555555555555555555",
+  // Linked once, then unlinked: unlinkDiscord blanks the column.
+  [OWNER]: "",
+};
+
+const wallets = [
+  { signersAddresses: [ALICE, CAROL], ownerAddress: OWNER },
+  { signersAddresses: [DAVE, ERIN], ownerAddress: DAVE },
+];
+
+// Evaluates the one where-shape getDiscordIds sends, so the specs exercise
+// the router's membership rule rather than a canned answer. The same query
+// runs against Postgres in trpc/getDiscordIds.test.ts.
+db.wallet.findMany.mockImplementation(async (args: any) => {
+  const [membership, target] = args.where.AND;
+  const callers: string[] = membership.OR[0].signersAddresses.hasSome;
+  const owners: string[] = membership.OR[1].ownerAddress.in;
+  const wanted: string[] = target.signersAddresses.hasSome;
+  return wallets
+    .filter(
+      (w) =>
+        (w.signersAddresses.some((a) => callers.includes(a)) ||
+          owners.includes(w.ownerAddress)) &&
+        w.signersAddresses.some((a) => wanted.includes(a)),
+    )
+    .map((w) => ({ signersAddresses: w.signersAddresses }));
+});
+
+db.user.findMany.mockImplementation(async (args: any) =>
+  (args.where.address.in as string[])
+    .filter((a) => a in discordByAddress)
+    .map((address) => ({ address, discordId: discordByAddress[address]! })),
+);
 
 // Mimics Prisma's `select`: returns only the selected columns, so a test can
 // tell what the query asked the database for, not just what came back.
@@ -66,6 +116,8 @@ const nextAuthSession = (address: string) =>
 
 beforeEach(() => {
   db.user.findUnique.mockClear();
+  db.user.findMany.mockClear();
+  db.wallet.findMany.mockClear();
 });
 
 describe("user.getUserByAddress", () => {
@@ -157,5 +209,68 @@ describe("user.getUserDiscordId", () => {
       walletSession(BOB).user.getUserDiscordId({ address: ALICE }),
     ).resolves.toBeNull();
     expect(db.user.findUnique).not.toHaveBeenCalled();
+  });
+});
+
+describe("user.getDiscordIds", () => {
+  it("still requires a session", async () => {
+    await expect(
+      anonymous().user.getDiscordIds({ addresses: [ALICE] }),
+    ).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it("returns the Discord accounts of signers who share a wallet with the caller", async () => {
+    await expect(
+      walletSession(ALICE).user.getDiscordIds({ addresses: [ALICE, CAROL] }),
+    ).resolves.toEqual({
+      [ALICE]: discordByAddress[ALICE],
+      [CAROL]: discordByAddress[CAROL],
+    });
+  });
+
+  it("leaves out addresses the caller shares no wallet with", async () => {
+    await expect(
+      walletSession(ALICE).user.getDiscordIds({ addresses: [CAROL, DAVE, BOB] }),
+    ).resolves.toEqual({ [CAROL]: discordByAddress[CAROL] });
+  });
+
+  it("does not read any user row for a caller who shares no wallet with the addresses", async () => {
+    await expect(
+      walletSession(BOB).user.getDiscordIds({ addresses: [ALICE, CAROL, DAVE] }),
+    ).resolves.toEqual({});
+    expect(db.user.findMany).not.toHaveBeenCalled();
+  });
+
+  it("counts the wallet owner as sharing the wallet, like assertWalletAccess", async () => {
+    await expect(
+      walletSession(OWNER).user.getDiscordIds({ addresses: [ALICE, CAROL, DAVE] }),
+    ).resolves.toEqual({
+      [ALICE]: discordByAddress[ALICE],
+      [CAROL]: discordByAddress[CAROL],
+    });
+  });
+
+  it("uses every wallet verified in the session, not only the primary", async () => {
+    // ERIN is reachable only through DAVE's wallet, and DAVE is not primary.
+    await expect(
+      walletSession(BOB, [BOB, DAVE]).user.getDiscordIds({ addresses: [ERIN, DAVE, ALICE] }),
+    ).resolves.toEqual({
+      [ERIN]: discordByAddress[ERIN],
+      [DAVE]: discordByAddress[DAVE],
+    });
+  });
+
+  it("leaves out an address whose Discord link was removed", async () => {
+    await expect(
+      walletSession(OWNER).user.getDiscordIds({ addresses: [OWNER] }),
+    ).resolves.toEqual({});
+    expect(db.user.findMany).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers the caller's own address without a wallet lookup", async () => {
+    await expect(
+      nextAuthSession(BOB).user.getDiscordIds({ addresses: [BOB] }),
+    ).resolves.toEqual({ [BOB]: discordByAddress[BOB] });
+    expect(db.wallet.findMany).not.toHaveBeenCalled();
   });
 });

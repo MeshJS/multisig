@@ -5,6 +5,10 @@ import { applyRateLimit, enforceBodySize } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
 import { audit } from "@/lib/observability/audit";
 import {
+  isCardanoBech32Address,
+  normalizeAddressToBech32,
+} from "@/utils/addressCompatibility";
+import {
   WALLET_TRANSFER_FORMAT,
   WALLET_TRANSFER_VERSION,
   type WalletTransferBallot,
@@ -49,6 +53,12 @@ function asStringArray(value: unknown, maxItems: number, maxLen: number): string
     .map((v) => (typeof v === "string" ? sanitizeText(v, maxLen) : ""));
 }
 
+const KEY_HASH_RE = /^[0-9a-f]{56}$/i;
+
+function isSignerSlot(value: string): boolean {
+  return KEY_HASH_RE.test(value) || isCardanoBech32Address(normalizeAddressToBech32(value));
+}
+
 function validateDefinition(input: unknown): { ok: true; value: WalletTransferDefinition } | { ok: false; error: string } {
   if (typeof input !== "object" || input === null) {
     return { ok: false, error: "wallet field must be an object" };
@@ -67,6 +77,20 @@ function validateDefinition(input: unknown): { ok: true; value: WalletTransferDe
   const signersAddresses = asStringArray(w.signersAddresses, MAX_SIGNERS, 512);
   if (signersAddresses.length === 0) {
     return { ok: false, error: "wallet.signersAddresses must be a non-empty array" };
+  }
+  // asStringArray turns a non-string entry into "", so a list like [null, 5]
+  // used to pass the emptiness check above and land as blank signers. A real
+  // wallet's signer slot holds one of three things, and an export copies them
+  // verbatim: a bech32 address (payment or stake), a hex CIP-30 address from a
+  // mobile wallet, or a raw 56-hex key hash — the placeholder Summon imports
+  // leave for signers nobody has claimed yet, which the invite page shows as
+  // an open slot. Anything else is not a signer.
+  const badSigner = signersAddresses.findIndex((a) => !isSignerSlot(a));
+  if (badSigner !== -1) {
+    return {
+      ok: false,
+      error: `wallet.signersAddresses[${badSigner}] is not a Cardano address or key hash`,
+    };
   }
   const signersStakeKeys = asStringArray(w.signersStakeKeys, MAX_SIGNERS, 512);
   const signersDRepKeys = asStringArray(w.signersDRepKeys, MAX_SIGNERS, 512);
@@ -204,63 +228,74 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const exporterAddress = sanitizeText(body.exporterAddress, 512) || null;
     const exportedFromOrigin = sanitizeText(body.exportedFromOrigin, 512) || null;
 
-    const newWallet = await db.newWallet.create({
-      data: {
-        name: def.name,
-        description: def.description,
-        signersAddresses: def.signersAddresses,
-        signersStakeKeys: def.signersStakeKeys,
-        signersDRepKeys: def.signersDRepKeys,
-        signersDescriptions: def.signersDescriptions,
-        numRequiredSigners: def.numRequiredSigners ?? null,
-        ownerAddress: "all",
-        stakeCredentialHash: def.stakeCredentialHash,
-        scriptType: def.type,
-        paymentCbor: def.scriptCbor,
-        stakeCbor: "",
-        usesStored: false,
-        rawImportBodies: {
-          source: "wallet-transfer",
-          exporterAddress,
-          exportedFromOrigin,
-          exportedAt: typeof body.exportedAt === "string" ? body.exportedAt : null,
-          profileImageIpfsUrl: def.profileImageIpfsUrl ?? null,
+    // One transaction: if the contacts or ballots fail to write, the caller
+    // gets a 500 and may retry — without it each failed attempt left another
+    // half-imported invite behind.
+    const newWallet = await db.$transaction(async (tx) => {
+      const created = await tx.newWallet.create({
+        data: {
+          name: def.name,
+          description: def.description,
+          signersAddresses: def.signersAddresses,
+          signersStakeKeys: def.signersStakeKeys,
+          signersDRepKeys: def.signersDRepKeys,
+          signersDescriptions: def.signersDescriptions,
+          numRequiredSigners: def.numRequiredSigners ?? null,
+          ownerAddress: "all",
+          stakeCredentialHash: def.stakeCredentialHash,
+          scriptType: def.type,
+          paymentCbor: def.scriptCbor,
+          stakeCbor: "",
+          usesStored: false,
+          rawImportBodies: {
+            source: "wallet-transfer",
+            exporterAddress,
+            exportedFromOrigin,
+            exportedAt: typeof body.exportedAt === "string" ? body.exportedAt : null,
+            profileImageIpfsUrl: def.profileImageIpfsUrl ?? null,
+          },
         },
-      },
+      });
+
+      if (contacts.length > 0) {
+        await tx.contact.createMany({
+          data: contacts.map((c) => ({
+            walletId: created.id,
+            name: c.name,
+            address: c.address,
+            description: c.description ?? null,
+          })),
+          skipDuplicates: true,
+        });
+      }
+
+      if (ballots.length > 0) {
+        await tx.ballot.createMany({
+          data: ballots.map((b) => ({
+            walletId: created.id,
+            description: b.description ?? null,
+            items: b.items,
+            itemDescriptions: b.itemDescriptions,
+            choices: b.choices,
+            anchorUrls: b.anchorUrls,
+            anchorHashes: b.anchorHashes,
+            rationaleComments: b.rationaleComments,
+            type: b.type,
+          })),
+        });
+      }
+
+      return created;
     });
-
-    if (contacts.length > 0) {
-      await db.contact.createMany({
-        data: contacts.map((c) => ({
-          walletId: newWallet.id,
-          name: c.name,
-          address: c.address,
-          description: c.description ?? null,
-        })),
-        skipDuplicates: true,
-      });
-    }
-
-    if (ballots.length > 0) {
-      await db.ballot.createMany({
-        data: ballots.map((b) => ({
-          walletId: newWallet.id,
-          description: b.description ?? null,
-          items: b.items,
-          itemDescriptions: b.itemDescriptions,
-          choices: b.choices,
-          anchorUrls: b.anchorUrls,
-          anchorHashes: b.anchorHashes,
-          rationaleComments: b.rationaleComments,
-          type: b.type,
-        })),
-      });
-    }
 
     const inviteUrl = buildInviteUrl(req, newWallet.id);
 
+    // This endpoint takes no credentials, so exporterAddress is whatever the
+    // payload says. It goes in the metadata as a claim, never in actorAddress:
+    // the audit log would otherwise attribute an anonymous import to any
+    // address the caller chose to name.
     void audit(db, {
-      actorAddress: exporterAddress,
+      actorAddress: null,
       actorType: "user",
       action: "wallet.transfer.import",
       resourceType: "wallet",
@@ -268,6 +303,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       ip: getClientIP(req),
       outcome: "success",
       metadata: {
+        claimedExporterAddress: exporterAddress,
         exportedFromOrigin,
         signerCount: def.signersAddresses.length,
         contactCount: contacts.length,

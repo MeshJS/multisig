@@ -3,7 +3,12 @@ import { BotAccessError } from "@/lib/auth/botAccess";
 /**
  * HTTP mapping for the errors the v1 wallet/proxy access helpers throw
  * (`authorizeWalletSignerForV1Tx`, `authorizeProxyReadForV1`,
- * `loadActiveProxyForWallet`).
+ * `loadActiveProxyForWallet`, and — on the transaction and ballot routes —
+ * `assertBotWalletAccess` and the tRPC `assertWalletAccess`, whose
+ * TRPCError NOT_FOUND / FORBIDDEN codes are the same denials). Its
+ * UNAUTHORIZED (no session address) is deliberately not mapped: the v1 routes
+ * always pass the token's address as `sessionWallets`, so it cannot occur
+ * there, and a caller that could hit it should answer 401 itself.
  *
  * WHY this exists: the proxy and bot-certificate handlers used to answer every
  * thrown error from those helpers with 403 (or 404 for the proxy lookup) and
@@ -42,6 +47,18 @@ function errorCode(error: unknown): string | undefined {
 
 function messageOr(error: unknown, fallback: string): string {
   return error instanceof Error && error.message ? error.message : fallback;
+}
+
+/**
+ * True for the access denials the helpers throw on purpose — the errors
+ * `walletAccessErrorResponse` answers with a 4xx. Handlers whose catch-all
+ * already logs and answers 500 use this to map only the denials and let
+ * everything else (an outage, a bug) keep its existing 500 path.
+ */
+export function isWalletAccessDenial(error: unknown): boolean {
+  if (error instanceof BotAccessError) return true;
+  const code = errorCode(error);
+  return code === "NOT_FOUND" || (code !== undefined && DENIAL_CODES.has(code));
 }
 
 /**

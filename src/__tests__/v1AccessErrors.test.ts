@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import { BotAccessError } from "@/lib/auth/botAccess";
 import type { PrismaClient } from "@prisma/client";
+import { TRPCError } from "@trpc/server";
 import {
+  isWalletAccessDenial,
   proxyLookupErrorResponse,
   walletAccessErrorResponse,
 } from "@/lib/server/v1AccessErrors";
 import { authorizeWalletSignerForV1Tx } from "@/lib/server/v1WalletAuth";
 import { authorizeProxyReadForV1, loadActiveProxyForWallet } from "@/lib/server/proxyAccess";
+import { assertBotWalletAccess } from "@/lib/auth/botAccess";
+import { assertWalletAccess } from "@/server/api/auth";
 import { makeBotJwtPayload } from "./apiTestUtils";
 
 // The real access helpers run against this in-memory stand-in, so the
@@ -91,6 +95,37 @@ describe("walletAccessErrorResponse", () => {
   it("treats an unknown code, a non-string code or a non-Error throw as unexpected", () => {
     for (const thrown of [coded("x", "P1001"), { code: 403 }, "boom", null, undefined]) {
       expect(walletAccessErrorResponse(thrown, "t").status).toBe(500);
+    }
+  });
+});
+
+describe("isWalletAccessDenial", () => {
+  // Exactly the errors walletAccessErrorResponse answers with a 4xx, so a
+  // handler can map denials and leave everything else on its own 500 path.
+  it("is true for the denials the helpers throw on purpose", () => {
+    for (const thrown of [
+      new BotAccessError(404, "Wallet not found"),
+      new TRPCError({ code: "NOT_FOUND", message: "Wallet not found" }),
+      new TRPCError({ code: "FORBIDDEN", message: "Not a signer of this wallet" }),
+      coded("Address mismatch", "ADDRESS_MISMATCH"),
+    ]) {
+      expect(isWalletAccessDenial(thrown)).toBe(true);
+      expect(walletAccessErrorResponse(thrown, "t").status).toBeLessThan(500);
+    }
+  });
+
+  it("is false for an outage, an unmapped tRPC code or a non-Error throw", () => {
+    for (const thrown of [
+      prismaOutage,
+      coded("x", "P1001"),
+      new TRPCError({ code: "INTERNAL_SERVER_ERROR" }),
+      new TRPCError({ code: "UNAUTHORIZED" }),
+      { code: 403 },
+      "boom",
+      null,
+      undefined,
+    ]) {
+      expect(isWalletAccessDenial(thrown)).toBe(false);
     }
   });
 });
@@ -207,6 +242,49 @@ describe("contract with the real access helpers", () => {
       },
       { status: 403, body: { error: "Not authorized for this wallet" } },
     ],
+    // Used directly by addTransaction, submitDatum and the ballot routes.
+    [
+      "bot on a wallet that does not exist (assertBotWalletAccess)",
+      async () => {
+        dbMock.wallet.findUnique.mockResolvedValue(null);
+        return assertBotWalletAccess(db, "w1", bot, true);
+      },
+      { status: 404, body: { error: "Wallet not found" } },
+    ],
+    [
+      "bot without a grant (assertBotWalletAccess)",
+      async () => {
+        dbMock.wallet.findUnique.mockResolvedValue(wallet);
+        dbMock.walletBotAccess.findUnique.mockResolvedValue(null);
+        return assertBotWalletAccess(db, "w1", bot, false);
+      },
+      { status: 403, body: { error: "Bot not allowed for this wallet" } },
+    ],
+    [
+      "observer bot on a mutating route (assertBotWalletAccess)",
+      async () => {
+        dbMock.wallet.findUnique.mockResolvedValue(wallet);
+        dbMock.walletBotAccess.findUnique.mockResolvedValue({ role: "observer" });
+        return assertBotWalletAccess(db, "w1", bot, true);
+      },
+      { status: 403, body: { error: "Bot observer cannot perform this action" } },
+    ],
+    [
+      "ballot routes: wallet that does not exist (assertWalletAccess)",
+      async () => {
+        dbMock.wallet.findUnique.mockResolvedValue(null);
+        return assertWalletAccess({ db, sessionWallets: [human.address] } as never, "w1");
+      },
+      { status: 404, body: { error: "Wallet not found" } },
+    ],
+    [
+      "ballot routes: human who is neither signer nor owner (assertWalletAccess)",
+      async () => {
+        dbMock.wallet.findUnique.mockResolvedValue({ ...wallet, signersAddresses: [] });
+        return assertWalletAccess({ db, sessionWallets: [human.address] } as never, "w1");
+      },
+      { status: 403, body: { error: "Not authorized for this wallet" } },
+    ],
   ])("maps the %s denial to a client error", async (_name, run, expected) => {
     expect(await mapped(run)).toEqual(expected);
     expect(consoleError).not.toHaveBeenCalled();
@@ -226,6 +304,17 @@ describe("contract with the real access helpers", () => {
   it("maps a database failure inside the real helper to 500", async () => {
     dbMock.wallet.findUnique.mockRejectedValue(prismaOutage);
     expect(await mapped(() => authorizeWalletSignerForV1Tx(human as never, "w1", human.address))).toEqual({
+      status: 500,
+      body: { error: "Internal server error" },
+    });
+  });
+
+  it("maps a database failure inside the ballot routes' checks to 500", async () => {
+    dbMock.wallet.findUnique.mockRejectedValue(prismaOutage);
+    expect(
+      await mapped(() => assertWalletAccess({ db, sessionWallets: [human.address] } as never, "w1")),
+    ).toEqual({ status: 500, body: { error: "Internal server error" } });
+    expect(await mapped(() => assertBotWalletAccess(db, "w1", bot, false))).toEqual({
       status: 500,
       body: { error: "Internal server error" },
     });

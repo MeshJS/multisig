@@ -109,6 +109,29 @@ describe("submitDatum bot API", () => {
     expect(res.json).toHaveBeenCalledWith({ error: "Insufficient scope: multisig:sign required" });
     expect(assertBotWalletAccessMock).not.toHaveBeenCalled();
   });
+  it("keeps a deliberate denial's status: an observer bot gets 403", async () => {
+    const { BotAccessError } = await import("@/lib/auth/botAccess");
+    (assertBotWalletAccessMock as any).mockRejectedValue(
+      new BotAccessError(403, "Bot observer cannot perform this action"),
+    );
+    const res = await submit(validBody());
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({ error: "Bot observer cannot perform this action" });
+    expect(createSignableMock).not.toHaveBeenCalled();
+  });
+
+  it("answers a database failure during the grant lookup with 500, not 403", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    (assertBotWalletAccessMock as any).mockRejectedValue(
+      new Error("Timed out fetching a new connection from the connection pool"),
+    );
+    const res = await submit(validBody());
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+    expect(createSignableMock).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it("returns 401 for invalid datum signature", async () => {
     (checkSignatureMock as any).mockResolvedValue(false);
     const req = {

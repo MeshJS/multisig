@@ -140,6 +140,16 @@ describe.each(routes)("v1 $name — router refusals keep their HTTP meaning", ({
     expect(res.json).toHaveBeenCalledWith({ error: "Internal Server Error" });
     expect(console.error).toHaveBeenCalled();
   });
+
+  // Every tRPC procedure runs a per-IP limiter; being throttled is not a server fault.
+  it("the tRPC rate limiter answers 429 with Retry-After, not 500", async () => {
+    (procedure() as any).mockRejectedValue(new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many requests" }));
+    const res = createMockResponse();
+    await call(res);
+    expect(res.status).toHaveBeenCalledWith(429);
+    expect(res.setHeader).toHaveBeenCalledWith("Retry-After", "60");
+    expect(res.json).toHaveBeenCalledWith({ error: "Too many requests", code: "TOO_MANY_REQUESTS", retryAfterSeconds: 60 });
+  });
 });
 
 describe("v1 documents — the happy path is unchanged", () => {
