@@ -1,13 +1,20 @@
 ---
 type: feature
 area: Research
-state: planned
+state: delivered
 owner: Andre
 milestone: 2026-12
-updated: 2026-10-19
+updated: 2026-12-07
 ---
 
 # Bulk Payment Metadata & Midnight Research
+
+Research completed **7 December 2026**. The [research and implementation plan](../../docs/bulk-payment-metadata-midnight-plan.md)
+defines category spending reports for Mesh treasury signers, covering individual
+payout batches and monthly summaries. It proposes five controlled categories,
+approval-bound Cardano metadata, a dedicated Midnight Compact reporting contract,
+and independent payment and monthly-completeness verification. **Delivered means
+the research plan is complete; the integration is not implemented or deployed.**
 
 Scheduled for **MRP Month 9 — December 2026**, owned by **Andre**.
 
@@ -43,3 +50,11 @@ and examples, Midnight integration approach, feasibility assessment, privacy
 considerations, open questions, and recommended implementation steps. The plan
 must explicitly answer the use-case/consumer and integration-target questions,
 or explain unresolved blockers and the evidence needed to resolve them.
+
+## Deliverable
+
+[Bulk payment metadata and Midnight integration plan](../../docs/bulk-payment-metadata-midnight-plan.md)
+contains the code findings, metadata and report examples, privacy/trust boundaries,
+integration alternatives, current toolchain dependencies, implementation phases,
+validation scenarios, and remaining implementation decisions. Its final section
+maps the completed research to the scope above.

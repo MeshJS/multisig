@@ -371,10 +371,10 @@ export const TRACKS: Track[] = [
         // December is column 8 in this May-based chart; ROADMAP.md calls it MRP Month 9.
         start: 8,
         span: 1,
-        status: "planned",
+        status: "done",
         owner: "A",
         detail:
-          "MRP Month 9 (December 2026): research metadata for existing task-board bulk payouts and how it could work with Midnight. Determine use cases, proof consumers, and the integration target during research. Deliver a plan file covering the metadata design, integration approach, feasibility, limitations, and implementation steps.",
+          "Research completed 7 December 2026: the plan defines five spending categories and batch/monthly reports for Mesh treasury signers, using approval-bound Cardano metadata, a dedicated Midnight Compact contract, and independent payment/completeness verification. Feasibility, privacy, limitations, implementation phases, and validation are documented. The integration remains future work.",
       },
     ],
   },
@@ -402,10 +402,10 @@ export const TRACKS: Track[] = [
         label: "10+ videos",
         start: 8,
         span: 1,
-        status: "planned",
+        status: "done",
         owner: "A",
         detail:
-          "MRP Month 9 (December 2026): create at least 10 social videos mixing Mesh Multisig feature demos, onboarding tutorials, and promotional clips. Build with Remotion in a separate repository; completion evidence is finished video exports and links to the Remotion source.",
+          "Completed 15 December 2026: ten vertical social films (feature demos, onboarding tutorials, and promos) built with Remotion in mesh-multisig-videos; finished exports in Drive; inventory maps each MP4 to its composition ID. Export review covered text fit, product accuracy, and 1080×1920 social format.",
       },
       {
         label: "Vesting",
