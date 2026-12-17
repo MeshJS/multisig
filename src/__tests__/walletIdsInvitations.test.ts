@@ -6,6 +6,7 @@ import {
   it,
   jest,
 } from "@jest/globals";
+import { TRPCError } from "@trpc/server";
 import type { NextApiRequest, NextApiResponse } from "next";
 
 import { createMockResponse, makeBearerAuth } from "./apiTestUtils";
@@ -172,5 +173,39 @@ describe("walletIds and unaccepted invitations", () => {
         { walletId: "w-verified", walletName: "Ops" },
       ]),
     );
+  });
+});
+
+describe("walletIds error mapping (human path)", () => {
+  function request(): NextApiRequest {
+    return {
+      method: "GET",
+      headers: makeBearerAuth(),
+      query: { address: ME },
+    } as unknown as NextApiRequest;
+  }
+
+  it("answers the tRPC rate limiter with 429, not 500", async () => {
+    (getUserWalletsMock as jest.Mock).mockRejectedValue(
+      new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many requests" }) as never,
+    );
+    const res = createMockResponse();
+    await handler(request(), res);
+    expect(res.status).toHaveBeenCalledWith(429);
+    expect(res.setHeader).toHaveBeenCalledWith("Retry-After", "60");
+    expect(res.json).toHaveBeenCalledWith({ error: "Too many requests", code: "TOO_MANY_REQUESTS", retryAfterSeconds: 60 });
+  });
+
+  it("keeps a database failure a generic 500", async () => {
+    (getUserWalletsMock as jest.Mock).mockRejectedValue(
+      new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Can't reach database server at db:5432" }) as never,
+    );
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const res = createMockResponse();
+    await handler(request(), res);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal Server Error" });
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
   });
 });

@@ -9,6 +9,7 @@ import { db } from "@/server/db";
 import { type DbWalletWithLegacy } from "@/types/wallet";
 import { applyRateLimit } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
+import { sendTrpcRateLimited } from "@/lib/server/trpcRateLimit";
 import {
   decodeNativeScriptFromCbor,
   decodedToNativeScript,
@@ -74,16 +75,28 @@ export default async function handler(
     });
     // getWallet throws TRPCErrors for unknown/inaccessible wallets — map them
     // to proper statuses instead of letting them surface as a 500.
+    //
+    // Only those denials, and the tRPC rate limiter's TOO_MANY_REQUESTS, are
+    // client errors. createCaller wraps a database failure as a TRPCError too
+    // (INTERNAL_SERVER_ERROR), which used to fall into a catch-all 400 "Wallet
+    // not found or not accessible": an outage reported as the caller's
+    // mistake, so a bot dropped the wallet instead of retrying. It now
+    // rethrows to the logged 500 below.
     let walletFetch: DbWallet | null = null;
     try {
       walletFetch = await caller.wallet.getWallet({ walletId, address });
     } catch (err) {
       if (err instanceof TRPCError) {
+        if (err.code === "TOO_MANY_REQUESTS") {
+          return sendTrpcRateLimited(res);
+        }
         const status =
           err.code === "NOT_FOUND" ? 404
           : err.code === "FORBIDDEN" || err.code === "UNAUTHORIZED" ? 403
-          : 400;
-        return res.status(status).json({ error: "Wallet not found or not accessible" });
+          : undefined;
+        if (status !== undefined) {
+          return res.status(status).json({ error: "Wallet not found or not accessible" });
+        }
       }
       throw err;
     }
@@ -143,7 +156,7 @@ export default async function handler(
       })),
     );
   } catch (error) {
-    console.error("Error fetching wallet IDs:", error);
+    console.error("Error in nativeScript handler:", error);
     res.status(500).json({ error: "Internal Server Error" });
   }
 }

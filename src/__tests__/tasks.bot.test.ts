@@ -244,4 +244,32 @@ describe("tasks v1 API — human identity", () => {
     expect(res.status).toHaveBeenCalledWith(403);
     expect(res.json).toHaveBeenCalledWith({ error: "Not authorized for this wallet", code: "FORBIDDEN" });
   });
+
+  it("answers a database failure with a generic 500, never the driver's text", async () => {
+    // createCaller wraps a Prisma fault as INTERNAL_SERVER_ERROR and keeps its message.
+    const leaky = "Can't reach database server at `db.internal.railway:5432`";
+    (taskListMock as any).mockRejectedValue(new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: leaky }));
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const res = createMockResponse();
+    await handler(
+      { method: "GET", headers: makeBearerAuth(), query: { walletId: "wallet-1", address: HUMAN_ADDRESS } } as unknown as NextApiRequest,
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal Server Error" });
+    expect(errorSpy).toHaveBeenCalled();
+    errorSpy.mockRestore();
+  });
+
+  it("answers the tRPC rate limiter with 429, not 500", async () => {
+    (taskListMock as any).mockRejectedValue(new TRPCError({ code: "TOO_MANY_REQUESTS", message: "Too many requests" }));
+    const res = createMockResponse();
+    await handler(
+      { method: "GET", headers: makeBearerAuth(), query: { walletId: "wallet-1", address: HUMAN_ADDRESS } } as unknown as NextApiRequest,
+      res,
+    );
+    expect(res.status).toHaveBeenCalledWith(429);
+    expect(res.setHeader).toHaveBeenCalledWith("Retry-After", "60");
+    expect(res.json).toHaveBeenCalledWith({ error: "Too many requests", code: "TOO_MANY_REQUESTS", retryAfterSeconds: 60 });
+  });
 });
