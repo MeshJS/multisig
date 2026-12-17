@@ -23,11 +23,8 @@ import { useToast } from "@/hooks/use-toast";
 import { ToastAction } from "@/components/ui/toast";
 import useActiveWallet from "@/hooks/useActiveWallet";
 import { applyDRepCert } from "@/lib/tx-builders/buildDRepCertTx";
+import { pinJsonDocument } from "@/lib/governance/pinDocument";
 import { getFriendlyError } from "@/utils/errors";
-
-interface PutResponse {
-  url: string;
-}
 
 interface RegisterDRepProps {
   onClose?: () => void;
@@ -110,20 +107,13 @@ export default function RegisterDRep({ onClose }: RegisterDRepProps = {}) {
       appWallet,
     );
 
-    // Upload the compacted JSON-LD (readable format)
-    const rawResponse = await fetch("/api/pinata-storage/put", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        pathname: `drep/${formState.givenName}.jsonld`,
-        value: JSON.stringify(metadataResult.compacted, null, 2), // Pretty print for readability
-      }),
-    });
-    const res = (await rawResponse.json()) as PutResponse;
-    const anchorUrl = res.url;
+    // Upload the compacted JSON-LD (readable format). Throws with a readable
+    // reason if the pin fails, so no certificate is built without an anchor.
+    const anchorUrl = await pinJsonDocument(
+      `drep/${formState.givenName}.jsonld`,
+      JSON.stringify(metadataResult.compacted, null, 2), // Pretty print for readability
+      "Metadata",
+    );
 
     // Return the raw JSON-LD object; the hash is computed deterministically inside the tx builder
     return { anchorUrl, anchorJson: metadataResult.compacted };

@@ -236,12 +236,13 @@ export default async function handler(
     });
 
     if (!pinataResponse.ok) {
+      // Pinata's status and body describe the project's account (an expired
+      // PINATA_JWT is a 401), not the caller, so they stay in the logs and
+      // the caller gets a 502: passed through, a 401 read as the caller's own
+      // session having expired.
       const errorText = await pinataResponse.text();
-      console.error("Pinata upload error:", errorText);
-      return res.status(pinataResponse.status).json({
-        error: "Pinata upload failed",
-        details: errorText,
-      });
+      console.error("Pinata upload error:", pinataResponse.status, errorText);
+      return res.status(502).json({ error: "Pinata upload failed" });
     }
 
     const pinataData = (await pinataResponse.json()) as PinataResponse;
@@ -254,9 +255,6 @@ export default async function handler(
     });
   } catch (err) {
     console.error("File upload error:", err);
-    return res.status(500).json({
-      error: "Internal Server Error",
-      details: err instanceof Error ? err.message : String(err),
-    });
+    return res.status(500).json({ error: "Internal Server Error" });
   }
 }

@@ -1,6 +1,7 @@
 import { hashDrepAnchor } from "@meshsdk/core";
 
 import { fetchIpfsJson } from "@/lib/ipfs";
+import { pinJsonDocument } from "@/lib/governance/pinDocument";
 
 /**
  * CIP-100 vote-rationale document tooling, shared by the ballot editor, the
@@ -106,32 +107,12 @@ export async function uploadRationaleToPinata(
   jsonLd: RationaleJsonLd | Record<string, unknown>,
 ): Promise<RationaleAnchor> {
   const payload = JSON.stringify(jsonLd, null, 2);
-  const response = await fetch("/api/pinata-storage/put", {
-    method: "POST",
-    headers: {
-      Accept: "application/json",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      pathname: `rationale/rationale-${Date.now()}.jsonld`,
-      value: payload,
-    }),
-  });
-  if (!response.ok) {
-    let detail = `status ${response.status}`;
-    try {
-      const err = (await response.json()) as { error?: string };
-      if (err?.error) detail = err.error;
-    } catch {
-      // keep the status detail
-    }
-    throw new Error(`Rationale upload failed: ${detail}`);
-  }
-  const res = (await response.json()) as { url?: string };
-  if (!res.url) {
-    throw new Error("Rationale upload failed: no URL returned");
-  }
-  return { url: res.url, hash: computeAnchorHash(jsonLd) };
+  const url = await pinJsonDocument(
+    `rationale/rationale-${Date.now()}.jsonld`,
+    payload,
+    "Rationale",
+  );
+  return { url, hash: computeAnchorHash(jsonLd) };
 }
 
 /**
