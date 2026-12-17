@@ -177,6 +177,20 @@ export const userRouter = createTRPCRouter({
       });
     }),
 
+  // Co-signer lookup: the wallet screens pass their signer list to show
+  // avatars and to address Discord reminders. A linked Discord account is
+  // private (see PUBLIC_USER_SELECT), so an address is answered only when it
+  // is the caller's own, or a signer of a wallet the caller is a signer or
+  // owner of. Before, any session could map any 50 addresses to Discord
+  // accounts per call, with nothing recorded.
+  //
+  // Residual exposure, deliberately left to a product decision: createWallet
+  // accepts any list of addresses as signers (no cap, no consent, and the
+  // audit row records only the count), so one crafted wallet still unlocks
+  // this lookup for every address it lists. Closing that means bounding
+  // createWallet or answering only for signers in the wallet's `verified`
+  // list; this change removes the zero-effort path and keeps the screens'
+  // legitimate use intact.
   getDiscordIds: protectedProcedure
     .input(
       z.object({
@@ -184,10 +198,40 @@ export const userRouter = createTRPCRouter({
       }),
     )
     .query(async ({ ctx, input }) => {
+      const callers = callerAddresses(ctx);
+      const requested = [...new Set(input.addresses)];
+      const visible = new Set(requested.filter((a) => callers.has(a)));
+      const others = requested.filter((a) => !callers.has(a));
+
+      if (others.length > 0 && callers.size > 0) {
+        const shared = await ctx.db.wallet.findMany({
+          where: {
+            AND: [
+              {
+                OR: [
+                  { signersAddresses: { hasSome: [...callers] } },
+                  { ownerAddress: { in: [...callers] } },
+                ],
+              },
+              { signersAddresses: { hasSome: others } },
+            ],
+          },
+          select: { signersAddresses: true },
+        });
+        const othersSet = new Set(others);
+        for (const wallet of shared) {
+          for (const signer of wallet.signersAddresses) {
+            if (othersSet.has(signer)) visible.add(signer);
+          }
+        }
+      }
+
+      if (visible.size === 0) return {} as Record<string, string>;
+
       const users = await ctx.db.user.findMany({
         where: {
           address: {
-            in: input.addresses,
+            in: [...visible],
           },
         },
         select: {
@@ -212,8 +256,7 @@ export const userRouter = createTRPCRouter({
   // "link Discord" prompt on the signers card). Any other address answers
   // null, the same as "not linked": being signed in proves who you are, not
   // a right to look up who someone else is on Discord. (getDiscordIds, the
-  // co-signer lookup, is still open to any session; scoping it to wallets
-  // the caller shares is a separate change.)
+  // co-signer lookup, answers for signers of wallets the caller shares.)
   getUserDiscordId: protectedProcedure
     .input(z.object({ address: z.string().min(1, "address required") }))
     .query(async ({ ctx, input }) => {
