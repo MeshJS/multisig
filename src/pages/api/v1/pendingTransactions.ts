@@ -6,6 +6,10 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { applyRateLimit, applyBotRateLimit } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
 import { getBotWalletAccess } from "@/lib/auth/botAccess";
+import {
+  isWalletAccessDenial,
+  walletAccessErrorResponse,
+} from "@/lib/server/v1AccessErrors";
 
 export default async function handler(
   req: NextApiRequest,
@@ -84,15 +88,30 @@ export default async function handler(
       ip: getClientIP(req),
     });
 
-    const wallet = await caller.wallet.getWallet({ walletId, address });
-    if (!wallet) {
-      return res.status(404).json({ error: "Wallet not found" });
+    // getWallet throws TRPCError FORBIDDEN when the caller is not a signer —
+    // including for an unknown walletId, since it filters on signers, so a
+    // human caller gets 403 there rather than the bot path's 404. That is a
+    // denial, not a server fault: answer it 403 instead of letting the
+    // catch-all turn it into a 500 (which bots and MCP clients retry).
+    // Anything else still falls through to the 500.
+    try {
+      const wallet = await caller.wallet.getWallet({ walletId, address });
+      if (!wallet) {
+        return res.status(404).json({ error: "Wallet not found" });
+      }
+
+      const pendingTransactions =
+        await caller.transaction.getPendingTransactions({ walletId });
+
+      return res.status(200).json(pendingTransactions);
+    } catch (error) {
+      if (!isWalletAccessDenial(error)) throw error;
+      const { status, body } = walletAccessErrorResponse(
+        error,
+        "v1/pendingTransactions",
+      );
+      return res.status(status).json(body);
     }
-
-    const pendingTransactions =
-      await caller.transaction.getPendingTransactions({ walletId });
-
-    return res.status(200).json(pendingTransactions);
   } catch (error) {
     console.error("Error in pendingTransactions handler", {
       message: (error as Error)?.message,

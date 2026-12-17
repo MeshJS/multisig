@@ -15,6 +15,10 @@ import { applyRateLimit, applyBotRateLimit } from "@/lib/security/requestGuards"
 import { getClientIP } from "@/lib/security/rateLimit";
 import { assertBotWalletAccess, getBotWalletAccess } from "@/lib/auth/botAccess";
 import { resolveWalletScriptAddress } from "@/lib/server/walletScriptAddress";
+import {
+  isWalletAccessDenial,
+  walletAccessErrorResponse,
+} from "@/lib/server/v1AccessErrors";
 import { isProviderNotFoundError } from "@/lib/server/providerErrors";
 
 export default async function handler(
@@ -96,16 +100,26 @@ export default async function handler(
       const result = await assertBotWalletAccess(db, walletId, payload, false);
       walletFetch = result.wallet as DbWallet;
     } else {
-      pendingTxsResult = await caller.transaction.getPendingTransactions({
-        walletId,
-      });
-      if (!pendingTxsResult) {
-        return res.status(500).json({ error: "Wallet could not fetch pending Txs" });
+      // The tRPC procedures throw TRPCError NOT_FOUND / FORBIDDEN when the
+      // caller may not read this wallet. Answer those 404/403 like the bot
+      // path does; the catch-all below would report them as a 500, which
+      // bots and MCP clients treat as transient and retry.
+      try {
+        pendingTxsResult = await caller.transaction.getPendingTransactions({
+          walletId,
+        });
+        if (!pendingTxsResult) {
+          return res.status(500).json({ error: "Wallet could not fetch pending Txs" });
+        }
+        walletFetch = await caller.wallet.getWallet({
+          walletId,
+          address,
+        });
+      } catch (error) {
+        if (!isWalletAccessDenial(error)) throw error;
+        const { status, body } = walletAccessErrorResponse(error, "v1/freeUtxos");
+        return res.status(status).json(body);
       }
-      walletFetch = await caller.wallet.getWallet({
-        walletId,
-        address,
-      });
     }
 
     if (!walletFetch) {

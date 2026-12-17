@@ -50,6 +50,18 @@ function messageOr(error: unknown, fallback: string): string {
 }
 
 /**
+ * True for the access denials the helpers throw on purpose — the errors
+ * `walletAccessErrorResponse` answers with a 4xx. Handlers whose catch-all
+ * already logs and answers 500 use this to map only the denials and let
+ * everything else (an outage, a bug) keep its existing 500 path.
+ */
+export function isWalletAccessDenial(error: unknown): boolean {
+  if (error instanceof BotAccessError) return true;
+  const code = errorCode(error);
+  return code === "NOT_FOUND" || (code !== undefined && DENIAL_CODES.has(code));
+}
+
+/**
  * Response for an error thrown while authorizing the caller for a wallet.
  * `context` names the route in the server log for unexpected errors.
  */
