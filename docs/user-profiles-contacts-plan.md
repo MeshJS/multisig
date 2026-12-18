@@ -1,6 +1,6 @@
 # User profiles and contacts implementation plan
 
-**Phases 1 and 2 implemented locally · Andre · December 2026 · Updated 2026-12-17**
+**Phases 1–3 implemented locally · Andre · December 2026 · Updated 2026-12-18**
 
 [Feature note and acceptance criteria](../vault/features/User%20Profiles%20%26%20Contacts.md) · [Month 9 roadmap](../ROADMAP.md#month-9--december-2026)
 
@@ -141,19 +141,19 @@ The wallet image and linked accounts remain unchanged.
 
 ## Phase 3 — Dedicated Contacts page
 
-- [ ] Add `src/pages/contacts/index.tsx` and a Contacts link alongside
+- [x] Add [Contacts](../src/pages/contacts/index.tsx) and a Contacts link alongside
   My wallets in [MenuWallets](../src/components/common/overall-layout/menus/wallets.tsx).
   Check desktop, mobile and the signed-out public shell. Require wallet
   authorisation before fetching any private records.
-- [ ] Default to **My Contacts**. Support
+- [x] Default to **My Contacts**. Support
   `/contacts?tab=wallet&walletId=<id>` for **Wallet Contacts**. Limit the
   selector to accessible wallets. Handle no wallets, stale links and lost
   access without silently changing the destination of an edit.
-- [ ] Extract a reusable `ContactList` and `ContactDialog` from Overview.
+- [x] Extract a reusable `ContactList` and `ContactDialog` from Overview.
   Include name/address search, copy full address, add, edit, confirm delete
   and loading, empty, no-match and retry states. Show the active book in
   dialogs and display both addresses when confirming an address change.
-- [ ] For **Copy to wallet**, select the destination and preview the shared
+- [x] For **Copy to wallet**, select the destination and preview the shared
   name and full address. Start with a blank description. Explicitly confirm
   what will be visible to other members. Save an independent copy and
   invalidate the destination list. Keep both records intact on conflicts.
@@ -161,6 +161,20 @@ The wallet image and linked accounts remain unchanged.
 **Exit check** — A user without a multisig can manage private contacts.
 With two wallets, the selector, deep links and mutations target the correct
 book. Editing the source after copying leaves the shared copy unchanged.
+
+### Phase 3 handoff
+
+- [Wallet choices](../src/server/api/routers/contacts.ts) come from
+  `contact.listWallets`. The query returns IDs and names for the active
+  account's signer and owner memberships. Without a valid selection, the
+  shared tab prompts the user to choose a wallet.
+- The [list](../src/components/pages/contacts/ContactList.tsx) and
+  [dialog](../src/components/pages/contacts/ContactDialog.tsx) also power
+  Overview. A copy uses the existing shared create operation after review.
+  Private notes stay in the original record. No schema changes are needed.
+- [Browser coverage](../e2e/tests/contacts.spec.ts) uses simulated wallet
+  and API responses. [PostgreSQL tests](../src/__tests__/trpc/profilesContacts.test.ts)
+  check wallet choices and access isolation.
 
 ## Phase 4 — Overview and signer recognition
 

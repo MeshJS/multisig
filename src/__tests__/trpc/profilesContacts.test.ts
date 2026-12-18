@@ -333,6 +333,15 @@ describe("profile and contact access (Postgres)", () => {
       where: { id: walletId },
       data: { ownerAddress: owner },
     });
+    const books = (address: string) =>
+      as(address, [alice]).contact.listWallets({ activeAddress: address });
+    const entry = { id: walletId, name: expect.any(String) };
+    expect(await books(owner)).toContainEqual(entry);
+    expect(await books(bob)).toContainEqual(entry);
+    expect(await books(outsider)).not.toContainEqual(entry);
+    await expect(as(outsider).contact.listWallets(active)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
     const row = await db.contact.create({
       data: { walletId, address: "legacy", name: "Old" },
     });

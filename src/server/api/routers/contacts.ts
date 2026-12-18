@@ -2,7 +2,11 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 
 import { createTRPCRouter, protectedProcedure, type AuthCtx } from "../trpc";
-import { activeAddress, assertSessionAddress } from "../activeUser";
+import {
+  activeAddress,
+  activeAddressProcedure,
+  assertSessionAddress,
+} from "../activeUser";
 import {
   contactChanges,
   contactFields,
@@ -60,6 +64,20 @@ async function requireContact(ctx: AuthCtx, id: string, selected?: string) {
 }
 
 export const contactRouter = createTRPCRouter({
+  // Owners can manage a book even when they are not listed as signers.
+  listWallets: activeAddressProcedure.query(({ ctx, input }) =>
+    ctx.db.wallet.findMany({
+      where: {
+        OR: [
+          { ownerAddress: input.activeAddress },
+          { signersAddresses: { has: input.activeAddress } },
+        ],
+      },
+      select: { id: true, name: true },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
+    }),
+  ),
+
   getAll: contactProcedure.input(walletInput).query(async ({ ctx, input }) => {
     await assertWalletAccess(ctx, input.walletId, input.activeAddress);
     return ctx.db.contact.findMany({
