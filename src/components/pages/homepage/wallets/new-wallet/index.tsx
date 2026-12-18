@@ -19,6 +19,7 @@ import SignersCard, {
 import AdvancedOptionsCard from "@/components/pages/homepage/wallets/new-wallet/nWAdvancedOptionsCard";
 import WalletActionButtons from "@/components/pages/homepage/wallets/new-wallet/nWActionButtons";
 import InspectMultisigScript from "@/components/multisig/inspect-multisig-script";
+import { inviteUrlFor } from "@/utils/inviteUrl";
 
 
 export default function PageNewWallet() {
@@ -125,7 +126,7 @@ export default function PageNewWallet() {
       setLoading(false);
       await router.push(`/wallets/new-wallet/${data.id}`);
       await navigator.clipboard.writeText(
-        `https://multisig.meshjs.dev/wallets/invite/${data.id}`,
+        inviteUrlFor(data.id),
       );
       toast({
         title: "Wallet Saved and invite link copied",

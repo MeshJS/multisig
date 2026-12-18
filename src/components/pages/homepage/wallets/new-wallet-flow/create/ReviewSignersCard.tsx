@@ -40,6 +40,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { deserializeAddress, serializeRewardAddress } from "@meshsdk/core";
+import { useInviteUrl } from "@/hooks/useInviteUrl";
 
 const MAX_SIGNER_NAME_LENGTH = 32;
 
@@ -140,6 +141,7 @@ const ReviewSignersCard: React.FC<ReviewSignersCardProps> = ({
   } = signerConfig;
 
   const { toast } = useToast();
+  const inviteUrl = useInviteUrl(walletId);
 
   // State for edit mode
   const [editMode, setEditMode] = React.useState<"list" | "edit" | "add">(
@@ -570,14 +572,14 @@ const ReviewSignersCard: React.FC<ReviewSignersCardProps> = ({
                 </p>
                 <div className="flex items-center gap-2 rounded-md bg-muted p-2.5">
                   <span className="flex-1 break-all font-mono text-xs">
-                    {`https://multisig.meshjs.dev/wallets/invite/${walletId}`}
+                    {inviteUrl}
                   </span>
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => {
                       navigator.clipboard.writeText(
-                        `https://multisig.meshjs.dev/wallets/invite/${walletId}`,
+                        inviteUrl,
                       );
                       toast({
                         title: "Copied!",
