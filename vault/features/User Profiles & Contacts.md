@@ -13,9 +13,10 @@ Scheduled for **MRP Month 9 — December 2026**, owned by **Andre**.
 See the [implementation plan](../../docs/user-profiles-contacts-plan.md)
 and [roadmap](../../ROADMAP.md#month-9--december-2026).
 
-**Progress, 2026-12-17.** Phase 1 data and permission changes are implemented
-and tested locally. The profile editor, personal address book and recipient
-picker are still planned. The migration has not been deployed.
+**Progress, 2026-12-17.** Phases 1 and 2 are implemented locally. The Phase 1
+migration is applied to the local development database. Users can edit their
+profile, opt into sharing with accepted wallets and view shared signer profiles
+on Overview. The personal address book and recipient picker are still planned.
 
 ## Goal
 

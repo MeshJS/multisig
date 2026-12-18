@@ -1,6 +1,6 @@
 # User profiles and contacts implementation plan
 
-**Phase 1 implemented locally · Andre · December 2026 · Updated 2026-12-17**
+**Phases 1 and 2 implemented locally · Andre · December 2026 · Updated 2026-12-17**
 
 [Feature note and acceptance criteria](../vault/features/User%20Profiles%20%26%20Contacts.md) · [Month 9 roadmap](../ROADMAP.md#month-9--december-2026)
 
@@ -96,8 +96,9 @@ returns no shared profile. Public user lookup responses remain unchanged.
   address must match the network of the authorised account. A duplicate
   address returns `CONFLICT`.
 - The [migration](../prisma/migrations/20261217090000_user_profiles_and_personal_contacts/migration.sql)
-  was applied only to a temporary PostgreSQL instance after the 47 previous
-  migrations. Existing user and contact fixtures were preserved. Both
+  was rehearsed on a temporary PostgreSQL instance after the 47 previous
+  migrations and applied to the local development database. The rehearsal
+  preserved existing user and contact fixtures. Both
   `anon` and `authenticated` were denied direct reads, inserts, updates and
   deletes on all three tables even with table privileges granted for the test.
 - [PostgreSQL coverage](../src/__tests__/trpc/profilesContacts.test.ts)
@@ -108,21 +109,35 @@ returns no shared profile. Public user lookup responses remain unchanged.
 
 ## Phase 2 — Profile editor and identity components
 
-- [ ] Add a profile card to [the account page](../src/pages/user/index.tsx)
-  with edit, save, cancel and clear actions. Suggest a 160-character bio limit.
+- [x] Add a profile card to [the account page](../src/pages/user/index.tsx)
+  with edit, save, cancel and clear actions. Limit bios to 160 characters.
   Explain that opting in covers all accepted wallets, including future ones.
-- [ ] Adapt [ImgDragAndDrop](../src/components/common/ImgDragAndDrop.tsx)
+- [x] Adapt [ImgDragAndDrop](../src/components/common/ImgDragAndDrop.tsx)
   for upload-only avatars. Warn before upload that IPFS files may persist
   publicly even if the edit is cancelled. Reuse the authenticated
   [Pinata endpoint](../src/pages/api/pinata-storage/image/put.ts) and its
   1 MB limit. Store a validated CID and render through the app's gateway.
   Removing a photo clears the reference. Never promise deletion from IPFS.
-- [ ] Share `UserAvatar` and `UserProfilePopover` across the account menu
+- [x] Share `UserAvatar` and `UserProfilePopover` across the account menu
   and signer cards. Fall back to initials or a neutral icon on missing or
   failed images. Keep the existing account, bot and connection controls.
 
 **Exit check** — Save, reload, edit, revoke sharing and clear a profile.
 The wallet image and linked accounts remain unchanged.
+
+### Phase 2 handoff
+
+- The [editor](../src/components/pages/user/ProfileCard.tsx) previews a selected
+  photo locally until **Save changes**. If the upload succeeds but the profile
+  write fails, retrying reuses the CID. Cancelling then leaves the upload on
+  IPFS. **Clear profile** clears the draft and switches off sharing. Save to
+  apply those changes or cancel to keep the previous profile.
+- The [identity components](../src/components/common/UserProfile.tsx) show
+  your name and address in the account menu. On Overview, open a shared
+  signer avatar to see the bio and full address alongside the signer's role.
+- The [browser test](../e2e/tests/user-profile.spec.ts) uses a synthetic wallet
+  and simulated API and gateway responses. Phase 2 uses the Phase 1 schema
+  without another migration.
 
 ## Phase 3 — Dedicated Contacts page
 

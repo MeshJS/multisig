@@ -16,6 +16,8 @@ import { useUserStore } from "@/lib/zustand/user";
 import { api } from "@/utils/api";
 import { useState } from "react";
 import useUTXOS from "@/hooks/useUTXOS";
+import useMyProfile from "@/hooks/useMyProfile";
+import { UserAvatar, UserProfilePopover } from "@/components/common/UserProfile";
 
 interface UserDropDownWrapperProps {
   mode: "button" | "menu-item";
@@ -36,6 +38,7 @@ export default function UserDropDownWrapper({
   const setPastWallet = useUserStore((state) => state.setPastWallet);
   const setPastUtxosEnabled = useUserStore((state) => state.setPastUtxosEnabled);
   const userAddress = useUserStore((state) => state.userAddress);
+  const { profile } = useMyProfile(userAddress);
   const [open, setOpen] = useState(false);
 
   const unlinkDiscordMutation = api.user.unlinkDiscord.useMutation({
@@ -216,8 +219,16 @@ export default function UserDropDownWrapper({
     if (onAction) onAction();
   }
 
+  const identity = profile && userAddress && (
+    <>
+      <UserProfilePopover profile={profile} address={userAddress} />
+      <DropdownMenuSeparator />
+    </>
+  );
+
   const menuContent = (
     <>
+      {identity}
       <DropdownMenuItem onClick={handleUserProfile}>
         <User className="h-4 w-4 mr-2" />
         User Profile
@@ -245,11 +256,11 @@ export default function UserDropDownWrapper({
       <DropdownMenu open={open} onOpenChange={setOpen}>
         <DropdownMenuTrigger asChild>
           <Button variant="secondary" size="icon" className="rounded-full">
-            <CircleUser className="h-5 w-5" />
+            {profile ? <UserAvatar {...profile} /> : <CircleUser className="h-5 w-5" />}
             <span className="sr-only">Toggle user menu</span>
           </Button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent align="end">
+        <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
           {menuContent}
         </DropdownMenuContent>
       </DropdownMenu>
@@ -260,13 +271,11 @@ export default function UserDropDownWrapper({
   if (mode === "menu-item") {
     return (
       <>
-        <div 
-          className="flex items-center gap-2 cursor-pointer"
-          onClick={handleUserProfile}
-        >
+        {identity}
+        <DropdownMenuItem className="flex items-center gap-2 cursor-pointer" onSelect={handleUserProfile}>
           <User className="h-4 w-4" />
           <span>User Profile</span>
-        </div>
+        </DropdownMenuItem>
         <div 
           className="flex items-center gap-2 cursor-pointer"
           onClick={handleCopyAddress}

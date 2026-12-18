@@ -5,7 +5,8 @@ import { getFirstAndLast } from "@/utils/strings";
 import { useUserStore } from "@/lib/zustand/user";
 import { api } from "@/utils/api";
 import { useToast } from "@/hooks/use-toast";
-import { Check, X, Copy, User } from "lucide-react";
+import { Check, X, Copy } from "lucide-react";
+import { UserAvatar, UserProfilePopover } from "@/components/common/UserProfile";
 import {
   Tooltip,
   TooltipContent,
@@ -14,56 +15,22 @@ import {
 } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { type Wallet } from "@/types/wallet";
-import Image from "next/image";
 import getDiscordAvatar from "@/lib/discord/getDiscordAvatar";
 
 interface ShowSignersProps {
   appWallet: Wallet;
 }
 
-interface ProfileIconWithDiscordProps {
-  discordId?: string;
-  size?: "sm" | "md";
-}
-
-function ProfileIconWithDiscord({ discordId, size = "md" }: ProfileIconWithDiscordProps) {
-  const [discordImageUrl, setDiscordImageUrl] = useState<string | null>(null);
-  const [isLoadingDiscord, setIsLoadingDiscord] = useState(false);
-  
-  const iconSize = size === "sm" ? "w-6 h-6" : "w-7 h-7";
-  const imageSize = size === "sm" ? 24 : 28;
-
+function DiscordAvatar({ discordId }: { discordId: string }) {
+  const [url, setUrl] = useState<string>();
   useEffect(() => {
-    if (discordId) {
-      setIsLoadingDiscord(true);
-      getDiscordAvatar(discordId)
-        .then((url) => {
-          setDiscordImageUrl(url);
-          setIsLoadingDiscord(false);
-        })
-        .catch(() => {
-          setIsLoadingDiscord(false);
-        });
-    } else {
-      setDiscordImageUrl(null);
-    }
+    let cancelled = false;
+    void getDiscordAvatar(discordId).then((src) => {
+      if (!cancelled) setUrl(src);
+    });
+    return () => { cancelled = true; };
   }, [discordId]);
-
-  return (
-    <div className={`${iconSize} rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0 relative overflow-hidden`}>
-      {discordImageUrl && !isLoadingDiscord ? (
-        <Image
-          src={discordImageUrl}
-          width={imageSize}
-          height={imageSize}
-          alt="Discord avatar"
-          className="rounded-full"
-        />
-      ) : (
-        <User className={`${size === "sm" ? "w-3 h-3" : "w-3.5 h-3.5"} text-primary`} />
-      )}
-    </div>
-  );
+  return <UserAvatar preview={url} className="h-7 w-7 sm:h-8 sm:w-8" />;
 }
 
 export default function ShowSigners({ appWallet }: ShowSignersProps) {
@@ -137,6 +104,12 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
       },
     });
 
+  const profiles = api.profile.forWallet.useQuery(
+    { activeAddress: userAddress ?? "", walletId: appWallet.id },
+    { enabled: !!userAddress && !!appWallet.id, retry: false },
+  );
+  const sharedProfiles = profiles.isError ? undefined : profiles.data;
+
   const { data: discordIds, isLoading: isLoadingDiscordIds } =
     api.user.getDiscordIds.useQuery({
       addresses: appWallet.signersAddresses,
@@ -192,6 +165,14 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
           ? appWallet.signersDescriptions[index]
           : `Signer ${index + 1}`;
       const isVerified = appWallet.verified.includes(address);
+      const profile = isVerified ? sharedProfiles?.[address] : undefined;
+      const avatar = profile && (profile.avatarCid || profile.displayName || profile.bio) ? (
+        <UserProfilePopover profile={profile} signerLabel={signerName} address={address} />
+      ) : discordId ? (
+        <DiscordAvatar key={discordId} discordId={discordId} />
+      ) : (
+        <UserAvatar className="h-7 w-7 sm:h-8 sm:w-8" />
+      );
       const isCurrentUser = userAddress && address === userAddress;
 
       return (
@@ -200,9 +181,10 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
           <div className="flex flex-col gap-3 sm:hidden">
             {/* Header */}
             <div className="flex items-center gap-2">
-              <ProfileIconWithDiscord discordId={discordId} size="sm" />
+              {avatar}
               <div className="flex-1 min-w-0">
                 <h3 className="text-sm font-medium truncate">{signerName}</h3>
+                {profile?.displayName && <p dir="auto" className="truncate text-xs text-muted-foreground">{profile.displayName}</p>}
               </div>
               {/* Verification Status */}
               {isVerified ? (
@@ -266,7 +248,7 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
           <div className="hidden sm:flex items-center justify-between">
             <div className="flex items-center gap-3 flex-1 min-w-0">
               {/* User Icon */}
-              <ProfileIconWithDiscord discordId={discordId} size="md" />
+              {avatar}
               
               {/* Signer Info */}
               <div className="flex-1 min-w-0">
@@ -297,6 +279,7 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
                     </TooltipProvider>
                   )}
                 </div>
+                {profile?.displayName && <p dir="auto" className="truncate text-xs text-muted-foreground">{profile.displayName}</p>}
                 <div className="flex items-center gap-2 mt-1">
                   <span className="text-sm text-muted-foreground font-mono">
                     {getFirstAndLast(address)}
@@ -339,6 +322,7 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
     });
   }, [
     appWallet,
+    sharedProfiles,
     discordIds,
     userAddress,
     connected,

@@ -21,6 +21,7 @@ import { Badge } from "@/components/ui/badge";
 import BotManagementCard from "@/components/pages/user/BotManagementCard";
 import McpConnectionsCard from "@/components/pages/user/McpConnectionsCard";
 import SharedProxiesCard from "@/components/pages/user/SharedProxiesCard";
+import ProfileCard from "@/components/pages/user/ProfileCard";
 
 export const getServerSideProps = () => ({ props: {} });
 
@@ -151,6 +152,7 @@ export default function UserInfoPage() {
   return (
     <main className="flex w-full flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {userAddress && <ProfileCard key={userAddress} activeAddress={userAddress} />}
         <CardUI
           title="Wallet Connection"
           description="Active wallet mode and connection status"
