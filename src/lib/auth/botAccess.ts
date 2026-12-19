@@ -5,7 +5,7 @@ import { BotWalletRole } from "@prisma/client";
 import { parseScope, scopeIncludes, type BotScope } from "@/lib/auth/botKey";
 
 export type BotAccessResult =
-  | { allowed: false; reason: "wallet_not_found" | "not_granted" }
+  | { allowed: false; reason: "wallet_not_found" | "not_granted" | "bot_revoked" }
   | { allowed: true; role: "cosigner" | "observer" };
 
 /**
@@ -24,14 +24,36 @@ export class BotAccessError extends Error {
 }
 
 /**
+ * Whether the bot behind a JWT still exists. Revoking a bot deletes its BotKey
+ * (and the BotUser with it), but a bot JWT is self-contained and stays valid
+ * for up to an hour after botAuth issued it. WalletBotAccess has no foreign key
+ * to BotUser, so grants could outlive the bot, and `ownerAddress: "all"`
+ * wallets need no grant at all — without this check a revoked bot kept its
+ * wallet access until its token expired.
+ */
+async function botStillExists(db: PrismaClient, botId: string): Promise<boolean> {
+  const botUser = await db.botUser.findUnique({
+    where: { id: botId },
+    select: { id: true },
+  });
+  return botUser !== null;
+}
+
+/**
  * Check if a bot (by botId) can access the given wallet and with what role.
  * Wallet must have ownerAddress === "all" or a WalletBotAccess row for (walletId, botId).
+ * A revoked bot is refused before the wallet is looked up, so it cannot use
+ * the 404/403 split to probe which wallet ids exist.
  */
 export async function getBotWalletAccess(
   db: PrismaClient,
   walletId: string,
   botId: string,
 ): Promise<BotAccessResult> {
+  if (!(await botStillExists(db, botId))) {
+    return { allowed: false, reason: "bot_revoked" };
+  }
+
   const wallet = await db.wallet.findUnique({
     where: { id: walletId },
     select: { id: true, ownerAddress: true },
@@ -70,6 +92,10 @@ export async function getWalletAccessForBot(
   db: PrismaClient,
   botId: string,
 ): Promise<{ walletId: string; walletName: string; role: "cosigner" | "observer" }[]> {
+  // A revoked bot sees nothing — not its leftover grants, and not the
+  // ownerAddress "all" wallets every live bot can see.
+  if (!(await botStillExists(db, botId))) return [];
+
   const accessList = await db.walletBotAccess.findMany({
     where: { botId },
     select: { walletId: true, role: true },
@@ -128,6 +154,9 @@ export async function assertBotWalletAccess(
   if (!result.allowed) {
     if (result.reason === "wallet_not_found") {
       throw new BotAccessError(404, "Wallet not found");
+    }
+    if (result.reason === "bot_revoked") {
+      throw new BotAccessError(403, "Bot has been revoked");
     }
     throw new BotAccessError(403, "Bot not allowed for this wallet");
   }
