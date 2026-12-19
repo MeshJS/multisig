@@ -1,3 +1,4 @@
+import RecipientIdentity from "./recipient-identity";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -250,9 +251,7 @@ function TransactionRow({
                     );
                   })}
                 </div>
-                <div className="text-xs text-muted-foreground font-mono truncate">
-                  to {getFirstAndLast(output.address)}
-                </div>
+                <RecipientIdentity key={output.address} address={output.address} />
               </div>
             );
           } else if (!isSpend && output.address == appWallet.address) {

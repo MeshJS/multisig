@@ -1,11 +1,20 @@
 import { useState } from "react";
-import { Copy, Pencil, Plus, Search, Trash2, UsersRound } from "lucide-react";
+import {
+  Copy,
+  Pencil,
+  Plus,
+  Search,
+  Send,
+  Trash2,
+  UsersRound,
+} from "lucide-react";
 import { UserAvatar } from "@/components/common/UserProfile";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/hooks/use-toast";
 import { api } from "@/utils/api";
 import { ContactDialog, type ContactAction } from "./ContactDialog";
+import { SendDialog } from "./SendDialog";
 import type { WalletBook } from "./WalletPicker";
 
 // The parent keys the list by account and book so navigation discards drafts.
@@ -18,6 +27,7 @@ export function ContactList({
   wallet?: WalletBook;
   wallets?: WalletBook[];
 }) {
+  const [sending, setSending] = useState<string>();
   const [search, setSearch] = useState("");
   const [action, setAction] = useState<ContactAction>();
   const utils = api.useUtils();
@@ -74,6 +84,7 @@ export function ContactList({
       </p>
     );
   const contacts = query.data;
+  const recipient = contacts.find((c) => c.id === sending);
   const needle = search.trim().toLowerCase();
   const rows = contacts.filter(
     (item) =>
@@ -140,6 +151,14 @@ export function ContactList({
               )}
             </div>
             <div className="ml-auto flex max-w-full flex-wrap justify-end gap-1">
+              <Button
+                variant="outline"
+                size="sm"
+                className="gap-2"
+                onClick={() => setSending(item.id)}
+              >
+                <Send className="h-4 w-4" /> Send
+              </Button>
               {!wallet && wallets.length > 0 && (
                 <Button
                   variant="outline"
@@ -183,6 +202,15 @@ export function ContactList({
           </li>
         ))}
       </ul>
+      {recipient && (
+        <SendDialog
+          key={recipient.address}
+          activeAddress={activeAddress}
+          wallet={wallet}
+          contact={recipient}
+          onClose={() => setSending(undefined)}
+        />
+      )}
       {action && (
         <ContactDialog
           activeAddress={activeAddress}

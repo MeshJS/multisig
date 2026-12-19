@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
+import { consumeRecipient, pendingRecipient } from "@/lib/contactDraft";
 import { useRouter } from "next/router";
 import type { UTxO } from "@meshsdk/core";
 import type { Transaction } from "@prisma/client";
@@ -29,7 +30,6 @@ import {
 import SectionTitle from "@/components/ui/section-title";
 import useActiveWallet from "@/hooks/useActiveWallet";
 import useAddressLabels from "@/hooks/useAddressLabels";
-import useWalletContacts from "@/hooks/useWalletContacts";
 import { useAddressUtxos } from "@/hooks/useAddressUtxos";
 import useAppWallet from "@/hooks/useAppWallet";
 import useAvailableUtxos from "@/hooks/useAvailableUtxos";
@@ -137,7 +137,8 @@ export default function PageBuild() {
     (state) => state.walletAssetMetadata,
   );
   const walletsUtxos = useWalletsStore((state) => state.walletsUtxos);
-  const { labelAddress } = useAddressLabels(appWallet);
+  const directory = useAddressLabels(appWallet);
+  const { labelAddress } = directory;
   const { newTransaction } = useTransaction();
   const { activeWallet, userAddress, walletName, walletType } =
     useActiveWallet();
@@ -230,11 +231,48 @@ export default function PageBuild() {
 
   // One draft per wallet: entering the builder for a different wallet than
   // the draft was started for begins a fresh draft.
+  // Block both effects immediately on a failed handoff, including effect
+  // replays before React renders the error. A different wallet can still load.
+  const [handoffFailed, setHandoffFailed] = useState(false);
+  const blockedWallet = useRef<string | null>(null);
   useEffect(() => {
-    if (appWallet && storeWalletId !== appWallet.id) resetDraft(appWallet.id);
-  }, [appWallet, storeWalletId, resetDraft]);
+    if (!appWallet || !router.isReady || blockedWallet.current === appWallet.id)
+      return;
+    blockedWallet.current = null;
+    setHandoffFailed(false);
+    if (pendingRecipient()) {
+      if (!userAddress) return;
+      const eligible =
+        router.query.wallet === appWallet.id &&
+        !router.query.tx &&
+        !appWallet.isArchived &&
+        appWallet.signersAddresses.includes(userAddress);
+      const added = consumeRecipient({
+        account: userAddress,
+        network,
+        walletId: eligible ? appWallet.id : "",
+      });
+      if (!added) {
+        blockedWallet.current = appWallet.id;
+        setHandoffFailed(true);
+      }
+      return;
+    }
+    // A previous effect may already have changed the store in this render.
+    if (useTxBuilderStore.getState().walletId !== appWallet.id)
+      resetDraft(appWallet.id);
+  }, [
+    appWallet,
+    userAddress,
+    network,
+    router.isReady,
+    router.query.wallet,
+    router.query.tx,
+    resetDraft,
+  ]);
 
   useEffect(() => {
+    if (pendingRecipient() || blockedWallet.current) return;
     syncEnvironment({
       network,
       account:
@@ -243,6 +281,7 @@ export default function PageBuild() {
           : undefined,
     });
   }, [
+    appWallet?.id,
     network,
     activeWallet,
     userAddress,
@@ -353,24 +392,6 @@ export default function PageBuild() {
     if (appWallet.type === "any") return 1;
     return appWallet.numRequiredSigners ?? appWallet.signersAddresses.length;
   }, [appWallet]);
-
-  const { data: contacts } = useWalletContacts(appWallet?.id);
-  const contactEntries = useMemo(
-    () =>
-      (contacts ?? []).map((contact: { address: string; name: string }) => ({
-        address: contact.address,
-        label: contact.name,
-      })),
-    [contacts],
-  );
-  const signerEntries = useMemo(
-    () =>
-      (appWallet?.signersAddresses ?? []).map((address, index) => ({
-        address,
-        label: appWallet?.signersDescriptions?.[index] || `Signer ${index + 1}`,
-      })),
-    [appWallet],
-  );
 
   // Funds backing the sufficiency check: exact manual picks, or everything
   // spendable in auto mode. Undefined while UTxOs are still loading so the
@@ -1159,6 +1180,12 @@ export default function PageBuild() {
     setTxQueryParam(undefined);
   }
 
+  if (handoffFailed) return (
+    <div role="alert" className="space-y-3 p-6">
+      <p>The wallet, network or draft changed. Your recipient was not added.</p>
+      <Button onClick={() => void router.push("/contacts")}>Return to Contacts</Button>
+    </div>
+  );
   if (appWallet === undefined) return <WalletDetailSkeleton />;
 
   const busy = building || testing || signing || exporting;
@@ -1351,8 +1378,7 @@ export default function PageBuild() {
             multisigAddress={isMultisigSource ? undefined : appWallet.address}
             labelAddress={canvasLabelAddress}
             walletAssetMetadata={walletAssetMetadata}
-            contacts={contactEntries}
-            signers={signerEntries}
+            directory={directory}
             resolveProposalTitle={resolveProposalTitle}
             resolvePoolName={resolvePoolName}
             onAddStakeAction={() => setStakeDialogOpen(true)}

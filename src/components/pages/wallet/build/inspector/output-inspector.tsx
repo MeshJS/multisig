@@ -186,7 +186,7 @@ export default function OutputInspector({
 
       <div className="flex flex-col gap-1.5">
         <Label className="text-xs">Address</Label>
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-col items-start gap-1.5">
           <Input
             data-testid="tx-builder-output-address"
             type="text"
@@ -201,7 +201,7 @@ export default function OutputInspector({
             <Badge
               variant="outline"
               className={cn(
-                "shrink-0",
+                "max-w-full whitespace-normal break-all",
                 addressLabel.type === "self" &&
                   "border-blue-500 text-blue-700 dark:text-blue-400",
                 addressLabel.type === "signer" &&

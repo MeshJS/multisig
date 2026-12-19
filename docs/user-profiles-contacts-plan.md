@@ -1,6 +1,6 @@
 # User profiles and contacts implementation plan
 
-**Phases 1–4 implemented locally · Andre · December 2026 · Updated 2026-12-18**
+**Phases 1–5 implemented locally · Andre · December 2026 · Updated 2026-12-19**
 
 [Feature note and acceptance criteria](../vault/features/User%20Profiles%20%26%20Contacts.md) · [Month 9 roadmap](../ROADMAP.md#month-9--december-2026)
 
@@ -209,25 +209,25 @@ usable signer row. Saving a signer does not modify the wallet's signer list.
 
 ## Phase 5 — Recipient selection, history and payments
 
-- [ ] Build a searchable `ContactPicker` with separate Signers, Wallet Contacts
+- [x] Build a searchable `ContactPicker` with separate Signers, Wallet Contacts
   and My Contacts groups. Integrate it into both form layouts and the
   [canvas palette](../src/components/pages/wallet/build/palette.tsx).
   Keep manual entry. Distinguish duplicate names and expose the full address
   before selection. A selection supplies only the payment address.
-- [ ] Consolidate client label resolution around
+- [x] Consolidate client label resolution around
   [useAddressLabels](../src/hooks/useAddressLabels.ts). Match exact addresses.
   Prefer the multisig itself, explicit wallet signer description, wallet
   contact, personal contact, then permitted profile name. Preserve signer
   status independently, including the numbered fallback. Keep script
   indicators, full address access and risk warnings regardless of the label.
-- [ ] Show the label source when it could be confused with a wallet-approved
+- [x] Show the label source when it could be confused with a wallet-approved
   name. Personal labels and profile names are local display hints. Never
   serialise them into transactions, shared reviews, exports or metadata.
   Keep server-side review labels wallet-controlled.
-- [ ] Add **Save contact** to eligible recipients in pending and historical
+- [x] Add **Save contact** to eligible recipients in pending and historical
   transactions. Pre-fill the exact address. Default to the personal book
   and refresh labels immediately after saving.
-- [ ] **Send** from a shared book targets that wallet. From My Contacts,
+- [x] **Send** from a shared book targets that wallet. From My Contacts,
   prompt for an eligible wallet if needed. If none exists, explain why Send
   is unavailable. Confirm the funding wallet and network, then open
   `/wallets/[wallet]/build` with an editable recipient and no amount.
@@ -239,6 +239,25 @@ usable signer row. Saving a signer does not modify the wallet's signer list.
 **Exit check** — Save an address from history in wallet A and select it in
 both builders in wallet B. Changing its label or saved address leaves an
 open draft's recipient unchanged. Reloading cannot add a duplicate output.
+
+### Phase 5 handoff
+
+- Both form layouts and the canvas use the same [recipient picker](../src/components/pages/contacts/ContactPicker.tsx).
+  The [directory](../src/lib/recipientDirectory.ts) matches exact addresses
+  and keeps personal and profile labels in the client. Only the address
+  goes into the draft. Shared reviews retain wallet-controlled labels.
+- [Save contact](../src/components/pages/wallet/transactions/recipient-identity.tsx)
+  uses the payment address from a pending or historical output. It saves
+  privately. Use **Copy to wallet** from Contacts to review and share an entry.
+- [Send](../src/components/pages/contacts/SendDialog.tsx) requires signer
+  access to an active wallet. It confirms the wallet, network and any draft
+  changes. The [one-time selection](../src/lib/contactDraft.ts) checks the
+  account, wallet, network and original draft again before adding an output.
+  A draft funded from another source requires explicit replacement.
+- [Unit tests](../src/__tests__/recipientDirectory.test.ts) cover address
+  matching, network checks and draft changes. [Browser tests](../e2e/tests/recipients.spec.ts)
+  use mocked wallets and transactions and stop at an editable draft.
+  Phase 5 requires no database changes.
 
 ## Phase 6 — Verification and rollout
 

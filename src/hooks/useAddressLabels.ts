@@ -1,61 +1,58 @@
 import { useMemo } from "react";
-import { deserializeAddress } from "@meshsdk/core";
-
-import type { AddressLabeler } from "@/types/token-flow";
+import { api } from "@/utils/api";
 import type { Wallet } from "@/types/wallet";
 import useWalletContacts from "@/hooks/useWalletContacts";
+import useWalletProfiles from "@/hooks/useWalletProfiles";
+import { useUserStore } from "@/lib/zustand/user";
+import { useSiteStore } from "@/lib/zustand/site";
+import { recipientDirectory } from "@/lib/recipientDirectory";
 
-/**
- * Shared address labeling: resolves an address to "Self (Multisig)", a
- * signer's description, or a contact name. Same logic as the inline
- * implementations in transaction-card.tsx and new-transaction/index.tsx
- * (kept in sync until those migrate here).
- */
-export default function useAddressLabels(appWallet?: Wallet): {
-  labelAddress: AddressLabeler;
-} {
-  const { data: contacts } = useWalletContacts(appWallet?.id);
+export type RecipientDirectory = ReturnType<typeof useAddressLabels>;
 
-  const contactMap = useMemo(() => {
-    const map = new Map<string, string>();
-    contacts?.forEach((contact: { address: string; name: string }) => {
-      map.set(contact.address, contact.name);
-    });
-    return map;
-  }, [contacts]);
-
-  const labelAddress = useMemo<AddressLabeler>(() => {
-    return (address: string) => {
-      if (address === appWallet?.address) {
-        return { label: "Self (Multisig)", type: "self" };
-      }
-
-      const signerIndex = appWallet?.signersAddresses?.findIndex(
-        (addr) => addr === address,
-      );
-      if (signerIndex !== undefined && signerIndex >= 0) {
-        const signerDescription =
-          appWallet?.signersDescriptions?.[signerIndex] ||
-          `Signer ${signerIndex + 1}`;
-        return { label: signerDescription, type: "signer" };
-      }
-
-      const contactName = contactMap.get(address);
-      if (contactName) {
-        return { label: contactName, type: "contact" };
-      }
-
-      try {
-        if (deserializeAddress(address).scriptHash) {
-          return { label: "Script address", type: "script" };
-        }
-      } catch {
-        // Incomplete draft addresses keep the ordinary unresolved appearance.
-      }
-
-      return { label: "", type: "unknown" };
-    };
-  }, [appWallet, contactMap]);
-
-  return { labelAddress };
+export default function useAddressLabels(
+  appWallet?: Wallet,
+  privateLabels = true,
+) {
+  const account = useUserStore((s) => s.userAddress) ?? "";
+  const network = useSiteStore((s) => s.network);
+  const enabled = !!appWallet && !!account && privateLabels;
+  const session = api.auth.getWalletSession.useQuery(
+    { address: account },
+    { enabled, staleTime: 30_000, retry: false },
+  );
+  const authorized = enabled && !!session.data?.authorized && !session.isError;
+  const personal = api.personalContact.list.useQuery(
+    { activeAddress: account },
+    { enabled: authorized, retry: false },
+  );
+  const shared = useWalletContacts(appWallet?.id);
+  const profiles = useWalletProfiles(appWallet, authorized);
+  const mine = authorized && !personal.isError ? personal.data : undefined;
+  const contacts = shared.isError ? undefined : shared.data;
+  const directory = useMemo(
+    () =>
+      recipientDirectory(
+        appWallet,
+        contacts ?? [],
+        mine ?? [],
+        profiles,
+        account,
+        network,
+      ),
+    [appWallet, contacts, mine, profiles, account, network],
+  );
+  return {
+    ...directory,
+    account,
+    network,
+    profiles,
+    canSave: !!mine,
+    loading: session.isLoading || personal.isLoading || shared.isLoading,
+    unavailable: shared.isError || personal.isError || !authorized,
+    retry: () => {
+      void session.refetch();
+      if (authorized) void personal.refetch();
+      if (appWallet && account) void shared.refetch();
+    },
+  };
 }

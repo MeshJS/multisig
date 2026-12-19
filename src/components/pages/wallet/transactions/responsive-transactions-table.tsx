@@ -1,3 +1,4 @@
+import RecipientIdentity from "./recipient-identity";
 import { Button } from "@/components/ui/button";
 import { ArrowUpRight, MoreHorizontal, UserMinus, UserPlus, UserCog, Award } from "lucide-react";
 import LinkCardanoscan from "@/components/common/link-cardanoscan";
@@ -93,9 +94,7 @@ function TransactionCard({
                 );
               })}
             </span>
-            <span className="text-xs text-muted-foreground">
-              to {getFirstAndLast(output.address)}
-            </span>
+            <RecipientIdentity key={output.address} address={output.address} />
           </div>
         );
       } else if (!isSpend && output.address == appWallet.address) {

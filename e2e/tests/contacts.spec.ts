@@ -184,6 +184,14 @@ test("personal contacts work without wallets and recover from failed reads", asy
   await dialog.getByRole("button", { name: "Add contact" }).click();
   await expect(page.getByText("Friend", { exact: true })).toBeVisible();
   await expect(page.getByText("Copy to wallet")).toHaveCount(0);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "signer of an active multisig",
+  );
+  await expect(
+    dialog.getByRole("button", { name: "Open builder" }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
   await page.getByRole("tab", { name: "Wallet Contacts" }).click();
   await expect(page.getByText(/No shared wallets yet/)).toBeVisible();
   await page.getByRole("tab", { name: "My Contacts" }).click();

@@ -38,7 +38,7 @@ export default function PageTasks() {
   const { toast } = useToast();
   const utils = api.useUtils();
   const walletAssetMetadata = useWalletsStore((s) => s.walletAssetMetadata);
-  const { labelAddress } = useAddressLabels(appWallet);
+  const { labelAddress } = useAddressLabels(appWallet, false);
 
   const { data: tasks, isLoading } = api.task.list.useQuery({ walletId }, { enabled: !!walletId });
 

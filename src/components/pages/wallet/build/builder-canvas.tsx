@@ -47,14 +47,14 @@ import {
   type DraftBuildOverlay,
 } from "@/utils/token-flow";
 import { cn } from "@/lib/utils";
-import BuilderPalette, { type PaletteEntry } from "./palette";
+import BuilderPalette from "./palette";
+import type { RecipientDirectory } from "@/hooks/useAddressLabels";
 
 export type BuilderCanvasProps = {
   walletAddress: string;
   labelAddress: AddressLabeler;
   walletAssetMetadata?: AssetMetadataMap;
-  contacts: PaletteEntry[];
-  signers: PaletteEntry[];
+  directory: RecipientDirectory;
   /** Resolves "txHash#certIndex" to a proposal title for vote badges. */
   resolveProposalTitle?: (proposalId: string) => string | undefined;
   /** Resolves a bech32 pool id to a pool name for delegation badges. */
@@ -147,8 +147,7 @@ export default function BuilderCanvas({
   walletAddress,
   labelAddress,
   walletAssetMetadata,
-  contacts,
-  signers,
+  directory,
   resolveProposalTitle,
   resolvePoolName,
   onAddStakeAction,
@@ -370,8 +369,7 @@ export default function BuilderCanvas({
         <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
         <RemeasureMovedHandles nodes={nodes} pending={pendingRemeasure} />
         <BuilderPalette
-          contacts={contacts}
-          signers={signers}
+          directory={directory}
           selfAddress={walletAddress}
           multisigAddress={multisigAddress}
           onAddStakeAction={onAddStakeAction}

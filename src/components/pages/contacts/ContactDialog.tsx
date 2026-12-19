@@ -25,6 +25,7 @@ export function ContactDialog({
   activeAddress,
   action,
   signer,
+  recipient,
   wallet,
   wallets,
   onClose,
@@ -32,6 +33,7 @@ export function ContactDialog({
 }: {
   activeAddress: string;
   action: ContactAction;
+  recipient?: string;
   signer?: { name: string; address: string };
   wallet?: WalletBook;
   wallets: WalletBook[];
@@ -44,7 +46,7 @@ export function ContactDialog({
   const [destination, setDestination] = useState("");
   const [name, setName] = useState(contact?.name ?? signer?.name ?? "");
   const [address, setAddress] = useState(
-    contact?.address ?? signer?.address ?? "",
+    recipient ?? contact?.address ?? signer?.address ?? "",
   );
   const [description, setDescription] = useState(
     copying ? "" : (contact?.description ?? ""),
@@ -65,8 +67,9 @@ export function ContactDialog({
   const unavailable = copying && !!destination && !target;
   const changingAddress = mode === "edit" && address.trim() !== contact.address;
   const needsReview = copying || changingAddress;
-  const title =
-    signer && mode === "add"
+  const title = recipient
+    ? "Save contact"
+    : signer && mode === "add"
       ? "Save to My Contacts"
       : deleting
         ? "Delete contact"
@@ -75,8 +78,9 @@ export function ContactDialog({
           : mode === "edit"
             ? "Edit contact"
             : "Add contact";
-  const submitText =
-    signer && mode === "add"
+  const submitText = recipient
+    ? "Save contact"
+    : signer && mode === "add"
       ? "Save contact"
       : deleting
         ? "Delete contact"
@@ -97,7 +101,7 @@ export function ContactDialog({
     const fields = {
       activeAddress,
       name: name.trim(),
-      address: signer?.address ?? address.trim(),
+      address: recipient ?? signer?.address ?? address.trim(),
       description: description.trim() || null,
     };
     if (!deleting && (!fields.name || !fields.address)) {
@@ -151,7 +155,7 @@ export function ContactDialog({
           ? (cause.data as { code?: string } | undefined)?.code
           : undefined;
       if (code === "CONFLICT") {
-        if (signer)
+        if (signer || recipient)
           void utils.personalContact.list.invalidate({ activeAddress });
         setError(
           "This address is already saved in that book. No contacts were changed.",
@@ -287,7 +291,7 @@ export function ContactDialog({
                   id="contact-address"
                   className="break-all font-mono text-xs"
                   required
-                  readOnly={copying || !!signer}
+                  readOnly={copying || !!signer || !!recipient}
                   maxLength={512}
                   rows={3}
                   spellCheck={false}

@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/router";
 
 import {
@@ -18,7 +18,8 @@ import useAppWallet from "@/hooks/useAppWallet";
 import useMultisigWallet from "@/hooks/useMultisigWallet";
 
 import { useUserStore } from "@/lib/zustand/user";
-import useWalletContacts from "@/hooks/useWalletContacts";
+import useAddressLabels from "@/hooks/useAddressLabels";
+import ContactPicker from "@/components/pages/contacts/ContactPicker";
 import { useSiteStore } from "@/lib/zustand/site";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import { cn } from "@/lib/utils";
@@ -56,20 +57,6 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
 import UTxOSelector from "./utxoSelector";
 import RecipientRow from "./RecipientRow";
 import RecipientRowMobile from "./RecipientRowMobile";
@@ -132,66 +119,9 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
   // Extract Discord IDs
   const discordIds = Object.values(discordData ?? {}).filter(Boolean);
 
-  // Fetch contacts
-  const { data: contacts } = useWalletContacts(appWallet?.id);
-
-  // Create address lookup maps
-  const contactMap = useMemo<
-    Map<string, { name: string; description?: string | null }>
-  >(() => {
-    if (!contacts) return new Map();
-    const map = new Map<
-      string,
-      { name: string; description?: string | null }
-    >();
-    contacts.forEach(
-      (contact: {
-        address: string;
-        name: string;
-        description?: string | null;
-      }) => {
-        map.set(contact.address, {
-          name: contact.name,
-          description: contact.description ?? undefined,
-        });
-      },
-    );
-    return map;
-  }, [contacts]);
-
-  // Function to get address label
-  const getAddressLabel = useCallback(
-    (
-      address: string,
-    ): { label: string; type: "self" | "signer" | "contact" | "unknown" } => {
-      if (!appWallet) return { label: "", type: "unknown" };
-
-      // Check if it's the multisig wallet address
-      if (address === appWallet.address) {
-        return { label: "Self (Multisig)", type: "self" };
-      }
-
-      // Check if it's a signer
-      const signerIndex = appWallet.signersAddresses?.findIndex(
-        (addr) => addr === address,
-      );
-      if (signerIndex !== undefined && signerIndex >= 0) {
-        const signerDescription =
-          appWallet.signersDescriptions?.[signerIndex] ||
-          `Signer ${signerIndex + 1}`;
-        return { label: signerDescription, type: "signer" };
-      }
-
-      // Check if it's a contact
-      const contact = contactMap.get(address);
-      if (contact) {
-        return { label: contact.name, type: "contact" };
-      }
-
-      return { label: "", type: "unknown" };
-    },
-    [appWallet, contactMap],
-  );
+  const directory = useAddressLabels(appWallet);
+  const { labelAddress: getAddressLabel } = directory;
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     reset();
@@ -636,16 +566,15 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
     }
   }
 
-  function addMultisigSignerAsRecipient(signerIndex: number) {
-    if (
-      appWallet?.signersAddresses &&
-      appWallet.signersAddresses[signerIndex]
-    ) {
-      const signerAddress = appWallet.signersAddresses[signerIndex];
-      setRecipientAddresses([...recipientAddresses, signerAddress]);
-      setAmounts([...amounts, ""]);
-      setAssets([...assets, "lovelace"]);
+  function pickRecipient(address: string) {
+    if (sendAllAssets) return;
+    if (recipientAddresses.length === 1 && !recipientAddresses[0] && !amounts[0] && assets[0] === "lovelace") {
+      setRecipientAddresses([address]);
+      return;
     }
+    setRecipientAddresses([...recipientAddresses, address]);
+    setAmounts([...amounts, ""]);
+    setAssets([...assets, "lovelace"]);
   }
 
   // Match deposit page behavior - don't return early, handle undefined in functions that need it
@@ -660,6 +589,8 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
 
   return (
     <div className={`mx-auto flex w-full max-w-6xl flex-1 flex-col gap-3 sm:gap-4 md:gap-6 ${isInModal ? 'pt-0' : ''}`}>
+      {picking && <ContactPicker key={directory.account + appWallet.id}
+        directory={directory} onPick={pickRecipient} onClose={() => setPicking(false)} />}
       {/* Hide title/description when used in modal (they're in DialogHeader) */}
       {!isInModal && (
         <div className="flex flex-col gap-2">
@@ -792,68 +723,11 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
                             <span className="sm:hidden">Self Multisig</span>
                           </Button>
 
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                className="h-8 flex-1 gap-2 sm:h-9 sm:flex-none"
-                                disabled={
-                                  sendAllAssets ||
-                                  !appWallet?.signersAddresses ||
-                                  appWallet.signersAddresses.length === 0
-                                }
-                              >
-                                <PlusCircle className="h-4 w-4" />
-                                <span className="hidden sm:inline">
-                                  Add Signer
-                                </span>
-                                <span className="sm:hidden">Signer</span>
-                                <ChevronDown className="h-3 w-3" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end" className="w-56">
-                              {appWallet?.signersAddresses?.map(
-                                (signerAddress, index) => {
-                                  const signerDescription =
-                                    appWallet.signersDescriptions?.[index] ||
-                                    `Signer ${index + 1}`;
-
-                                  return (
-                                    <DropdownMenuItem
-                                      key={index}
-                                      onClick={() =>
-                                        addMultisigSignerAsRecipient(index)
-                                      }
-                                      className="flex flex-col items-start gap-1"
-                                    >
-                                      <span className="font-medium">
-                                        {signerDescription}
-                                      </span>
-                                      <span className="font-mono text-xs text-muted-foreground">
-                                        {signerAddress.slice(0, 20)}...
-                                      </span>
-                                    </DropdownMenuItem>
-                                  );
-                                },
-                              )}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-
-                          {contacts && contacts.length > 0 && (
-                            <ContactsDialog
-                              contacts={contacts}
-                              onSelectContact={(contact) => {
-                                setRecipientAddresses([
-                                  ...recipientAddresses,
-                                  contact.address,
-                                ]);
-                                setAmounts([...amounts, ""]);
-                                setAssets([...assets, "lovelace"]);
-                              }}
-                              className="h-8 flex-1 sm:h-9 sm:flex-none"
-                            />
-                          )}
+                          <Button type="button" size="sm" variant="outline"
+                            className="h-8 flex-1 gap-2 sm:h-9 sm:flex-none"
+                            disabled={sendAllAssets} onClick={() => setPicking(true)}>
+                            <UserPlus className="h-4 w-4" /> Contacts
+                          </Button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -904,65 +778,10 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
                     Add Self
                   </Button>
 
-                  <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-9 gap-2"
-                        disabled={
-                          sendAllAssets ||
-                          !appWallet?.signersAddresses ||
-                          appWallet.signersAddresses.length === 0
-                        }
-                      >
-                        <PlusCircle className="h-4 w-4" />
-                        Add Signer
-                        <ChevronDown className="h-3 w-3" />
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-56">
-                      {appWallet?.signersAddresses?.map(
-                        (signerAddress, index) => {
-                          const signerDescription =
-                            appWallet.signersDescriptions?.[index] ||
-                            `Signer ${index + 1}`;
-
-                          return (
-                            <DropdownMenuItem
-                              key={index}
-                              onClick={() =>
-                                addMultisigSignerAsRecipient(index)
-                              }
-                              className="flex flex-col items-start gap-1"
-                            >
-                              <span className="font-medium">
-                                {signerDescription}
-                              </span>
-                              <span className="font-mono text-xs text-muted-foreground">
-                                {signerAddress.slice(0, 20)}...
-                              </span>
-                            </DropdownMenuItem>
-                          );
-                        },
-                      )}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-
-                  {contacts && contacts.length > 0 && (
-                    <ContactsDialog
-                      contacts={contacts}
-                      onSelectContact={(contact) => {
-                        setRecipientAddresses([
-                          ...recipientAddresses,
-                          contact.address,
-                        ]);
-                        setAmounts([...amounts, ""]);
-                        setAssets([...assets, "lovelace"]);
-                      }}
-                      className="h-9 w-full"
-                    />
-                  )}
+                  <Button type="button" size="sm" variant="outline"
+                    className="h-9 gap-2" disabled={sendAllAssets} onClick={() => setPicking(true)}>
+                    <UserPlus className="h-4 w-4" /> Contacts
+                  </Button>
                 </div>
               </div>
             </div>
@@ -1173,7 +992,7 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
                                   >
                                     <div className="mb-2">
                                       {addressLabel.label && (
-                                        <div className="mb-1 text-xs font-semibold">
+                                        <div className="mb-1 break-all text-xs font-semibold">
                                           <span
                                             className={cn(
                                               addressLabel.type === "self" &&
@@ -1189,8 +1008,7 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
                                         </div>
                                       )}
                                       <div className="break-all font-mono text-xs text-muted-foreground">
-                                        {output.address.slice(0, 12)}...
-                                        {output.address.slice(-12)}
+                                        {output.address}
                                       </div>
                                     </div>
                                     <div className="flex flex-col gap-1">
@@ -1254,7 +1072,7 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
                                           <TableCell>
                                             <div className="flex flex-col gap-1">
                                               {addressLabel.label && (
-                                                <div className="text-xs font-semibold">
+                                                <div className="break-all text-xs font-semibold">
                                                   <span
                                                     className={cn(
                                                       addressLabel.type ===
@@ -1272,9 +1090,8 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
                                                   </span>
                                                 </div>
                                               )}
-                                              <div className="font-mono text-xs text-muted-foreground">
-                                                {output.address.slice(0, 20)}...
-                                                {output.address.slice(-20)}
+                                              <div className="max-w-sm break-all font-mono text-xs text-muted-foreground">
+                                                {output.address}
                                               </div>
                                             </div>
                                           </TableCell>
@@ -1364,7 +1181,7 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
                         </h4>
                         <div className="rounded-lg border bg-muted/30 p-3">
                           {changeAddressLabel.label && (
-                            <div className="mb-1 text-xs font-semibold">
+                            <div className="mb-1 break-all text-xs font-semibold">
                               <span
                                 className={cn(
                                   changeAddressLabel.type === "self" &&
@@ -1525,78 +1342,5 @@ export default function PageNewTransaction({ onSuccess }: { onSuccess?: () => vo
         </div>
       </div>
     </div>
-  );
-}
-
-// Contacts Dialog Component
-function ContactsDialog({
-  contacts,
-  onSelectContact,
-  className,
-}: {
-  contacts: Array<{
-    id: string;
-    name: string;
-    address: string;
-    description?: string | null;
-  }>;
-  onSelectContact: (contact: { address: string }) => void;
-  className?: string;
-}) {
-  const [open, setOpen] = useState(false);
-
-  if (contacts.length === 0) {
-    return null;
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className={cn("gap-2", className)}>
-          <UserPlus className="h-4 w-4" />
-          <span className="hidden sm:inline">Add from Contacts</span>
-          <span className="sm:hidden">Contacts</span>
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="max-w-md">
-        <DialogHeader>
-          <DialogTitle>Select Contact</DialogTitle>
-          <DialogDescription>
-            Choose a contact to add as a recipient
-          </DialogDescription>
-        </DialogHeader>
-        <div className="max-h-[400px] overflow-y-auto">
-          {contacts.length === 0 ? (
-            <p className="py-4 text-center text-sm text-muted-foreground">
-              No contacts available
-            </p>
-          ) : (
-            <div className="space-y-2">
-              {contacts.map((contact) => (
-                <button
-                  key={contact.id}
-                  onClick={() => {
-                    onSelectContact(contact);
-                    setOpen(false);
-                  }}
-                  className="w-full rounded-lg border p-3 text-left transition-colors hover:bg-muted/50"
-                >
-                  <div className="font-medium">{contact.name}</div>
-                  {contact.description && (
-                    <div className="mt-1 text-xs text-muted-foreground">
-                      {contact.description}
-                    </div>
-                  )}
-                  <div className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                    {contact.address.slice(0, 20)}...
-                    {contact.address.slice(-20)}
-                  </div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </DialogContent>
-    </Dialog>
   );
 }

@@ -4,7 +4,7 @@ area: Growth & Accounts
 state: in-progress
 owner: Andre
 milestone: 2026-12
-updated: 2026-12-18
+updated: 2026-12-19
 ---
 
 # User Profiles & Contacts
@@ -13,14 +13,15 @@ Scheduled for **MRP Month 9 — December 2026**, owned by **Andre**.
 See the [implementation plan](../../docs/user-profiles-contacts-plan.md)
 and [roadmap](../../ROADMAP.md#month-9--december-2026).
 
-**Progress, 2026-12-18.** Phases 1–4 are implemented locally. The Phase 1
+**Progress, 2026-12-19.** Phases 1–5 are implemented locally. The Phase 1
 migration is applied to the local development database. Users can edit their
 profile, opt into sharing with accepted wallets and view shared signer profiles
 on Overview. The Contacts page supports private and wallet address books,
 including reviewed copies to a wallet. Overview previews shared contacts and
 lets users save signers privately. Pending signer lists show permitted profiles.
-Recipient selection in the builders and saving recipients from history are
-still planned.
+Users can save recipients from pending and historical payments, search both
+books and signers in either builder, and start an editable draft from Contacts.
+Phase 6 covers verification and rollout.
 
 ## Goal
 
