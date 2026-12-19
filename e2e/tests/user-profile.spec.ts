@@ -1,5 +1,10 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { base32nopad, bech32 } from "@scure/base";
+import {
+  DEFAULT_V1_COST_MODEL_LIST,
+  DEFAULT_V2_COST_MODEL_LIST,
+  DEFAULT_V3_COST_MODEL_LIST,
+} from "@meshsdk/core";
 import superjson from "superjson";
 import { buildCip30MockScript } from "../helpers/cip30Mock";
 import { buildTwoOfThreeScript } from "../helpers/apiHelpers";
@@ -37,14 +42,26 @@ test.use({
   launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
 });
 
-test("edit, save, reload, revoke and clear an account profile", async ({
-  page,
-}, info) => {
-  test.setTimeout(90000);
-  page.setDefaultTimeout(10000);
-  await page.setViewportSize({ width: 1280, height: 900 });
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+// Playwright matches the newest route first. Register these after the app API
+// mock because Blockfrost also includes /api/ in its URLs.
+async function mockChainReads(page: Page) {
+  await page.route("**/epochs/latest/parameters", (route) =>
+    route.fulfill({
+      json: {
+        cost_models_raw: {
+          PlutusV1: DEFAULT_V1_COST_MODEL_LIST,
+          PlutusV2: DEFAULT_V2_COST_MODEL_LIST,
+          PlutusV3: DEFAULT_V3_COST_MODEL_LIST,
+        },
+      },
+    }),
+  );
+  await page.route("**/addresses/*/utxos*", (route) =>
+    route.fulfill({ json: [] }),
+  );
+}
+
+async function setupWallet(page: Page) {
   const wallet = {
     id: "profile-fixture",
     name: "Treasury",
@@ -83,6 +100,18 @@ test("edit, save, reload, revoke and clear an account profile", async ({
     );
     Object.assign(window, { __ci_getUtxos: async () => [] });
   });
+  return { wallet, user };
+}
+
+test("edit, save, reload, revoke and clear an account profile", async ({
+  page,
+}, info) => {
+  test.setTimeout(90000);
+  page.setDefaultTimeout(10000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const { wallet, user } = await setupWallet(page);
   let saved: Record<string, unknown> = { ...empty };
   let uploads = 0;
   let failUpload = true;
@@ -145,6 +174,7 @@ test("edit, save, reload, revoke and clear an account profile", async ({
     });
     return route.fulfill({ json: data });
   });
+  await mockChainReads(page);
   let gatewayOffline = false;
   await page.route("**/ipfs/**", (route) => {
     expect(route.request().url().endsWith(`/ipfs/${cid}`)).toBe(true);
@@ -269,5 +299,221 @@ test("edit, save, reload, revoke and clear an account profile", async ({
   await submit.click();
   await expect(edit).toBeVisible();
   expect(saved).toEqual(empty);
+  expect(errors).toEqual([]);
+});
+
+test("Overview and pending cards recognise signers without changing wallet membership", async ({
+  page,
+}, info) => {
+  test.setTimeout(90000);
+  const { wallet, user } = await setupWallet(page);
+  const signer = signers[1]!;
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const shared = Array.from({ length: 4 }, (_, index) => ({
+    id: "shared-" + index,
+    name: "Contact " + index,
+    address: encode(hex("4" + index)),
+    description: "shared note",
+  }));
+  const personal: Array<{
+    name: string;
+    address: string;
+    description: string | null;
+    id: string;
+  }> = [];
+  const profile = {
+    displayName: "Mina Doe",
+    bio: "Project lead",
+    avatarCid: null,
+  };
+  const pending = [1, 2].map((index) => ({
+    id: "pending-" + index,
+    walletId: wallet.id,
+    state: 0,
+    description: "Invoice " + index,
+    createdAt: new Date(),
+    signedAddresses: [signer],
+    rejectedAddresses: [],
+    txHash: "",
+    txCbor:
+      "84a30081825820" +
+      "aa".repeat(32) +
+      "000181825839" +
+      hex("11") +
+      "1a004c4b40021a0002a300a0f5f6",
+    txJson: "{}",
+  }));
+  let profileReads = 0;
+  const writes: string[] = [];
+  await page.route("**/api/**", async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (!url.pathname.includes("/api/trpc/"))
+      return route.fulfill({ json: {} });
+    const paths = url.pathname.split("/api/trpc/")[1]!.split(",");
+    const data = paths.map((path, index) => {
+      if (path === "profile.forWallet") profileReads++;
+      if (
+        req.method() === "POST" &&
+        /^(wallet|contact|personalContact)\./.test(path)
+      )
+        writes.push(path);
+      if (path === "personalContact.create" || path === "contact.create") {
+        const { activeAddress, walletId, ...fields } =
+          req.postDataJSON()[index].json;
+        expect(activeAddress).toBe(address);
+        if (path === "personalContact.create") {
+          expect(walletId).toBeUndefined();
+          personal.push({ id: "mine", ...fields });
+        } else {
+          expect(walletId).toBe(wallet.id);
+          shared.push({ id: "added", ...fields });
+        }
+      }
+      const results: Record<string, unknown> = {
+        "user.getUserByAddress": user,
+        "user.createUser": user,
+        "user.getDiscordIds": {},
+        "user.getUserDiscordId": null,
+        "auth.getWalletSession": {
+          authorized: true,
+          wallets: [address],
+          primaryWallet: address,
+        },
+        "wallet.getWallet": {
+          ...wallet,
+          verified: [address, signer],
+          rawImportBodies: { lockedSigners: true },
+        },
+        "wallet.getUserWallets": [wallet],
+        "migration.getMigrationByOriginalWallet": null,
+        "notification.getWalletSignerSetting": null,
+        "profile.getMine": empty,
+        "profile.forWallet": {
+          [signer]: profile,
+          // Simulate a stale response after the third signer withdrew acceptance.
+          [signers[2]!]: { ...profile, displayName: "Withdrawn" },
+        },
+        "personalContact.list": personal,
+        "personalContact.create": personal[0],
+        "contact.getAll": shared,
+        "contact.create": shared.at(-1),
+        "contact.listWallets": [{ name: wallet.name, id: wallet.id }],
+        "transaction.getPendingTransactions": pending,
+      };
+      return {
+        result: {
+          data: superjson.serialize(path in results ? results[path] : []),
+        },
+      };
+    });
+    return route.fulfill({ json: data });
+  });
+  await mockChainReads(page);
+  await page.goto("/wallets/" + wallet.id);
+  const stack = page.getByTestId("overview-stack");
+  const row = stack
+    .locator("div")
+    .filter({ has: page.getByRole("heading", { name: "Second signer" }) })
+    .filter({ has: page.getByRole("button", { name: /My Contacts/ }) })
+    .last();
+  const dialog = page.getByRole("dialog");
+  await expect(stack.getByText("Mina Doe", { exact: true })).toBeVisible({
+    timeout: 20000,
+  });
+  await expect(stack.getByText("4 shared contacts")).toBeVisible();
+  await expect(stack.getByText("Withdrawn")).toHaveCount(0);
+  await expect(stack.getByText("Contact 2", { exact: true })).toBeVisible();
+  await expect(stack.getByText("Contact 3", { exact: true })).toHaveCount(0);
+  await expect(stack.getByText("shared note")).toHaveCount(0);
+  await expect(
+    stack.getByRole("heading", { name: "Third signer" }),
+  ).toBeVisible();
+  await expect(
+    stack.getByRole("button", { name: "Save to My Contacts" }),
+  ).toHaveCount(3);
+  const signerCard = stack
+    .locator(":scope > *")
+    .filter({ has: page.getByRole("heading", { name: "Second signer" }) });
+  const contactCard = stack
+    .locator(":scope > *")
+    .filter({ hasText: "View all contacts" });
+  await expect(
+    signerCard.getByRole("button", { name: "Toggle menu" }),
+  ).toHaveCount(0);
+  for (const width of [375, 768, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect
+      .poll(() => stack.evaluate((el) => el.scrollWidth <= el.clientWidth))
+      .toBe(true);
+    await signerCard.screenshot({
+      path: info.outputPath("signers-" + width + ".png"),
+    });
+    await contactCard.screenshot({
+      path: info.outputPath("summary-" + width + ".png"),
+    });
+  }
+  await page.setViewportSize({ width: 375, height: 812 });
+  await stack
+    .getByRole("button", { name: "Save to My Contacts" })
+    .last()
+    .click();
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue(
+    "Third signer",
+  );
+  await expect(dialog.getByLabel("Payment address")).toHaveValue(signers[2]!);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(personal).toHaveLength(0);
+  await row.getByRole("button", { name: "Save to My Contacts" }).click();
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue(
+    "Mina Doe",
+  );
+  await expect(dialog.getByLabel("Payment address")).toHaveValue(signer);
+  await expect(dialog.getByLabel("Payment address")).not.toBeEditable();
+  await dialog.getByLabel("Name", { exact: true }).fill("Private label");
+  await dialog.getByRole("button", { name: "Save contact" }).click();
+  await expect(
+    row.getByRole("button", { name: "View in My Contacts" }),
+  ).toBeVisible();
+  expect(personal).toMatchObject([{ name: "Private label", address: signer }]);
+  await row.getByRole("button", { name: "View in My Contacts" }).click();
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue(
+    "Private label",
+  );
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  expect(writes).toEqual(["personalContact.create"]);
+  await stack.getByRole("button", { name: "Add contact" }).click();
+  await expect(dialog).toContainText("Treasury");
+  await dialog.getByLabel("Name", { exact: true }).fill("New member");
+  await dialog.getByLabel("Payment address").fill(encode(hex("55")));
+  await dialog.getByRole("button", { name: "Add contact" }).click();
+  await expect(stack.getByText("5 shared contacts")).toBeVisible();
+  await stack.getByRole("link", { name: "View all contacts" }).click();
+  await expect(page).toHaveURL(/contacts\?tab=wallet&walletId=profile-fixture/);
+  await expect(
+    page.getByRole("button", { name: "Edit New member" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Delete New member" }),
+  ).toBeVisible();
+  expect(writes).toEqual(["personalContact.create", "contact.create"]);
+
+  profileReads = 0;
+  await page.goto("/wallets/" + wallet.id + "/transactions");
+  const lists = page.getByRole("button", { name: "Signers (3)", exact: true });
+  await expect(lists).toHaveCount(2, { timeout: 15000 });
+  await lists.first().click();
+  await lists.last().click();
+  await expect(page.getByText("Mina Doe", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Second signer", { exact: true })).toHaveCount(2);
+  await expect(page.getByText("Private label", { exact: true })).toHaveCount(0);
+  expect(profileReads).toBe(1);
+  await page
+    .getByRole("button", { name: "View profile for Second signer" })
+    .first()
+    .click();
+  await expect(dialog).toContainText(signer);
+  await expect(dialog).toContainText("Project lead");
   expect(errors).toEqual([]);
 });

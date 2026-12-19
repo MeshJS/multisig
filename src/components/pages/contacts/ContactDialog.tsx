@@ -24,6 +24,7 @@ export type ContactAction =
 export function ContactDialog({
   activeAddress,
   action,
+  signer,
   wallet,
   wallets,
   onClose,
@@ -31,6 +32,7 @@ export function ContactDialog({
 }: {
   activeAddress: string;
   action: ContactAction;
+  signer?: { name: string; address: string };
   wallet?: WalletBook;
   wallets: WalletBook[];
   onClose: () => void;
@@ -40,8 +42,10 @@ export function ContactDialog({
   const copying = mode === "copy";
   const deleting = mode === "delete";
   const [destination, setDestination] = useState("");
-  const [name, setName] = useState(contact?.name ?? "");
-  const [address, setAddress] = useState(contact?.address ?? "");
+  const [name, setName] = useState(contact?.name ?? signer?.name ?? "");
+  const [address, setAddress] = useState(
+    contact?.address ?? signer?.address ?? "",
+  );
   const [description, setDescription] = useState(
     copying ? "" : (contact?.description ?? ""),
   );
@@ -61,24 +65,30 @@ export function ContactDialog({
   const unavailable = copying && !!destination && !target;
   const changingAddress = mode === "edit" && address.trim() !== contact.address;
   const needsReview = copying || changingAddress;
-  const title = deleting
-    ? "Delete contact"
-    : copying
-      ? "Copy to wallet"
-      : mode === "edit"
-        ? "Edit contact"
-        : "Add contact";
-  const submitText = deleting
-    ? "Delete contact"
-    : needsReview && !review
-      ? "Review changes"
-      : copying
-        ? "Confirm copy"
-        : changingAddress
-          ? "Confirm address change"
+  const title =
+    signer && mode === "add"
+      ? "Save to My Contacts"
+      : deleting
+        ? "Delete contact"
+        : copying
+          ? "Copy to wallet"
           : mode === "edit"
-            ? "Save changes"
+            ? "Edit contact"
             : "Add contact";
+  const submitText =
+    signer && mode === "add"
+      ? "Save contact"
+      : deleting
+        ? "Delete contact"
+        : needsReview && !review
+          ? "Review changes"
+          : copying
+            ? "Confirm copy"
+            : changingAddress
+              ? "Confirm address change"
+              : mode === "edit"
+                ? "Save changes"
+                : "Add contact";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -87,7 +97,7 @@ export function ContactDialog({
     const fields = {
       activeAddress,
       name: name.trim(),
-      address: address.trim(),
+      address: signer?.address ?? address.trim(),
       description: description.trim() || null,
     };
     if (!deleting && (!fields.name || !fields.address)) {
@@ -141,6 +151,8 @@ export function ContactDialog({
           ? (cause.data as { code?: string } | undefined)?.code
           : undefined;
       if (code === "CONFLICT") {
+        if (signer)
+          void utils.personalContact.list.invalidate({ activeAddress });
         setError(
           "This address is already saved in that book. No contacts were changed.",
         );
@@ -184,13 +196,17 @@ export function ContactDialog({
         <DialogHeader className="min-w-0 pr-4 text-left">
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
-            {copying
-              ? "My Contacts → Wallet Contacts. Your private notes stay in My Contacts."
-              : wallet
-                ? "Wallet Contacts · " +
-                  walletLabel(wallet) +
-                  ". Changes affect all members."
-                : "My Contacts · Only you can see this entry."}
+            {signer
+              ? contact
+                ? "This signer is already in My Contacts. Changes here are private."
+                : "Check the signer’s payment address and choose a private name. This won’t change the wallet."
+              : copying
+                ? "My Contacts → Wallet Contacts. Your private notes stay in My Contacts."
+                : wallet
+                  ? "Wallet Contacts · " +
+                    walletLabel(wallet) +
+                    ". Changes affect all members."
+                  : "My Contacts · Only you can see this entry."}
           </DialogDescription>
         </DialogHeader>
         <form className="min-w-0 space-y-4" onSubmit={submit}>
@@ -271,7 +287,7 @@ export function ContactDialog({
                   id="contact-address"
                   className="break-all font-mono text-xs"
                   required
-                  readOnly={copying}
+                  readOnly={copying || !!signer}
                   maxLength={512}
                   rows={3}
                   spellCheck={false}

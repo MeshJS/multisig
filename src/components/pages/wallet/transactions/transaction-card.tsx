@@ -23,6 +23,8 @@ import useWalletContacts from "@/hooks/useWalletContacts";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import { api } from "@/utils/api";
 import useAppWallet from "@/hooks/useAppWallet";
+import type { WalletProfiles } from "@/hooks/useWalletProfiles";
+import { UserProfilePopover } from "@/components/common/UserProfile";
 import { useToast } from "@/hooks/use-toast";
 import { type Transaction } from "@prisma/client";
 
@@ -238,9 +240,11 @@ function VoteRationale({
 export default function TransactionCard({
   walletId,
   transaction,
+  profiles,
 }: {
   walletId: string;
   transaction: Transaction;
+  profiles?: WalletProfiles;
 }) {
   const { wallet, connected } = useMeshWallet();
   const { activeWallet, isWalletReady, isAnyWalletConnected } =
@@ -1308,6 +1312,8 @@ export default function TransactionCard({
                   transaction.rejectedAddresses.includes(signerAddress);
                 const isPending = !hasSigned && !hasRejected;
                 const isYou = signerAddress === userAddress;
+                const profile = profiles?.[signerAddress];
+                const role = appWallet.signersDescriptions[index]?.trim() || `Signer ${index + 1}`;
                 const canRemind =
                   !isYou &&
                   isPending &&
@@ -1316,7 +1322,7 @@ export default function TransactionCard({
 
                 return (
                   <div
-                    key={signerAddress}
+                    key={`${index}:${signerAddress}`}
                     className={`flex items-center gap-3 rounded-lg border p-3.5 transition-all hover:shadow-sm ${
                       hasSigned
                         ? "border-green-500/30 bg-green-500/10 hover:bg-green-500/15"
@@ -1352,15 +1358,8 @@ export default function TransactionCard({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <div className="break-words text-sm font-medium">
-                          {(() => {
-                            const signerDescription =
-                              appWallet.signersDescriptions?.[index];
-                            return signerDescription &&
-                              signerDescription.length > 0
-                              ? signerDescription
-                              : getFirstAndLast(signerAddress);
-                          })()}
+                        <div className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+                          {role}
                         </div>
                         {isYou && (
                           <span className="rounded-full border border-primary/30 bg-primary/20 px-2 py-0.5 text-xs font-semibold text-primary">
@@ -1368,19 +1367,30 @@ export default function TransactionCard({
                           </span>
                         )}
                       </div>
+                      {profile && (
+                        <div className="mt-1 flex min-w-0 items-center gap-2">
+                          <UserProfilePopover profile={profile} address={signerAddress} signerLabel={role} />
+                          {profile.displayName && (
+                            <span dir="auto" className="truncate text-xs text-muted-foreground">
+                              {profile.displayName}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <button
+                        disabled={!signerAddress}
+                        title={signerAddress || undefined}
                         onClick={() => {
                           navigator.clipboard.writeText(signerAddress);
                           toast({
-                            title: "Address copied",
-                            description: "Signer address copied to clipboard",
+                            title: "Signer identifier copied",
                             duration: 2000,
                           });
                         }}
-                        className="group mt-1 flex items-center gap-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
+                        className="group mt-1 flex max-w-full items-center gap-1.5 break-all font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <span>{getFirstAndLast(signerAddress)}</span>
-                        <Copy className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
+                        <span>{signerAddress ? getFirstAndLast(signerAddress) : "Unresolved signer"}</span>
+                        {signerAddress && <Copy className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />}
                       </button>
                     </div>
                     {canRemind && (

@@ -93,14 +93,14 @@ for (const width of [375, 412, 768, 820, 1024, 1280, 1440]) {
         stack.getByText("AI client activity", { exact: true }),
       ).toBeVisible();
       await expect(
-        stack.getByText("Manage Contacts", { exact: true }),
+        stack.getByText("Contacts", { exact: true }),
       ).toBeVisible();
       if (populated) {
         await stack.getByRole("button", { name: new RegExp(client) }).click();
         await expect(stack.getByText(/^transaction_preview_/)).toBeVisible();
         await contained(stack.getByText(/^transaction_preview_/));
         await contained(
-          stack.getByRole("button", { name: `Edit ${longName}`, exact: true }),
+          stack.getByRole("link", { name: "View all contacts" }),
         );
       } else {
         await expect(stack.getByText(/No AI client has used/)).toBeVisible();

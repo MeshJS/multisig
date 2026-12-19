@@ -1,6 +1,6 @@
 # User profiles and contacts implementation plan
 
-**Phases 1–3 implemented locally · Andre · December 2026 · Updated 2026-12-18**
+**Phases 1–4 implemented locally · Andre · December 2026 · Updated 2026-12-18**
 
 [Feature note and acceptance criteria](../vault/features/User%20Profiles%20%26%20Contacts.md) · [Month 9 roadmap](../ROADMAP.md#month-9--december-2026)
 
@@ -178,18 +178,34 @@ book. Editing the source after copying leaves the shared copy unchanged.
 
 ## Phase 4 — Overview and signer recognition
 
-- [ ] Keep a compact, full-width Contacts card on Overview with a count,
+- [x] Keep a compact, full-width Contacts card on Overview with a count,
   short preview, Add contact and **View all contacts** linking to that
   wallet's book. Preserve existing edit and delete access on the full page.
-- [ ] Show permitted profiles alongside signer roles and verification.
+- [x] Show permitted profiles alongside signer roles and verification.
   Include **Save to My Contacts** with the exact signer payment address and
   an editable suggested name. If the address already exists, open the entry.
   Omit payment actions for unresolved signer slots or key hashes.
-- [ ] Reuse wallet-level profile data for pending signer lists. Preserve
+- [x] Reuse wallet-level profile data for pending signer lists. Preserve
   existing controls for imported wallets with locked signer details.
 
 **Exit check** — A signer with a private or unavailable profile still has a
 usable signer row. Saving a signer does not modify the wallet's signer list.
+
+### Phase 4 handoff
+
+- The [Overview summary](../src/components/pages/wallet/info/manage-contacts.tsx)
+  previews the first three shared entries. Add here to save to the wallet.
+  Use **View all contacts** to search, edit or delete.
+- The [signer shortcut](../src/components/pages/wallet/info/signers/card-show-signers.tsx)
+  opens a private contact by exact address. For new entries it suggests the
+  shared name, wallet role or signer number. The payment address stays fixed.
+  [Eligibility checks](../src/lib/signerContact.ts) exclude key hashes and
+  unknown slots. Some imports derive enterprise addresses from key hashes.
+  Where the source is ambiguous, the shortcut requires verification or an
+  exact match with the connected account or the import's verified signer.
+- [Wallet profiles](../src/hooks/useWalletProfiles.ts) are fetched once for
+  the pending list and displayed alongside the existing roles and statuses.
+  The signer shortcut and profile display require no schema changes.
 
 ## Phase 5 — Recipient selection, history and payments
 

@@ -5,6 +5,7 @@ import TokenFlowTimelineSection from "./token-flow-timeline-section";
 import CardBalance from "./card-balance";
 import SectionTitle from "@/components/ui/section-title";
 import useAppWallet from "@/hooks/useAppWallet";
+import useWalletProfiles from "@/hooks/useWalletProfiles";
 import WalletDetailSkeleton from "@/components/pages/wallet/wallet-detail-skeleton";
 
 export default function PageTransactions() {
@@ -13,6 +14,7 @@ export default function PageTransactions() {
   const { transactions: pendingTransactions } = usePendingTransactions({
     walletId: appWallet && appWallet.id,
   });
+  const profiles = useWalletProfiles(appWallet, !!pendingTransactions?.length);
 
   if (appWallet === undefined) return <WalletDetailSkeleton />;
 
@@ -40,6 +42,7 @@ export default function PageTransactions() {
                   <TransactionCard
                     key={tx.id}
                     walletId={appWallet.id}
+                    profiles={profiles}
                     transaction={tx}
                   />
                 );
