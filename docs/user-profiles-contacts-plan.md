@@ -1,6 +1,6 @@
 # User profiles and contacts implementation plan
 
-**Phases 1–5 implemented locally · Andre · December 2026 · Updated 2026-12-19**
+**Phases 1–6 verified locally · Andre · December 2026 · Updated 2026-12-20**
 
 [Feature note and acceptance criteria](../vault/features/User%20Profiles%20%26%20Contacts.md) · [Month 9 roadmap](../ROADMAP.md#month-9--december-2026)
 
@@ -12,11 +12,8 @@ only their wallet's labels unless the user explicitly copies an entry into
 that wallet. Collaborators can share a name, avatar and bio with people in
 wallets they have accepted.
 
-The six phases below are implementation work. The proposed table names,
-procedure names and defaults can be adjusted while preserving the feature
-note's acceptance criteria. Allow roughly 7–10 development days, including
-regression checks, assuming the existing wallet acceptance and upload paths
-can be reused.
+Local verification is complete. See the [acceptance evidence](../vault/features/User%20Profiles%20%26%20Contacts.md#verification-evidence)
+and [release steps](#release-steps) before deploying.
 
 ## Starting points
 
@@ -261,25 +258,64 @@ open draft's recipient unchanged. Reloading cannot add a duplicate output.
 
 ## Phase 6 — Verification and rollout
 
-- [ ] **Unit tests** cover validation, label priority, missing profiles,
+- [x] **Unit tests** cover validation, label priority, missing profiles,
   duplicate addresses, conflicting names, draft preservation and network
   mismatch. Extend [user lookup privacy](../src/__tests__/userLookupPrivacy.test.ts)
   and [draft store](../src/__tests__/txBuilderStore.test.ts) coverage.
-- [ ] **Database tests** use two users and two wallets. Exercise unauthorised
+- [x] **Database tests** use two users and two wallets. Exercise unauthorised
   access by ID, multi-address sessions, owner and signer access, unaccepted
   and revoked profiles, concurrent duplicate creation, and import/export
   isolation. Follow the [tRPC fixture](../src/__tests__/trpc/getDiscordIds.test.ts).
-- [ ] **Browser tests** extend [Overview and profile layout](../e2e/tests/overview-profile-layout.spec.ts)
+- [x] **Browser tests** extend [Overview and profile layout](../e2e/tests/overview-profile-layout.spec.ts)
   and cover keyboard navigation, tab changes, empty and populated lists,
   long addresses, failed uploads, account switching and both builders.
   Check 375, 412, 768, 820, 1024, 1280 and 1440 px widths for clipping and
   overlapping controls. Stop payment tests at the editable draft.
-- [ ] Run `npm run lint`, `npm run typecheck`, `npm test -- --runInBand`
+- [x] Run `npm run lint`, `npm run typecheck`, `npm test -- --runInBand`
   and `npm run build`. Run `npm run test:trpc` against an isolated test
   database and `npm run test:e2e` with the local browser fixtures. Record
   results and any untested paths against the feature note's seven criteria.
-- [ ] Rehearse the additive migration with existing users and contacts.
-  Deploy it before enabling the new queries. Verify role restrictions and
-  existing wallet transfers. If the app must roll back, retain the new rows
-  and revert the application release. Update the feature note and roadmap
-  with acceptance evidence once verified.
+- [x] Rehearse the additive migration with existing users and contacts.
+  Verify database role restrictions and existing wallet transfers. Record
+  the local results in the feature note and roadmap.
+
+### Phase 6 handoff
+
+- The build, TypeScript and lint checks passed locally. ESLint reported
+  4,848 warnings and no errors. Jest passed 3,004 tests across its two configurations and skipped
+  two. The [integration suite](../jest.trpc.config.mjs) passed 184 tests in
+  21 suites against a freshly migrated, isolated PostgreSQL 18 database.
+  Jest warned about a delayed exit and then exited successfully. A focused
+  run of all eight profile and contact database tests with `--detectOpenHandles`
+  passed without reporting any open handles.
+- To repeat the browser checks, start the built app on localhost. Set
+  `APP_URL` to that origin and `PLAYWRIGHT_LOCAL_PROFILES=1`, then run
+  `npm run test:e2e -- --workers=1`. The [configuration](../e2e/playwright.config.ts)
+  limits this mode to the three fixture-based specs. Unset the flag to
+  restore the chain-backed suite and its normal setup. All 12 local tests
+  passed in Chromium. No live wallet, IPFS upload or on-chain action was used.
+- To repeat the [migration rehearsal](../scripts/verify-profiles-contacts.sql),
+  use a disposable local cluster with the non-login roles `anon` and
+  `authenticated`. Create an empty database named `rehearsal_test` and apply
+  the repository migrations through `20260910090000_add_task_board` in order.
+  Run `psql -X -d rehearsal_test -f scripts/verify-profiles-contacts.sql`
+  against that instance. The script seeds two users, a wallet and a legacy
+  contact, applies the actual migration and compares every existing row.
+  It tests both API roles with extra grants and permissive policies inside a
+  transaction that rolls back. The fixture and migration remain in this
+  throwaway database. Use a separate fresh database for `npm run test:trpc`.
+
+### Release steps
+
+- [ ] Before routing traffic to the new app, run the existing
+  [migration workflow](../.github/workflows/deploy-migrations.yml) against the
+  release database. Verify `20261217090000_user_profiles_and_personal_contacts`
+  is applied with `prisma migrate status`. Confirm RLS is enabled and the
+  API roles cannot read or change either private table. Verify the application
+  role can read its own test profile and contacts through the authorised API.
+- [ ] Release the application. Check an existing wallet and its contacts,
+  opt-in and revocation with two test accounts, a wallet transfer containing
+  only shared entries, and a payment draft. Stop before proposing a transaction.
+- [ ] If rollback is needed, revert the application release. Keep the additive
+  schema and all new rows. Record the deployed version and smoke-test results
+  before marking the feature shipped.

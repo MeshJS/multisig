@@ -1,7 +1,15 @@
 import { expect, test } from "@playwright/test";
+import { layoutWidths, checkControls } from "../helpers/profileLayout";
 import { base32nopad } from "@scure/base";
 import superjson from "superjson";
-import { setupWallet, mockChainReads, address, signers, hex, encode } from "../helpers/recipientWallet";
+import {
+  setupWallet,
+  mockChainReads,
+  address,
+  signers,
+  hex,
+  encode,
+} from "../helpers/recipientWallet";
 
 const cid =
   "b" +
@@ -131,11 +139,11 @@ test("edit, save, reload, revoke and clear an account profile", async ({
   await sharing.click();
   await file.setInputFiles(photo);
   await expect(card.locator("img")).toBeVisible();
-  for (const width of [375, 768, 1280]) {
+  for (const width of layoutWidths) {
     await page.setViewportSize({ width, height: 900 });
-    await expect
-      .poll(() => card.evaluate((el) => el.scrollWidth <= el.clientWidth))
-      .toBe(true);
+    // Measure the photo dropzone once. Its nested native file input shares
+    // the same hit target and Playwright also reports it as a button.
+    await checkControls(card, card.locator('button, [role="button"]'));
     await expect
       .poll(() =>
         sharing.evaluate((el) => {
@@ -367,8 +375,13 @@ test("Overview and pending cards recognise signers without changing wallet membe
   await expect(
     signerCard.getByRole("button", { name: "Toggle menu" }),
   ).toHaveCount(0);
-  for (const width of [375, 768, 1280]) {
+  for (const width of layoutWidths) {
     await page.setViewportSize({ width, height: 900 });
+    await checkControls(contactCard, contactCard.locator("button, a"));
+    await checkControls(
+      signerCard,
+      signerCard.getByRole("button", { name: /My Contacts/ }),
+    );
     await expect
       .poll(() => stack.evaluate((el) => el.scrollWidth <= el.clientWidth))
       .toBe(true);

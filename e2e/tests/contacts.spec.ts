@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { layoutWidths, checkControls } from "../helpers/profileLayout";
 import { bech32 } from "@scure/base";
 import superjson from "superjson";
 import { buildCip30MockScript } from "../helpers/cip30Mock";
@@ -47,7 +48,9 @@ async function setup(page: Page) {
   await page.addInitScript(() => {
     localStorage.setItem(
       "mesh-wallet-persist",
-      JSON.stringify({ walletName: "meshci" }),
+      JSON.stringify({
+        walletName: sessionStorage.getItem("fixture-wallet") ?? "meshci",
+      }),
     );
     Object.assign(window, { __ci_getUtxos: async () => [] });
   });
@@ -61,6 +64,7 @@ async function setup(page: Page) {
   const state = {
     wallets,
     books,
+    profileName: null as string | null,
     authorized: true,
     failRead: false,
     denied: "",
@@ -84,17 +88,24 @@ async function setup(page: Page) {
         ? request.postDataJSON()
         : JSON.parse(url.searchParams.get("input") ?? "{}");
     const json = paths.map((path, index) => {
+      const selected =
+        inputs[index]?.json?.activeAddress ?? inputs[index]?.json?.address;
+      const second = selected === replacement;
       const defaults: Record<string, unknown> = {
-        "user.getUserByAddress": user,
-        "user.createUser": user,
+        "user.getUserByAddress": second
+          ? { ...user, id: "second", address: replacement }
+          : user,
+        "user.createUser": second
+          ? { ...user, id: "second", address: replacement }
+          : user,
         "user.getUserDiscordId": null,
         "auth.getWalletSession": {
           authorized: state.authorized,
-          wallets: [address],
-          primaryWallet: address,
+          wallets: second ? [replacement] : [address],
+          primaryWallet: second ? replacement : address,
         },
         "profile.getMine": {
-          displayName: null,
+          displayName: second ? "Second profile" : state.profileName,
           avatarCid: null,
           bio: null,
           visibility: "PRIVATE",
@@ -103,6 +114,18 @@ async function setup(page: Page) {
       if (!path.startsWith("contact.") && !path.startsWith("personalContact."))
         return result(defaults[path] ?? []);
       const { activeAddress, walletId, id, ...fields } = inputs[index].json;
+      if (activeAddress === replacement) {
+        if (path === "contact.listWallets") return result([]);
+        expect(path).toBe("personalContact.list");
+        return result([
+          {
+            id: "second",
+            address: recipient,
+            name: "Second book",
+            description: null,
+          },
+        ]);
+      }
       expect(activeAddress).toBe(address);
       expect(state.authorized).toBe(true);
       if (path === "contact.listWallets") return result(state.wallets);
@@ -177,6 +200,13 @@ test("personal contacts work without wallets and recover from failed reads", asy
   state.failRead = false;
   await page.getByRole("button", { name: "Retry" }).click();
   await expect(page.getByText("No contacts yet")).toBeVisible();
+  const personalTab = page.getByRole("tab", { name: "My Contacts" });
+  const sharedTab = page.getByRole("tab", { name: "Wallet Contacts" });
+  await personalTab.press("ArrowRight");
+  await expect(sharedTab).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByText(/No shared wallets yet/)).toBeVisible();
+  await sharedTab.press("ArrowLeft");
+  await expect(personalTab).toHaveAttribute("aria-selected", "true");
   await page.getByRole("button", { name: "Add contact" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Name", { exact: true }).fill("Friend");
@@ -200,6 +230,50 @@ test("personal contacts work without wallets and recover from failed reads", asy
   await page.getByRole("button", { name: "Delete Friend" }).click();
   await dialog.getByRole("button", { name: "Delete contact" }).click();
   await expect(page.getByText("No contacts yet")).toBeVisible();
+});
+
+test("logout and connection of a second account clear the previous profile and book", async ({
+  page,
+}) => {
+  const state = await setup(page);
+  state.profileName = "First profile";
+  state.books.personal!.push({
+    id: "first",
+    name: "First book",
+    address: recipient,
+    description: note,
+  });
+  await page.addInitScript({
+    content: buildCip30MockScript({
+      walletName: "otherci",
+      usedAddresses: [raw("33")],
+      changeAddress: raw("33"),
+      rewardAddresses: ["e0" + "33".repeat(28)],
+    }),
+  });
+  await page.goto("/contacts");
+  await expect(page.getByText(note)).toBeVisible();
+  const menu = page.getByRole("button", { name: "Toggle user menu" });
+  await menu.click();
+  await expect(page.getByRole("menu")).toContainText("First profile");
+  // The app reloads after logout. Reconnect a different mock provider on that reload.
+  await page.evaluate(() =>
+    sessionStorage.setItem("fixture-wallet", "otherci"),
+  );
+  const reload = page.waitForEvent(
+    "request",
+    (req) => req.isNavigationRequest() && new URL(req.url()).pathname === "/",
+  );
+  await page.getByRole("menuitem", { name: "Logout" }).click();
+  await reload;
+  await page.waitForURL((url) => url.pathname === "/");
+  await page.goto("/contacts");
+  await expect(page.getByText("Second book", { exact: true })).toBeVisible();
+  await expect(page.getByText(note)).toHaveCount(0);
+  await expect(page.getByText("First book")).toHaveCount(0);
+  await menu.click();
+  await expect(page.getByRole("menu")).toContainText("Second profile");
+  await expect(page.getByText("First profile")).toHaveCount(0);
 });
 
 test("a connected wallet still needs an authorised session", async ({
@@ -267,11 +341,9 @@ test("wallet selection, independent copies, address changes and stale links", as
   const click = (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
   await expect(main.getByText(note)).toBeVisible({ timeout: 20000 });
-  for (const width of [375, 768, 1280]) {
+  for (const width of layoutWidths) {
     await page.setViewportSize({ width, height: 850 });
-    await expect
-      .poll(() => main.evaluate((el) => el.scrollWidth <= el.clientWidth))
-      .toBe(true);
+    await checkControls(main, main.getByRole("button"));
     await page.screenshot({
       path: info.outputPath("contacts-" + width + ".png"),
     });

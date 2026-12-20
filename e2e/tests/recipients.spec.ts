@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { layoutWidths, checkControls } from "../helpers/profileLayout";
 import superjson from "superjson";
 import {
   setupWallet,
@@ -32,7 +33,13 @@ async function setup(page: Page, withContact = true) {
   page.on("pageerror", (err) => errors.push(err.message));
   const { wallet, user } = await setupWallet(page);
   const other = { ...wallet, id: "second", name: "Payroll" };
-  const personal = withContact ? [{ ...contractor }] : [];
+  // Older contact rows predate address validation.
+  const personal: Array<{
+    id: string;
+    address: string;
+    name: string;
+    description: string | null;
+  }> = withContact ? [{ ...contractor }] : [];
   const shared = [
     { ...contractor, address: second, id: "other", description: null },
   ];
@@ -173,7 +180,7 @@ test("history to personal contacts to both builders, including keyboard and mobi
     page.getByText(/Contractor · My Contacts/).filter({ visible: true }),
   ).toHaveCount(2);
   expect(personal[0]!.address).toBe(recipient);
-  for (const width of [375, 1280]) {
+  for (const width of layoutWidths) {
     await page.setViewportSize({ width, height: 850 });
     await page.goto("/wallets/" + other.id + "/transactions/new");
     await page.getByRole("button", { name: "Contacts", exact: true }).click();
@@ -185,6 +192,10 @@ test("history to personal contacts to both builders, including keyboard and mobi
     ).toHaveCount(2);
     await expect(dialog.getByText(recipient, { exact: true })).toBeVisible();
     await expect(dialog.getByText(second, { exact: true })).toBeVisible();
+    await checkControls(
+      dialog,
+      dialog.getByRole("button", { name: /Contractor/ }),
+    );
     await dialog.screenshot({
       path: info.outputPath("picker-" + width + ".png"),
     });
@@ -203,6 +214,11 @@ test("history to personal contacts to both builders, including keyboard and mobi
       await page.getByTestId("tx-builder-add-menu").click();
       await page.getByTestId("tx-builder-add-contact-mobile").click();
     } else await page.getByTestId("tx-builder-add-contact").click();
+    await expect(dialog.getByText(recipient, { exact: true })).toBeVisible();
+    await checkControls(
+      dialog,
+      dialog.getByRole("button", { name: /Contractor/ }),
+    );
     await dialog
       .getByRole("region", { name: "My Contacts" })
       .getByRole("button", { name: /Contractor/ })
@@ -211,6 +227,46 @@ test("history to personal contacts to both builders, including keyboard and mobi
       recipient,
     );
   }
+});
+
+test("legacy and wrong-network recipients cannot start payments", async ({
+  page,
+}) => {
+  const { personal, wallet } = await setup(page, false);
+  const incompatible = encode("01" + "55".repeat(56), "addr");
+  personal.push(
+    { ...contractor, name: "Legacy", address: "old address" },
+    {
+      ...contractor,
+      id: "mainnet",
+      name: "Wrong network",
+      address: incompatible,
+    },
+  );
+  await page.goto("/contacts");
+  const dialog = page.getByRole("dialog");
+  for (const [name, message] of [
+    ["Legacy", "valid Cardano"],
+    ["Wrong network", "selected network"],
+  ] as const) {
+    const row = page
+      .getByRole("listitem")
+      .filter({ has: page.getByText(name, { exact: true }) });
+    await row.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(dialog.getByRole("alert")).toContainText(message);
+    await expect(
+      dialog.getByRole("button", { name: "Open builder" }),
+    ).toBeDisabled();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+  }
+  await page.goto("/wallets/" + wallet.id + "/build");
+  await page.getByTestId("tx-builder-add-contact").click();
+  await expect(dialog.getByRole("button", { name: /Legacy/ })).toBeDisabled();
+  await expect(
+    dialog.getByRole("button", { name: /Wrong network/ }),
+  ).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("tx-builder-output-address")).toHaveCount(0);
 });
 
 test("pending save uses the decoded address instead of metadata", async ({

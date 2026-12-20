@@ -1,5 +1,5 @@
 import { captureLayoutComparison } from "../helpers/layoutComparison";
-import type { Locator } from "@playwright/test";
+import { contained, layoutWidths } from "../helpers/profileLayout";
 import { test, expect } from "../fixtures/resourceFixture";
 import { mockNavigationWallets } from "../helpers/navigationWallet";
 import { getWallet, loadContext } from "../helpers/contextLoader";
@@ -7,27 +7,7 @@ import { getWallet, loadContext } from "../helpers/contextLoader";
 const longName = "Treasury" + "LongWalletIdentifier".repeat(8);
 const client = "Assistant" + "LongClientIdentifier".repeat(8);
 
-// Scroll each target into view and check every intermediate clipping ancestor,
-// rather than accepting a page whose outer overflow happens to be hidden.
-async function contained(target: Locator) {
-  await target.scrollIntoViewIfNeeded();
-  expect(
-    await target.evaluate((el) => {
-      const r = el.getBoundingClientRect();
-      if (r.width < 1 || r.left < -1 || r.right > innerWidth + 1) return false;
-      for (let p = el.parentElement; p; p = p.parentElement) {
-        const style = getComputedStyle(p);
-        if (/(hidden|auto|scroll|clip)/.test(style.overflowX)) {
-          const b = p.getBoundingClientRect();
-          if (r.left < b.left - 1 || r.right > b.right + 1) return false;
-        }
-      }
-      return true;
-    }),
-  ).toBe(true);
-}
-
-for (const width of [375, 412, 768, 820, 1024, 1280, 1440]) {
+for (const width of layoutWidths) {
   for (const populated of [false, true]) {
     test(`Overview and bot grants ${populated ? "populated" : "empty"} at ${width}px`, async ({
       page,
@@ -92,15 +72,17 @@ for (const width of [375, 412, 768, 820, 1024, 1280, 1440]) {
       await expect(
         stack.getByText("AI client activity", { exact: true }),
       ).toBeVisible();
-      await expect(
-        stack.getByText("Contacts", { exact: true }),
-      ).toBeVisible();
+      await expect(stack.getByText("Contacts", { exact: true })).toBeVisible();
       if (populated) {
         await stack.getByRole("button", { name: new RegExp(client) }).click();
         await expect(stack.getByText(/^transaction_preview_/)).toBeVisible();
         await contained(stack.getByText(/^transaction_preview_/));
+        await contained(stack.getByRole("link", { name: "View all contacts" }));
         await contained(
-          stack.getByRole("link", { name: "View all contacts" }),
+          stack
+            .getByText(longName, { exact: true })
+            .filter({ visible: true })
+            .first(),
         );
       } else {
         await expect(stack.getByText(/No AI client has used/)).toBeVisible();

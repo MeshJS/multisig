@@ -4,7 +4,7 @@ area: Growth & Accounts
 state: in-progress
 owner: Andre
 milestone: 2026-12
-updated: 2026-12-19
+updated: 2026-12-20
 ---
 
 # User Profiles & Contacts
@@ -13,7 +13,7 @@ Scheduled for **MRP Month 9 — December 2026**, owned by **Andre**.
 See the [implementation plan](../../docs/user-profiles-contacts-plan.md)
 and [roadmap](../../ROADMAP.md#month-9--december-2026).
 
-**Progress, 2026-12-19.** Phases 1–5 are implemented locally. The Phase 1
+**Progress, 2026-12-20.** Phases 1–6 are verified locally. The Phase 1
 migration is applied to the local development database. Users can edit their
 profile, opt into sharing with accepted wallets and view shared signer profiles
 on Overview. The Contacts page supports private and wallet address books,
@@ -21,7 +21,7 @@ including reviewed copies to a wallet. Overview previews shared contacts and
 lets users save signers privately. Pending signer lists show permitted profiles.
 Users can save recipients from pending and historical payments, search both
 books and signers in either builder, and start an editable draft from Contacts.
-Phase 6 covers verification and rollout.
+Production deployment and [release checks](../../docs/user-profiles-contacts-plan.md#release-steps) remain open.
 
 ## Goal
 
@@ -95,6 +95,22 @@ opens Wallet Contacts with that multisig selected.
    draft. Private names and notes stay out of shared reviews and exports.
 7. The account page, Contacts, Overview and both pickers work on phone,
    tablet and desktop with empty lists, long entries and unavailable images.
+
+## Verification evidence
+
+Local checks on 2026-12-20 used isolated PostgreSQL databases and Chromium
+with synthetic wallet, API, chain and upload responses. Each row corresponds
+to the acceptance criterion above.
+
+| Criterion | Evidence | Remaining live checks |
+| --- | --- | --- |
+| 1. Optional profile | [PostgreSQL tests](../../src/__tests__/trpc/profilesContacts.test.ts) verify an empty private profile without a database insert. [Profile tests](../../e2e/tests/user-profile.spec.ts) cover save, reload, clear, upload failure and initials when an image is unavailable. | Live IPFS and gateway behaviour. |
+| 2. Consent | The database suite checks opt-in, acceptance by wallet, revocation, signer removal, unrelated users and multi-address sessions. [Lookup tests](../../src/__tests__/userLookupPrivacy.test.ts) keep profile and book data out of general user queries. | Verify API roles and consent against the release environment. |
+| 3. Account separation | [Contacts tests](../../e2e/tests/contacts.spec.ts) cover no wallets, keyboard tab changes, logout and reconnection with another account, and switching shared books. [Cache tests](../../src/__tests__/contactCache.test.ts) cover late results. | Wallet extension behaviour outside the synthetic provider. |
+| 4. Existing contacts | The [rehearsal](../../scripts/verify-profiles-contacts.sql) preserves existing rows. Database tests race duplicate writes and pass an export through the receiving API. A shared entry and private entry with the same address retain distinct names and notes. | Transfer between separately deployed instances. |
+| 5. Payments | [Recipient tests](../../e2e/tests/recipients.spec.ts) save from history, use both builders in another wallet, reject invalid and incompatible addresses and confirm the funding wallet. | Payment checks stop at editable drafts by design. |
+| 6. Labels and drafts | [Directory tests](../../src/__tests__/recipientDirectory.test.ts) check label priority and script indicators. [Draft tests](../../src/__tests__/txBuilderStore.test.ts) preserve pending edits. [Review tests](../../src/__tests__/txReviewSummary.test.ts) use wallet labels. The browser test changes the saved address while a draft is open. | Check a shared review with two deployed accounts. |
+| 7. Layout | [Layout checks](../../e2e/helpers/profileLayout.ts) test clipping and overlapping controls on the account editor, Contacts, Overview and both pickers at 375, 412, 768, 820, 1024, 1280 and 1440 px. | Physical devices and the separate chain-backed Overview and bot-grant suite. |
 
 ## Out of scope
 

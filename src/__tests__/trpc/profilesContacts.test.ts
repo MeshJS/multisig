@@ -4,6 +4,7 @@ import { base32nopad, bech32 } from "@scure/base";
 
 import { makeAnonymousCtx, makeSessionCtx, makeWalletCtx } from "./helpers";
 import { cleanupFixtures, seedUser, seedWallet } from "./fixtures";
+import { createMockResponse, makeApiRequest } from "../apiTestUtils";
 
 jest.mock("superjson", () => ({
   __esModule: true,
@@ -11,6 +12,10 @@ jest.mock("superjson", () => ({
 }));
 jest.mock("@/server/auth", () => ({ getServerAuthSession: jest.fn() }));
 jest.mock("@/lib/observability/audit", () => ({ audit: jest.fn() }));
+jest.mock("@/lib/cors", () => ({
+  cors: jest.fn(async () => undefined),
+  addCorsCacheBustingHeaders: jest.fn(),
+}));
 
 let createCaller: typeof import("@/server/api/root").createCaller;
 let db: typeof import("@/server/db").db;
@@ -210,6 +215,7 @@ describe("profile and contact access (Postgres)", () => {
         ...mine,
         name: "Private contact",
         address: script,
+        description: "Private notes",
       });
       const template = {
         name: "Treasury",
@@ -244,12 +250,68 @@ describe("profile and contact access (Postgres)", () => {
           }),
         ).resolves.toEqual({});
       }
+      const shared = {
+        name: "Shared vendor",
+        address: script,
+        description: "Shared memo",
+      };
+      await caller.contact.create({ ...mine, walletId: created.id, ...shared });
+      const withoutContacts = await caller.wallet.exportTransferPayload({
+        walletId: created.id,
+        includeContacts: false,
+      });
+      expect(withoutContacts.contacts).toBeUndefined();
       const payload = await caller.wallet.exportTransferPayload({
         walletId: created.id,
         includeContacts: true,
       });
-      expect(payload.contacts).toEqual([]);
-      expect(JSON.stringify(payload)).not.toContain("Private name");
+      expect(payload.contacts).toEqual([shared]);
+      expect(JSON.stringify(payload)).not.toMatch(
+        /Private (name|contact|notes)/,
+      );
+      // Exercise the receiving API against the same isolated Postgres. A
+      // recipient can be in both books under entirely different names.
+      const { default: receive } =
+        await import("@/pages/api/v1/wallet/transfer/import");
+      const response = createMockResponse();
+      await receive(
+        makeApiRequest({
+          method: "POST",
+          headers: { host: "multisig.test", "x-forwarded-for": "192.0.2.1" },
+          body: payload,
+        }),
+        response,
+      );
+      expect(response.statusCode).toBe(200);
+      const { newWalletId } = jest.mocked(response.json).mock.calls[0]![0] as {
+        newWalletId: string;
+      };
+      try {
+        const rows = await db.contact.findMany({
+          where: { walletId: newWalletId },
+          select: { name: true, address: true, description: true },
+        });
+        expect(rows).toEqual([shared]);
+        await expect(caller.personalContact.list(mine)).resolves.toMatchObject([
+          {
+            name: "Private contact",
+            description: "Private notes",
+            address: script,
+          },
+        ]);
+        await expect(caller.profile.getMine(mine)).resolves.toMatchObject({
+          displayName: "Private name",
+        });
+      } finally {
+        await db.contact.deleteMany({ where: { walletId: newWalletId } });
+        await db.newWallet.delete({ where: { id: newWalletId } });
+      }
+      await expect(
+        as(bob).wallet.exportTransferPayload({
+          walletId: created.id,
+          includeContacts: true,
+        }),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
     } finally {
       await db.user.delete({ where: { id: userId } });
     }
@@ -308,7 +370,11 @@ describe("profile and contact access (Postgres)", () => {
     walletIds.push(walletId);
     const recipient = address(0x61, "addr");
     await expect(
-      as(hexAccount).contact.create({ walletId, name: "Mainnet", address: recipient }),
+      as(hexAccount).contact.create({
+        walletId,
+        name: "Mainnet",
+        address: recipient,
+      }),
     ).resolves.toMatchObject({ address: recipient });
     const book = as(alice).personalContact;
     for (const change of [
@@ -326,6 +392,48 @@ describe("profile and contact access (Postgres)", () => {
     }
   });
 
+  it("keeps simultaneous shared writes unique per wallet and scopes ID edits to the active account", async () => {
+    const one = await seedWallet(db, alice, [bob]);
+    walletIds.push(one.walletId);
+    const two = await seedWallet(db, alice);
+    walletIds.push(two.walletId);
+    const create = (account: string) =>
+      as(account).contact.create({
+        ...one,
+        activeAddress: account,
+        name: account,
+        address: script,
+      });
+    const writes = await Promise.allSettled([create(alice), create(bob)]);
+    expect(writes.filter((w) => w.status === "fulfilled")).toHaveLength(1);
+    expect(writes).toContainEqual(
+      expect.objectContaining({
+        status: "rejected",
+        reason: expect.objectContaining({ code: "CONFLICT" }),
+      }),
+    );
+    const entry = await as(alice).contact.create({
+      ...two,
+      ...active,
+      name: "Second book",
+      address: script,
+    });
+    const session = as(bob, [alice]).contact;
+    const attempt = { activeAddress: bob, id: entry.id };
+    await expect(
+      session.update({ ...attempt, name: "New" }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(session.delete(attempt)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+    await expect(session.getAll({ ...two, ...active })).resolves.toMatchObject([
+      { name: "Second book" },
+    ]);
+    expect(await session.getAll({ ...one, activeAddress: bob })).toHaveLength(
+      1,
+    );
+  });
+
   it("preserves shared access and lets an owner correct a legacy address", async () => {
     const { walletId } = await seedWallet(db, alice, [bob]);
     walletIds.push(walletId);
@@ -339,7 +447,9 @@ describe("profile and contact access (Postgres)", () => {
     expect(await books(owner)).toContainEqual(entry);
     expect(await books(bob)).toContainEqual(entry);
     expect(await books(outsider)).not.toContainEqual(entry);
-    await expect(as(outsider).contact.listWallets(active)).rejects.toMatchObject({
+    await expect(
+      as(outsider).contact.listWallets(active),
+    ).rejects.toMatchObject({
       code: "FORBIDDEN",
     });
     const row = await db.contact.create({

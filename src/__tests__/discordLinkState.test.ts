@@ -207,7 +207,6 @@ describe("GET /api/auth/discord/callback", () => {
     getWalletSessionFromReq.mockReturnValue({ wallets: [ALICE], primaryWallet: ALICE });
     const res = response();
     await callback(callbackRequest(lib.mintDiscordLinkState(MALLORY)), res);
-    // eslint-disable-next-line @typescript-eslint/unbound-method -- Inspect this mock's call history without invoking the detached method.
     expect(res.setHeader).toHaveBeenCalledWith(
       "Set-Cookie",
       expect.stringMatching(/^discord_link_nonce=;.*Max-Age=0/),
