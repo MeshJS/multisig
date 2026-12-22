@@ -13,10 +13,10 @@ how we will respond to and remediate such reports.
 
 ### Reporting a Vulnerability
 
-If you discover a security vulnerability in Open-Source-Office, we encourage you to
-responsibly disclose it to us. To report a vulnerability, please use
-the [security advisory form on GitHub](https://github.com/MeshJS/multisig/security/advisories/new)
-to draft a new _Security advisory_.
+If you discover a security vulnerability in Mesh Multisig, please report it
+privately using [GitHub's vulnerability reporting form](https://github.com/MeshJS/multisig/security/advisories/new)
+or email [andrediamond@protonmail.com](mailto:andrediamond@protonmail.com).
+Please do not open a public issue.
 
 Please include as many details as needed to clearly qualify the issue:
 
@@ -87,7 +87,9 @@ report security vulnerabilities to us.
 
 ## Contact Information
 
-To report a security vulnerability, please use the [security advisory form on GitHub](https://github.com/MeshJS/multisig/security/advisories/new). Should you experience any issues reporting via GitHub or have other questions, please contact [add email and mailto: link).
+Report a vulnerability privately through [GitHub's vulnerability reporting form](https://github.com/MeshJS/multisig/security/advisories/new)
+or email [andrediamond@protonmail.com](mailto:andrediamond@protonmail.com).
+You can also use this email address for questions about the policy.
 
 ## Conclusion
 
