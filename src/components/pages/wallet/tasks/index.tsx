@@ -135,7 +135,7 @@ export default function PageTasks() {
   );
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
+    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
       <PageHeader pageTitle="Tasks" backUrl={`/wallets/${walletId}`}>
         {nothingPayable ? (
           // A disabled button swallows pointer events, so the tooltip hangs off a wrapper.
@@ -245,6 +245,6 @@ export default function PageTasks() {
         initialSelectedIds={selectedIds}
         onCreated={() => setSelectedIds(new Set())}
       />
-    </main>
+    </div>
   );
 }

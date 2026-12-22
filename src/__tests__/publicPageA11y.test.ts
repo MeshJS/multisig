@@ -1,8 +1,11 @@
+import fs from "fs";
+import path from "path";
 import React from "react";
 import ReactDOMServer from "react-dom/server";
 
 import * as previews from "@/components/pages/homepage/previews";
 import Pagination from "@/components/common/overall-layout/pagination";
+import CardUI from "@/components/ui/card-content";
 import FileDrop from "@/components/pages/wallet/documents/file-drop";
 import { VaultGraphView } from "@/components/pages/homepage/roadmap/graph";
 import { loadVaultGraph } from "@/lib/vault";
@@ -120,5 +123,77 @@ describe("feature graph (/roadmap/graph)", () => {
       expect(node).toContain('tabindex="0"');
       expect(node).toMatch(/aria-label="[^"]+"/);
     }
+  });
+});
+
+describe("one main landmark per page (/governance, /governance/drep, /bot-setup, wallet pages)", () => {
+  // LayoutFrame wraps every route in <main id="main-content">, so a page that
+  // opened its own <main> nested a second one inside it — axe's
+  // landmark-no-duplicate-main / landmark-main-is-top-level, and two "main"
+  // stops for a screen reader's landmark navigation. Pages render a <div>.
+  const ALLOWED = new Set([
+    // The one landmark every page shares.
+    "src/components/common/overall-layout/layout-frame.tsx",
+    // Inside <noscript>: only ever rendered when the app (and its frame) is not.
+    "src/components/ui/seo-fallback.tsx",
+  ]);
+  const root = path.resolve(__dirname, "../..");
+
+  function tsxFiles(dir: string): string[] {
+    return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        return entry.name === "__tests__" ? [] : tsxFiles(full);
+      }
+      return entry.name.endsWith(".tsx") ? [full] : [];
+    });
+  }
+
+  it("only the layout frame opens a <main> element", () => {
+    const offenders = [
+      ...tsxFiles(path.join(root, "src/components")),
+      ...tsxFiles(path.join(root, "src/pages")),
+    ]
+      .map((file) => path.relative(root, file).split(path.sep).join("/"))
+      .filter((file) => !ALLOWED.has(file))
+      .filter((file) => {
+        // Comments may mention <main>; only markup counts.
+        const code = fs
+          .readFileSync(path.join(root, file), "utf8")
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .replace(/^\s*\/\/.*$/gm, "");
+        return /<main[\s>]/.test(code);
+      });
+    expect(offenders).toEqual([]);
+  });
+
+  it("the layout frame still provides the skip-link target", () => {
+    const frame = fs.readFileSync(
+      path.join(root, "src/components/common/overall-layout/layout-frame.tsx"),
+      "utf8",
+    );
+    expect(frame).toMatch(/<main\s+id="main-content"/);
+  });
+});
+
+describe("CardUI title (landing-page DApp cards on / and /about)", () => {
+  it("renders no empty heading for an untitled card", () => {
+    // The DApp cards pass title="" and put their name in the body; the empty
+    // <h3> it used to render is axe's empty-heading.
+    const html = render(
+      React.createElement(CardUI, {
+        title: "",
+        children: React.createElement("p", null, "body"),
+      }),
+    );
+    expect(html).not.toMatch(/<h[1-6][^>]*>\s*<\/h[1-6]>/);
+    expect(html).toContain("<p>body</p>");
+  });
+
+  it("still renders the heading when there is a title", () => {
+    const html = render(
+      React.createElement(CardUI, { title: "Live Cardano governance", children: "body" }),
+    );
+    expect(html).toMatch(/<h3[^>]*>Live Cardano governance<\/h3>/);
   });
 });

@@ -1173,7 +1173,7 @@ export default function PageBuild() {
   });
 
   return (
-    <main className="flex flex-1 flex-col gap-4 p-4 md:p-6 lg:min-h-0">
+    <div className="flex flex-1 flex-col gap-4 p-4 md:p-6 lg:min-h-0">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="flex min-w-0 flex-col gap-1">
           <div className="flex items-center gap-2">
@@ -1516,6 +1516,6 @@ export default function PageBuild() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </main>
+    </div>
   );
 }

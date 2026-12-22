@@ -130,7 +130,7 @@ export default function WalletSigning() {
   const selectCIP0095 = useCallback(() => setSigningMethod("CIP-0095"), []);
 
   return (
-    <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
+    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
       <div className="grid grid-cols-1 gap-4 md:gap-8">
         <CardUI
           title="Signing"
@@ -235,6 +235,6 @@ export default function WalletSigning() {
           </div>
         </section>
       )}
-    </main>
+    </div>
   );
 }
