@@ -40,7 +40,7 @@ function PageGovernanceContent() {
   if (appWallet === undefined) return <WalletDetailSkeleton />;
   return (
     <>
-      <main className="flex flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8 max-w-7xl mx-auto w-full">
+      <div className="flex flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8 max-w-7xl mx-auto w-full">
         {/* Dashboard summary at the top */}
         <GovernanceOverviewSummary appWallet={appWallet} />
 
@@ -101,7 +101,7 @@ function PageGovernanceContent() {
             />
           )}
         </div>
-      </main>
+      </div>
       
       {/* Floating Manage Ballots button (glassmorphism) */}
       <div className="fixed bottom-5 right-5 z-40">

@@ -86,7 +86,7 @@ export default function DrepDetailPage() {
 
   return (
     <TooltipProvider>
-      <main className="flex flex-col gap-4 p-4 text-foreground md:p-8">
+      <div className="flex flex-col gap-4 p-4 text-foreground md:p-8">
         
         {/*  Top Action Buttons */}
         <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
@@ -160,7 +160,7 @@ export default function DrepDetailPage() {
 
         {/* On-chain votes with rationales + CSV export */}
         <VoteHistory drepId={drep_id} network={network} />
-      </main>
+      </div>
     </TooltipProvider>
   );
 }

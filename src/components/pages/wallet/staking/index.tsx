@@ -68,7 +68,7 @@ export default function PageStaking() {
   if (!stakingInfo) return <p>Loading staking info...</p>;
 
   return (
-    <main>
+    <div>
       <div className="p-4">
         <StakingInfoCard stakingInfo={stakingInfo} />
       </div>
@@ -136,6 +136,6 @@ export default function PageStaking() {
         }}
       />
       
-    </main>
+    </div>
   );
 }

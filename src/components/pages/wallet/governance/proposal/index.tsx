@@ -143,19 +143,19 @@ function WalletGovernanceProposalContent({ id }: { id: string }) {
 
   if (!proposalMetadata || loadingDetails) {
     return (
-      <main className="flex flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8 max-w-7xl mx-auto w-full">
+      <div className="flex flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8 max-w-7xl mx-auto w-full">
         <div className="flex items-center justify-center py-12 sm:py-16">
           <div className="text-center">
             <div className="w-8 h-8 border-2 border-gray-300 border-t-gray-600 dark:border-gray-600 dark:border-t-gray-400 rounded-full animate-spin mx-auto mb-4"></div>
             <p className="text-sm sm:text-base text-gray-500 dark:text-gray-400">Loading proposal...</p>
           </div>
         </div>
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="flex flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8 max-w-7xl mx-auto w-full">
+    <div className="flex flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8 max-w-7xl mx-auto w-full">
       {/* Proposal Status & Details Card */}
       {proposalDetails && (
         <CardUI
@@ -592,7 +592,7 @@ function WalletGovernanceProposalContent({ id }: { id: string }) {
           }}
         />
       )}
-    </main>
+    </div>
   );
 }
 

@@ -209,9 +209,9 @@ export default function PageDocumentDetail() {
   if (appWallet === undefined || isLoading) return <WalletDetailSkeleton />;
   if (!document) {
     return (
-      <main className="mx-auto w-full max-w-5xl p-8">
+      <div className="mx-auto w-full max-w-5xl p-8">
         <p className="text-sm text-muted-foreground">Document not found.</p>
-      </main>
+      </div>
     );
   }
 
@@ -245,7 +245,7 @@ export default function PageDocumentDetail() {
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
+    <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
       <PageHeader
         pageTitle={document.title}
         backUrl={`/wallets/${walletId}/documents`}
@@ -653,6 +653,6 @@ export default function PageDocumentDetail() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </main>
+    </div>
   );
 }

@@ -88,7 +88,7 @@ export default function UserInfoPage() {
 
   if (!user) {
     return (
-      <main className="flex w-full flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
+      <div className="flex w-full flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
         <div className="flex flex-col items-center justify-center gap-4 py-12">
           <UserIcon className="h-12 w-12 text-muted-foreground" />
           <h2 className="text-2xl font-semibold">No User Found</h2>
@@ -97,7 +97,7 @@ export default function UserInfoPage() {
           </p>
           <Button onClick={() => router.push("/")}>Go Home</Button>
         </div>
-      </main>
+      </div>
     );
   }
 
@@ -150,7 +150,7 @@ export default function UserInfoPage() {
   const StatusIcon = connectionStatus.icon;
 
   return (
-    <main className="flex w-full flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
+    <div className="flex w-full flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {userAddress && <ProfileCard key={userAddress} activeAddress={userAddress} />}
         <CardUI
@@ -486,7 +486,7 @@ export default function UserInfoPage() {
           </div>
         </CardUI>
       </div>
-    </main>
+    </div>
   );
 }
 

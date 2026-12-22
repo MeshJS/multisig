@@ -63,7 +63,7 @@ export default function PageDocumentNew() {
   const canSubmit = title.trim().length > 0 && !hashing && !createDocument.isPending;
 
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
+    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
       <PageHeader
         pageTitle="New document"
         backUrl={`/wallets/${walletId}/documents`}
@@ -165,6 +165,6 @@ export default function PageDocumentNew() {
           {createDocument.isPending ? "Creating…" : "Create document"}
         </Button>
       </div>
-    </main>
+    </div>
   );
 }

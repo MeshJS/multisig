@@ -19,7 +19,7 @@ export default function ContactsPage() {
     { enabled: !!address, retry: false, staleTime: 30_000 },
   );
   return (
-    <main className="mx-auto w-full min-w-0 max-w-5xl space-y-5 p-4 md:p-8">
+    <div className="mx-auto w-full min-w-0 max-w-5xl space-y-5 p-4 md:p-8">
       <Head>
         <title>Contacts | Mesh Multisig</title>
       </Head>
@@ -34,7 +34,7 @@ export default function ContactsPage() {
       ) : (
         <AddressBooks key={address} activeAddress={address} />
       )}
-    </main>
+    </div>
   );
 }
 

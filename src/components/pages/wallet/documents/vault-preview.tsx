@@ -31,7 +31,7 @@ export default function PageDocumentsVaultPreview({
   const walletId = router.query.wallet as string;
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
+    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
       <PageHeader
         pageTitle="Shielded sign-off preview"
         backUrl={`/wallets/${walletId}/documents`}
@@ -87,6 +87,6 @@ export default function PageDocumentsVaultPreview({
           }
         />
       )}
-    </main>
+    </div>
   );
 }
