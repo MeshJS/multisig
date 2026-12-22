@@ -116,7 +116,7 @@ export default function DrepOverviewPage() {
 
   return (
     <TooltipProvider>
-      <main className="flex flex-col gap-8 p-4 text-foreground md:p-8">
+      <div className="flex flex-col gap-8 p-4 text-foreground md:p-8">
         <SectionTitle>DREP Overview</SectionTitle>
 
         {/* Aggregate stats for current page */}
@@ -277,7 +277,7 @@ export default function DrepOverviewPage() {
             </p>
           )}
         </div>
-      </main>
+      </div>
     </TooltipProvider>
   );
 }

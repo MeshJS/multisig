@@ -365,14 +365,14 @@ export default function PageDapps() {
 
   if (showGettingStarted) {
     return (
-      <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
+      <div className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
         <GettingStartedGuide onBack={() => setShowGettingStarted(false)} />
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
+    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
       {/* API Integration Section */}
       <div className="rounded-xl border bg-card p-6">
         <div className="flex items-start gap-4">
@@ -431,7 +431,7 @@ export default function PageDapps() {
           />
         </div>
       </div>
-    </main>
+    </div>
   );
 }
   

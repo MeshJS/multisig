@@ -27,7 +27,14 @@ export default function CardUI({
               {profileImage}
             </div>
           )}
-          <CardTitle className="text-lg sm:text-xl font-medium pr-2 flex-1 min-w-0">{title}</CardTitle>
+          {/* An untitled card (the landing page's DApp cards put the name in
+              the body) gets a plain spacer, not an empty <h3>: screen readers
+              list empty headings in their heading navigation as blank stops. */}
+          {title ? (
+            <CardTitle className="text-lg sm:text-xl font-medium pr-2 flex-1 min-w-0">{title}</CardTitle>
+          ) : (
+            <div className="flex-1" />
+          )}
         </div>
         {headerDom && <div className="flex-shrink-0">{headerDom}</div>}
         {icon && (

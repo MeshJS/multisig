@@ -17,7 +17,7 @@ export default function PageTransactions() {
   if (appWallet === undefined) return <WalletDetailSkeleton />;
 
   return (
-    <main className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6 lg:gap-8 lg:p-8">
+    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6 lg:gap-8 lg:p-8">
       <div className="w-full">
         <CardBalance appWallet={appWallet} />
       </div>
@@ -55,6 +55,6 @@ export default function PageTransactions() {
       <div className="w-full">
         <AllTransactions appWallet={appWallet} />
       </div>
-    </main>
+    </div>
   );
 }

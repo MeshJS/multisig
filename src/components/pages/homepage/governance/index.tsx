@@ -74,7 +74,7 @@ export default function PageGovernance() {
   ];
 
   return (
-    <main className="flex flex-col gap-8 p-4 md:p-8">
+    <div className="flex flex-col gap-8 p-4 md:p-8">
       <SectionTitle>Governance in Mesh Multi-Sig Wallet</SectionTitle>
       <p className="text-muted-foreground">
         Learn how the Mesh Multi-Sig Wallet integrates governance principles to
@@ -121,6 +121,6 @@ export default function PageGovernance() {
         </a>
         .
       </footer>
-    </main>
+    </div>
   );
 }
