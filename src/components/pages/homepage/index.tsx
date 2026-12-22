@@ -99,8 +99,13 @@ function DappCard({ title, description, url }: { title: string; description: str
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" className="hover:no-underline">
       <CardUI title="" cardClassName="hover:border-zinc-400 transition-colors">
+        {/* Both branches are exactly h-48 including their bottom border, so the
+            card keeps its height when the OG lookup resolves after first paint.
+            (The divider used to be a border-t on the body below, added only
+            once an image arrived, which pushed every later section — and a
+            reader parked on #developers-and-bots — down 1px per card.) */}
         {shouldShowImageArea ? (
-          <div className="overflow-hidden bg-muted relative w-full h-48">
+          <div className="overflow-hidden bg-muted relative w-full h-48 border-b">
             <Image
               src={ogImage!}
               alt={title}
@@ -139,7 +144,7 @@ function DappCard({ title, description, url }: { title: string; description: str
           </div>
         )}
 
-        <div className={`p-6 ${shouldShowImageArea ? "border-t" : ""}`}>
+        <div className="p-6">
           <h3 className="font-semibold text-lg flex items-center gap-2 mb-2">
             {favicon && (
               <Image
