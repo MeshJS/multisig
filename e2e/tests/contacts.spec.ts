@@ -1,13 +1,11 @@
 import { expect, test, type Page } from "@playwright/test";
+import { profileBrowser } from "../helpers/profileBrowser";
 import { layoutWidths, checkControls } from "../helpers/profileLayout";
 import { bech32 } from "@scure/base";
 import superjson from "superjson";
 import { buildCip30MockScript } from "../helpers/cip30Mock";
 
-test.use({
-  baseURL: process.env.APP_URL ?? "http://localhost:3000",
-  launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
-});
+test.use(profileBrowser);
 
 const raw = (byte: string) => "00" + byte.repeat(56);
 const encode = (hex: string, prefix = "addr_test") =>
@@ -353,9 +351,9 @@ test("wallet selection, independent copies, address changes and stale links", as
   await expect(main.getByText(/No matching/)).toBeVisible();
   await search.fill(recipient.slice(-18));
   await click("Copy address for Alice");
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toEqual(
-    recipient,
-  );
+  await expect
+    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+    .toBe(recipient);
   await search.fill("ALICE");
   await click("Copy to wallet");
   await expect(dialog.getByLabel(/Shared description/)).toHaveValue("");

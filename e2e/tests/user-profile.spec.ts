@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { profileBrowser } from "../helpers/profileBrowser";
 import { layoutWidths, checkControls } from "../helpers/profileLayout";
 import { base32nopad } from "@scure/base";
 import superjson from "superjson";
@@ -31,10 +32,7 @@ const empty = {
   visibility: "PRIVATE",
 };
 
-test.use({
-  baseURL: process.env.APP_URL ?? "http://localhost:3000",
-  launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
-});
+test.use(profileBrowser);
 
 test("edit, save, reload, revoke and clear an account profile", async ({
   page,
@@ -159,6 +157,7 @@ test("edit, save, reload, revoke and clear an account profile", async ({
   }
   await submit.click();
   await expect(card.getByRole("alert")).toContainText("upload");
+  expect(uploads).toBe(1);
   failUpload = false;
   await submit.click();
   await expect(card.getByRole("alert")).toContainText("save");
