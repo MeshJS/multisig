@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 
 import { useWalletsStore } from "@/lib/zustand/wallets";
+import type { AddressLabeler } from "@/types/token-flow";
 import { cn } from "@/lib/utils";
 
 import { resolveAdaHandle } from "@/components/common/cardano-objects/resolve-adahandle";
@@ -37,7 +38,7 @@ function RecipientRow({
   assets: string[];
   setAssets: (value: string[]) => void;
   disableAdaAmountInput: boolean;
-  getAddressLabel?: (address: string) => { label: string; type: "self" | "signer" | "contact" | "unknown" };
+  getAddressLabel?: AddressLabeler;
 }) {
   const [timeoutId, setTimeoutId] = useState<NodeJS.Timeout | null>(null);
   const [adaHandle, setAdaHandle] = useState<string>("");
@@ -105,7 +106,7 @@ function RecipientRow({
     <TableRow className="hidden sm:table-row">
       <TableCell>
         <div className="flex flex-col gap-1">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <Input
               data-testid={`recipient-address-input-${index}`}
               type="text"
@@ -118,7 +119,7 @@ function RecipientRow({
               onChange={(e) => {
                 void handleAddressChange(e.target.value);
               }}
-              className="flex-1"
+              className="min-w-0 flex-[1_1_12rem]"
             />
             {getAddressLabel && recipientAddresses[index] && (() => {
               const addressLabel = getAddressLabel(recipientAddresses[index]);
@@ -127,7 +128,7 @@ function RecipientRow({
                   <Badge
                     variant="outline"
                     className={cn(
-                      "shrink-0",
+                      "max-w-full whitespace-normal break-all text-left",
                       addressLabel.type === "self" && "border-blue-500 text-blue-700 dark:text-blue-400",
                       addressLabel.type === "signer" && "border-green-500 text-green-700 dark:text-green-400",
                       addressLabel.type === "contact" && "border-purple-500 text-purple-700 dark:text-purple-400"

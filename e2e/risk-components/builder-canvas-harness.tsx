@@ -38,8 +38,11 @@ function Canvas() {
       <BuilderCanvas
         walletAddress={WALLET}
         labelAddress={labelAddress}
-        contacts={[]}
-        signers={[]}
+        directory={{
+          getGroups: () => [], labelAddress, profiles: undefined, account: SIGNER,
+          network: 0, canSave: false, hasPersonal: () => false,
+          loading: false, unavailable: false, retry: () => {},
+        }}
         onAddStakeAction={() => {}}
         onAddVote={() => {}}
       />

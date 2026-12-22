@@ -144,7 +144,7 @@ function isScriptAddress(address: string): boolean {
   }
 }
 
-function isMainnetAddress(address: string): boolean {
+export function isMainnetAddress(address: string): boolean {
   return !address.startsWith("addr_test");
 }
 

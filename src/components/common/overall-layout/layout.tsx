@@ -4,6 +4,7 @@ import { useAddress } from "@meshsdk/react";
 import { publicRoutes } from "@/data/public-routes";
 import { api } from "@/utils/api";
 import useUser from "@/hooks/useUser";
+import { useContactCache } from "@/hooks/useContactCache";
 import { useUserStore } from "@/lib/zustand/user";
 import { normalizeAddressToBech32 } from "@/utils/addressCompatibility";
 import useAppWallet from "@/hooks/useAppWallet";
@@ -136,6 +137,7 @@ export default function RootLayout({
   // Use WalletState for connection check
   const connected = String(walletState) === String(WalletState.CONNECTED);
   const anyWalletConnected = connected || isUtxosEnabled;
+  useContactCache(anyWalletConnected ? userAddress : undefined);
   // Use connectedWalletInstance if available, otherwise fall back to wallet
   const activeWallet = connectedWalletInstance && Object.keys(connectedWalletInstance).length > 0
     ? connectedWalletInstance

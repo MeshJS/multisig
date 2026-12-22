@@ -1,13 +1,89 @@
 import { useState, useRef, useEffect } from "react";
 import { useDropzone } from "react-dropzone";
-import { X } from "lucide-react";
+import { Upload, X } from "lucide-react";
+import { isAvatarCid } from "@/lib/profile";
+import { IMAGE_PIN_ROUTE, pinImageFile, sha256Hex } from "@/lib/storage/pinImage";
 import { Input } from "@/components/ui/input";
 import Image from "next/image"; // Using next/image for optimized images
-import { pinImageFile } from "@/lib/storage/pinImage";
+
+interface UploadResponse {
+  cid: string;
+}
+
+interface ErrorResponse {
+  error: string;
+}
 
 interface ImgDragAndDropProps {
   onImageUpload: (url: string, digest: string) => void;
   initialUrl?: string | null;
+}
+
+const MAX_IMAGE_BYTES = 1024 * 1024;
+
+async function pinAvatar(file: File, shortHash: string, filename: string, signal: AbortSignal) {
+  const formData = new FormData();
+  formData.append("file", file, filename);
+  formData.append("shortHash", shortHash);
+  formData.append("filename", filename);
+  const response = await fetch(IMAGE_PIN_ROUTE, {
+    method: "POST",
+    body: formData,
+    signal,
+  });
+  if (!response.ok) {
+    const errorData = (await response.json()) as ErrorResponse;
+    throw new Error(errorData.error || "Upload failed");
+  }
+  return (await response.json()) as UploadResponse;
+}
+
+const photoTypes = { "image/png": [], "image/jpeg": [], "image/webp": [] };
+
+// Profile photos stay local until Save. Never reuse a short-hash lookup
+// as proof of a photo's identity, or publish the user's original filename.
+export async function uploadAvatar(file: File, signal: AbortSignal) {
+  if (!Object.hasOwn(photoTypes, file.type) || file.size > MAX_IMAGE_BYTES) {
+    throw new Error("Invalid photo");
+  }
+  const image = await createImageBitmap(file);
+  image.close();
+  const digest = await sha256Hex(await file.arrayBuffer());
+  const result = await pinAvatar(file, digest.slice(-10), `avatar.${file.type.slice(6)}`, signal);
+  if (!isAvatarCid(result.cid)) throw new Error("Invalid photo CID");
+  return result.cid;
+}
+
+export function AvatarDropzone({ disabled, onSelect }: {
+  disabled: boolean;
+  onSelect: (file: File) => void;
+}) {
+  const { getRootProps, getInputProps, isDragActive, fileRejections } = useDropzone({
+    accept: photoTypes,
+    multiple: false,
+    maxSize: MAX_IMAGE_BYTES,
+    disabled,
+    onDropAccepted: ([file]) => { if (file) onSelect(file); },
+  });
+  return (
+    <div className="min-w-0 flex-1">
+      <div
+        {...getRootProps({ role: "button", "aria-label": "Choose profile photo" })}
+        className={`flex cursor-pointer flex-col items-center gap-1 rounded-lg border border-dashed px-3 py-3 text-center text-sm focus-visible:ring-2 focus-visible:ring-ring ${isDragActive ? "bg-accent" : "hover:bg-muted/60"}`}
+      >
+        <input {...getInputProps({ "aria-label": "Profile photo" })} />
+        <span className="inline-flex items-center gap-2 font-medium">
+          <Upload className="h-4 w-4" /> Choose or drop a photo
+        </span>
+        <span className="text-xs text-muted-foreground">PNG, JPEG or WebP up to 1 MB</span>
+      </div>
+      {fileRejections.length > 0 && (
+        <p role="alert" className="mt-1 text-sm text-destructive">
+          Choose one PNG, JPEG or WebP file up to 1 MB.
+        </p>
+      )}
+    </div>
+  );
 }
 
 export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAndDropProps) {
@@ -36,8 +112,7 @@ export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAnd
     if (!file) return;
     
     // Check file size (1MB = 1,048,576 bytes)
-    const MAX_FILE_SIZE = 1048576;
-    if (file.size > MAX_FILE_SIZE) {
+    if (file.size > MAX_IMAGE_BYTES) {
       setError(`File size exceeds 1MB limit. File size: ${(file.size / 1024 / 1024).toFixed(2)}MB`);
       return;
     }
@@ -76,7 +151,7 @@ export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAnd
     onDrop,
     accept: { "image/*": [] },
     multiple: false,
-    maxSize: 1048576, // 1MB in bytes
+    maxSize: MAX_IMAGE_BYTES,
     onDropRejected: (fileRejections) => {
       const rejection = fileRejections[0];
       if (rejection?.errors?.[0]?.code === "file-too-large") {
@@ -132,9 +207,7 @@ export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAnd
             return;
           }
           
-          const hashBuffer = await crypto.subtle.digest("SHA-256", arrayBuffer);
-          const hashArray = Array.from(new Uint8Array(hashBuffer));
-          const urlDigest = hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+          const urlDigest = await sha256Hex(arrayBuffer);
           if (stale()) return;
           setDigest(urlDigest);
           setError(null);

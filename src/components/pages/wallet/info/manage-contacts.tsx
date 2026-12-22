@@ -1,426 +1,128 @@
-import React, { useState } from "react";
+import { useState } from "react";
+import Link from "next/link";
+import { ArrowRight, Plus } from "lucide-react";
 import CardUI from "@/components/ui/card-content";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import { Plus, Edit2, Trash2, UserPlus, Loader2 } from "lucide-react";
+import { ContactDialog } from "@/components/pages/contacts/ContactDialog";
+import { UserAvatar } from "@/components/common/UserProfile";
+import useWalletContacts from "@/hooks/useWalletContacts";
 import { type Wallet } from "@/types/wallet";
-import { toast } from "@/hooks/use-toast";
-import { api } from "@/utils/api";
+import { useUserStore } from "@/lib/zustand/user";
+import { getFirstAndLast } from "@/utils/strings";
 
 export function ManageContacts({ appWallet }: { appWallet: Wallet }) {
-  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
-  const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
-  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
-  const [selectedContact, setSelectedContact] = useState<{
-    id: string;
-    name: string;
-    address: string;
-    description?: string | null;
-  } | null>(null);
-  const [formData, setFormData] = useState({
-    name: "",
-    address: "",
-    description: "",
-  });
-
-  const utils = api.useUtils();
-  const { data: contacts, isLoading } = api.contact.getAll.useQuery(
-    { walletId: appWallet.id },
-    { enabled: !!appWallet.id }
-  );
-
-  const createContact = api.contact.create.useMutation({
-    onSuccess: () => {
-      toast({
-        title: "Contact added",
-        description: "Contact has been successfully added.",
-      });
-      setIsAddDialogOpen(false);
-      setFormData({ name: "", address: "", description: "" });
-      void utils.contact.getAll.invalidate({ walletId: appWallet.id });
-    },
-    onError: (error) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to add contact",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const updateContact = api.contact.update.useMutation({
-    onSuccess: () => {
-      toast({
-        title: "Contact updated",
-        description: "Contact has been successfully updated.",
-      });
-      setIsEditDialogOpen(false);
-      setSelectedContact(null);
-      setFormData({ name: "", address: "", description: "" });
-      void utils.contact.getAll.invalidate({ walletId: appWallet.id });
-    },
-    onError: (error) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to update contact",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const deleteContact = api.contact.delete.useMutation({
-    onSuccess: () => {
-      toast({
-        title: "Contact deleted",
-        description: "Contact has been successfully deleted.",
-      });
-      setIsDeleteDialogOpen(false);
-      setSelectedContact(null);
-      void utils.contact.getAll.invalidate({ walletId: appWallet.id });
-    },
-    onError: (error) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to delete contact",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleAdd = () => {
-    if (!formData.name.trim() || !formData.address.trim()) {
-      toast({
-        title: "Validation error",
-        description: "Name and address are required",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    createContact.mutate({
-      walletId: appWallet.id,
-      name: formData.name.trim(),
-      address: formData.address.trim(),
-      description: formData.description.trim() || undefined,
-    });
-  };
-
-  const handleEdit = () => {
-    if (!selectedContact) return;
-    if (!formData.name.trim() || !formData.address.trim()) {
-      toast({
-        title: "Validation error",
-        description: "Name and address are required",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    updateContact.mutate({
-      id: selectedContact.id,
-      name: formData.name.trim(),
-      address: formData.address.trim(),
-      description: formData.description.trim() || undefined,
-    });
-  };
-
-  const handleDelete = () => {
-    if (!selectedContact) return;
-    deleteContact.mutate({ id: selectedContact.id });
-  };
-
-  const openEditDialog = (contact: {
-    id: string;
-    name: string;
-    address: string;
-    description?: string | null;
-  }) => {
-    setSelectedContact(contact);
-    setFormData({
-      name: contact.name,
-      address: contact.address,
-      description: contact.description || "",
-    });
-    setIsEditDialogOpen(true);
-  };
-
-  const openDeleteDialog = (contact: {
-    id: string;
-    name: string;
-    address: string;
-    description?: string | null;
-  }) => {
-    setSelectedContact(contact);
-    setIsDeleteDialogOpen(true);
-  };
-
+  const activeAddress = useUserStore((state) => state.userAddress);
+  if (!activeAddress) return null;
   return (
-    <>
-      <CardUI
-        title="Manage Contacts"
-        description="Add, edit, and manage contacts for this wallet. Contacts can be used when creating transactions."
-      >
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="text-sm text-muted-foreground">
-              {isLoading ? (
-                <span className="flex items-center gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Loading contacts...
-                </span>
-              ) : contacts && contacts.length > 0 ? (
-                `${contacts.length} contact${contacts.length === 1 ? "" : "s"}`
-              ) : (
-                "No contacts yet"
-              )}
-            </div>
-            <Button
-              onClick={() => {
-                setFormData({ name: "", address: "", description: "" });
-                setIsAddDialogOpen(true);
-              }}
-              size="sm"
-              className="gap-2"
-            >
-              <Plus className="h-4 w-4" />
-              Add Contact
-            </Button>
-          </div>
-
-          {contacts && contacts.length > 0 && (
-            <div className="space-y-2">
-              {contacts.map((contact) => (
-                <div
-                  key={contact.id}
-                  className="flex items-start justify-between p-3 border rounded-lg bg-muted/20 hover:bg-muted/40 transition-colors"
-                >
-                  <div className="flex-1 min-w-0">
-                    <div className="break-all font-medium text-sm">{contact.name}</div>
-                    {contact.description && (
-                      <div className="break-all text-xs text-muted-foreground mt-1">
-                        {contact.description}
-                      </div>
-                    )}
-                    <div className="font-mono text-xs text-muted-foreground mt-1 break-all">
-                      {contact.address.slice(0, 20)}...{contact.address.slice(-20)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 ml-4 shrink-0">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Edit ${contact.name}`}
-                      onClick={() => openEditDialog(contact)}
-                      className="h-8 w-8 p-0"
-                    >
-                      <Edit2 className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Delete ${contact.name}`}
-                      onClick={() => openDeleteDialog(contact)}
-                      className="h-8 w-8 p-0 text-destructive hover:text-destructive"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {contacts && contacts.length === 0 && !isLoading && (
-            <div className="text-center py-8 border rounded-lg bg-muted/20">
-              <UserPlus className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
-              <p className="text-sm text-muted-foreground">
-                No contacts yet. Add your first contact to get started.
-              </p>
-            </div>
-          )}
-        </div>
-      </CardUI>
-
-      {/* Add Contact Dialog */}
-      <Dialog open={isAddDialogOpen} onOpenChange={setIsAddDialogOpen}>
-        <DialogContent className="sm:max-w-[425px]">
-          <DialogHeader>
-            <DialogTitle>Add Contact</DialogTitle>
-            <DialogDescription>
-              Add a new contact to this wallet. Contacts can be used when creating transactions.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 py-4">
-            <div className="grid gap-2">
-              <Label htmlFor="add-name">Name *</Label>
-              <Input
-                id="add-name"
-                placeholder="Contact name"
-                value={formData.name}
-                onChange={(e) =>
-                  setFormData({ ...formData, name: e.target.value })
-                }
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="add-address">Address *</Label>
-              <Input
-                id="add-address"
-                placeholder="addr1..."
-                value={formData.address}
-                onChange={(e) =>
-                  setFormData({ ...formData, address: e.target.value })
-                }
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="add-description">Description (optional)</Label>
-              <Textarea
-                id="add-description"
-                placeholder="Additional notes about this contact"
-                value={formData.description}
-                onChange={(e) =>
-                  setFormData({ ...formData, description: e.target.value })
-                }
-                rows={3}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => setIsAddDialogOpen(false)}
-              disabled={createContact.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleAdd}
-              disabled={createContact.isPending}
-            >
-              {createContact.isPending && (
-                <Loader2 className="h-4 w-4 animate-spin mr-2" />
-              )}
-              Add Contact
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Edit Contact Dialog */}
-      <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
-        <DialogContent className="sm:max-w-[425px]">
-          <DialogHeader>
-            <DialogTitle>Edit Contact</DialogTitle>
-            <DialogDescription>
-              Update the contact information.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 py-4">
-            <div className="grid gap-2">
-              <Label htmlFor="edit-name">Name *</Label>
-              <Input
-                id="edit-name"
-                placeholder="Contact name"
-                value={formData.name}
-                onChange={(e) =>
-                  setFormData({ ...formData, name: e.target.value })
-                }
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="edit-address">Address *</Label>
-              <Input
-                id="edit-address"
-                placeholder="addr1..."
-                value={formData.address}
-                onChange={(e) =>
-                  setFormData({ ...formData, address: e.target.value })
-                }
-              />
-            </div>
-            <div className="grid gap-2">
-              <Label htmlFor="edit-description">Description (optional)</Label>
-              <Textarea
-                id="edit-description"
-                placeholder="Additional notes about this contact"
-                value={formData.description}
-                onChange={(e) =>
-                  setFormData({ ...formData, description: e.target.value })
-                }
-                rows={3}
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setIsEditDialogOpen(false);
-                setSelectedContact(null);
-                setFormData({ name: "", address: "", description: "" });
-              }}
-              disabled={updateContact.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleEdit}
-              disabled={updateContact.isPending}
-            >
-              {updateContact.isPending && (
-                <Loader2 className="h-4 w-4 animate-spin mr-2" />
-              )}
-              Save Changes
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Delete Contact Dialog */}
-      <Dialog open={isDeleteDialogOpen} onOpenChange={setIsDeleteDialogOpen}>
-        <DialogContent className="sm:max-w-[425px]">
-          <DialogHeader>
-            <DialogTitle>Delete Contact</DialogTitle>
-            <DialogDescription>
-              Are you sure you want to delete "{selectedContact?.name}"? This action cannot be undone.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                setIsDeleteDialogOpen(false);
-                setSelectedContact(null);
-              }}
-              disabled={deleteContact.isPending}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={handleDelete}
-              disabled={deleteContact.isPending}
-              variant="destructive"
-            >
-              {deleteContact.isPending && (
-                <Loader2 className="h-4 w-4 animate-spin mr-2" />
-              )}
-              Delete
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </>
+    <ContactSummary
+      key={activeAddress + ":" + appWallet.id}
+      activeAddress={activeAddress}
+      wallet={appWallet}
+    />
   );
 }
 
+function ContactSummary({
+  activeAddress,
+  wallet,
+}: {
+  activeAddress: string;
+  wallet: Wallet;
+}) {
+  const [adding, setAdding] = useState(false);
+  const query = useWalletContacts(wallet.id);
+  const contacts = query.isError ? undefined : query.data;
+  const close = () => setAdding(false);
+  return (
+    <CardUI
+      title="Contacts"
+      headerDom={
+        <Button
+          size="sm"
+          className="gap-1.5"
+          disabled={!contacts}
+          onClick={() => setAdding(true)}
+        >
+          <Plus className="h-4 w-4" />
+          Add contact
+        </Button>
+      }
+    >
+      {query.isError ? (
+        <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+          Unable to load contacts.
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void query.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : !contacts ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading contacts…
+        </p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span className="text-muted-foreground">
+              {contacts.length
+                ? contacts.length +
+                  (contacts.length === 1
+                    ? " shared contact"
+                    : " shared contacts")
+                : "No contacts yet"}
+            </span>
+            <Link
+              href={{
+                pathname: "/contacts",
+                query: { tab: "wallet", walletId: wallet.id },
+              }}
+              className="inline-flex items-center gap-1 font-medium hover:underline"
+            >
+              View all contacts <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+          {contacts.length > 0 && (
+            <ul className="mt-2 grid gap-3 border-t pt-4 lg:grid-cols-3">
+              {contacts.slice(0, 3).map((contact) => (
+                <li
+                  key={contact.id}
+                  className="flex min-w-0 items-center gap-3"
+                >
+                  <UserAvatar displayName={contact.name} />
+                  <div className="min-w-0">
+                    <p
+                      dir="auto"
+                      title={contact.name}
+                      className="truncate text-sm font-medium"
+                    >
+                      {contact.name}
+                    </p>
+                    <p
+                      title={contact.address}
+                      className="truncate font-mono text-xs text-muted-foreground"
+                    >
+                      {getFirstAndLast(contact.address, 10, 6)}
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {adding && (
+            <ContactDialog
+              activeAddress={activeAddress}
+              wallet={wallet}
+              wallets={[]}
+              action={{ mode: "add" }}
+              onClose={close}
+              onSaved={close}
+            />
+          )}
+        </>
+      )}
+    </CardUI>
+  );
+}

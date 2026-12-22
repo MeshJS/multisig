@@ -121,6 +121,23 @@ beforeEach(() => {
 });
 
 describe("user.getUserByAddress", () => {
+  it("keeps profile and personal book reads separate even for co-signers and linked accounts", async () => {
+    for (const caller of [
+      anonymous(),
+      walletSession(CAROL),
+      walletSession(BOB, [BOB, ALICE]),
+      nextAuthSession(ALICE),
+    ]) {
+      const user = await caller.user.getUserByAddress({ address: ALICE });
+      expect(user).not.toHaveProperty("profile");
+      expect(user).not.toHaveProperty("personalContacts");
+      const query = db.user.findUnique.mock.calls.at(-1)![0];
+      expect(query.include).toBeUndefined();
+      expect(query.select ?? {}).not.toHaveProperty("profile");
+      expect(query.select ?? {}).not.toHaveProperty("personalContacts");
+    }
+  });
+
   it("gives an anonymous caller only the on-chain columns", async () => {
     const user = await anonymous().user.getUserByAddress({ address: ALICE });
 

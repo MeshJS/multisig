@@ -1,11 +1,18 @@
-import { useMemo, useState, useEffect } from "react";
+import { useState, useEffect } from "react";
 import useMeshWallet from "@/hooks/useMeshWallet";
 import { checkSignature, generateNonce } from "@meshsdk/core";
 import { getFirstAndLast } from "@/utils/strings";
 import { useUserStore } from "@/lib/zustand/user";
 import { api } from "@/utils/api";
 import { useToast } from "@/hooks/use-toast";
-import { Check, X, Copy, User } from "lucide-react";
+import { Check, X, Copy, UserRoundPlus, BookUser } from "lucide-react";
+import { ContactDialog } from "@/components/pages/contacts/ContactDialog";
+import useWalletProfiles from "@/hooks/useWalletProfiles";
+import { canSaveSigner } from "@/lib/signerContact";
+import {
+  UserAvatar,
+  UserProfilePopover,
+} from "@/components/common/UserProfile";
 import {
   Tooltip,
   TooltipContent,
@@ -14,61 +21,44 @@ import {
 } from "@/components/ui/tooltip";
 import { Button } from "@/components/ui/button";
 import { type Wallet } from "@/types/wallet";
-import Image from "next/image";
 import getDiscordAvatar from "@/lib/discord/getDiscordAvatar";
 
 interface ShowSignersProps {
   appWallet: Wallet;
 }
 
-interface ProfileIconWithDiscordProps {
-  discordId?: string;
-  size?: "sm" | "md";
-}
-
-function ProfileIconWithDiscord({ discordId, size = "md" }: ProfileIconWithDiscordProps) {
-  const [discordImageUrl, setDiscordImageUrl] = useState<string | null>(null);
-  const [isLoadingDiscord, setIsLoadingDiscord] = useState(false);
-  
-  const iconSize = size === "sm" ? "w-6 h-6" : "w-7 h-7";
-  const imageSize = size === "sm" ? 24 : 28;
-
+function DiscordAvatar({ discordId }: { discordId: string }) {
+  const [url, setUrl] = useState<string>();
   useEffect(() => {
-    if (discordId) {
-      setIsLoadingDiscord(true);
-      getDiscordAvatar(discordId)
-        .then((url) => {
-          setDiscordImageUrl(url);
-          setIsLoadingDiscord(false);
-        })
-        .catch(() => {
-          setIsLoadingDiscord(false);
-        });
-    } else {
-      setDiscordImageUrl(null);
-    }
+    let cancelled = false;
+    void getDiscordAvatar(discordId).then((src) => {
+      if (!cancelled) setUrl(src);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [discordId]);
-
-  return (
-    <div className={`${iconSize} rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0 relative overflow-hidden`}>
-      {discordImageUrl && !isLoadingDiscord ? (
-        <Image
-          src={discordImageUrl}
-          width={imageSize}
-          height={imageSize}
-          alt="Discord avatar"
-          className="rounded-full"
-        />
-      ) : (
-        <User className={`${size === "sm" ? "w-3 h-3" : "w-3.5 h-3.5"} text-primary`} />
-      )}
-    </div>
-  );
+  return <UserAvatar preview={url} className="h-7 w-7 sm:h-8 sm:w-8" />;
 }
 
 export default function ShowSigners({ appWallet }: ShowSignersProps) {
-  const { wallet, connected } = useMeshWallet();
   const userAddress = useUserStore((state) => state.userAddress);
+  return (
+    <SignerList
+      key={appWallet.id + ":" + userAddress}
+      appWallet={appWallet}
+      userAddress={userAddress}
+    />
+  );
+}
+
+function SignerList({
+  appWallet,
+  userAddress,
+}: ShowSignersProps & { userAddress?: string }) {
+  const { wallet, connected } = useMeshWallet();
+  const [selected, setSelected] = useState<string>();
+  const close = () => setSelected(undefined);
   const { toast } = useToast();
   const ctx = api.useUtils();
   const [copiedItems, setCopiedItems] = useState<Set<string>>(new Set());
@@ -76,23 +66,23 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
   const copyToClipboard = async (text: string, itemId: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedItems(prev => new Set(prev).add(itemId));
-      
+      setCopiedItems((prev) => new Set(prev).add(itemId));
+
       toast({
         title: "Copied to clipboard",
         description: text,
         duration: 3000,
       });
-      
+
       setTimeout(() => {
-        setCopiedItems(prev => {
+        setCopiedItems((prev) => {
           const newSet = new Set(prev);
           newSet.delete(itemId);
           return newSet;
         });
       }, 2000);
     } catch (err) {
-      console.error('Failed to copy text: ', err);
+      console.error("Failed to copy text: ", err);
       toast({
         title: "Copy failed",
         description: "Failed to copy to clipboard",
@@ -105,9 +95,7 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
   const { mutate: updateWalletVerifiedList } =
     api.wallet.updateWalletVerifiedList.useMutation({
       onSuccess: async (updated) => {
-        // The server only ever records the signed-in session address, and
-        // returns success even when that isn't the connected wallet's address
-        // (wallet switched after sign-in). Don't claim success in that case.
+        // The connected account can change while verification is in flight.
         if (userAddress && !updated.verified.includes(userAddress)) {
           toast({
             title: "Verification not recorded",
@@ -139,220 +127,240 @@ export default function ShowSigners({ appWallet }: ShowSignersProps) {
       },
     });
 
+  const sharedProfiles = useWalletProfiles(appWallet);
+  const session = api.auth.getWalletSession.useQuery(
+    { address: userAddress ?? "" },
+    { enabled: !!userAddress, staleTime: 30_000, retry: false },
+  );
+  const authorized =
+    !!userAddress && !!session.data?.authorized && !session.isError;
+  const personal = api.personalContact.list.useQuery(
+    { activeAddress: userAddress ?? "" },
+    { enabled: authorized, retry: false },
+  );
+  const contacts = new Map(
+    (authorized && !personal.isError ? personal.data : undefined)?.map(
+      (item) => [item.address, item],
+    ),
+  );
+  const existing = selected ? contacts.get(selected) : undefined;
+  const selectedIndex = selected
+    ? appWallet.signersAddresses.indexOf(selected)
+    : -1;
+  const suggestedName = (address: string, index: number) =>
+    (
+      sharedProfiles?.[address]?.displayName?.trim() ||
+      appWallet.signersDescriptions[index]?.trim() ||
+      `Signer ${index + 1}`
+    ).slice(0, 128);
+
   const { data: discordIds, isLoading: isLoadingDiscordIds } =
     api.user.getDiscordIds.useQuery({
       addresses: appWallet.signersAddresses,
     });
 
-  const { data: currentUserDiscordId } = api.user.getUserDiscordId.useQuery(
-    {
-      address: userAddress ?? "",
-    },
-    {
-      enabled: !!userAddress && userAddress.length > 0,
+  async function signVerify() {
+    if (!userAddress) throw new Error("User address not found");
+    if (!connected) throw new Error("Wallet not connected");
+    if (!wallet) throw new Error("Wallet not connected");
+
+    const userRewardAddress = (await wallet.getRewardAddresses())[0];
+    const nonce = generateNonce("Verify this wallet: ");
+    const signature = await wallet.signData(nonce, userRewardAddress);
+    const result = await checkSignature(nonce, signature);
+
+    if (result) {
+      updateWalletVerifiedList({
+        walletId: appWallet.id,
+        activeAddress: userAddress,
+        verified: [userAddress],
+      });
     }
-  );
+  }
 
-  const signersList = useMemo(() => {
-    async function signVerify() {
-      if (!userAddress) throw new Error("User address not found");
-      if (!connected) throw new Error("Wallet not connected");
-      if (!wallet) throw new Error("Wallet not connected");
-
-      const userRewardAddress = (await wallet.getRewardAddresses())[0];
-      const nonce = generateNonce("Verify this wallet: ");
-      const signature = await wallet.signData(nonce, userRewardAddress);
-      const result = await checkSignature(nonce, signature);
-
-      if (result) {
-        updateWalletVerifiedList({
-          walletId: appWallet.id,
-          verified: [...appWallet.verified, userAddress],
-        });
+  async function handleConnectDiscord() {
+    try {
+      const r = await fetch("/api/auth/discord/start", {
+        credentials: "include",
+      });
+      if (!r.ok) {
+        throw new Error("Failed to start Discord auth");
       }
-    }
-
-    async function handleConnectDiscord() {
-      try {
-        const r = await fetch("/api/auth/discord/start", { credentials: "include" });
-        if (!r.ok) {
-          throw new Error("Failed to start Discord auth");
-        }
-        const data = (await r.json()) as { url?: string };
-        if (!data.url) throw new Error("No Discord auth URL");
-        window.location.href = data.url;
-      } catch (err) {
-        console.error("Discord auth start failed:", err instanceof Error ? err.message : err);
-      }
-    }
-
-    return appWallet.signersAddresses.map((address, index) => {
-      const discordId = discordIds?.[address];
-      const signerName = appWallet.signersDescriptions[index] && 
-        appWallet.signersDescriptions[index].length > 0
-          ? appWallet.signersDescriptions[index]
-          : `Signer ${index + 1}`;
-      const isVerified = appWallet.verified.includes(address);
-      const isCurrentUser = userAddress && address === userAddress;
-
-      return (
-        <div key={address} className="p-3 sm:p-4 border border-border/30 rounded-lg bg-card">
-          {/* Mobile Layout */}
-          <div className="flex flex-col gap-3 sm:hidden">
-            {/* Header */}
-            <div className="flex items-center gap-2">
-              <ProfileIconWithDiscord discordId={discordId} size="sm" />
-              <div className="flex-1 min-w-0">
-                <h3 className="text-sm font-medium truncate">{signerName}</h3>
-              </div>
-              {/* Verification Status */}
-              {isVerified ? (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger>
-                      <Check className="h-4 w-4 text-green-500 flex-shrink-0" />
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>Verified</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              ) : (
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger>
-                      <X className="h-4 w-4 text-red-400 flex-shrink-0" />
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>Not verified</p>
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )}
-            </div>
-            <div className="flex items-center gap-2 mt-1">
-              <span className="text-sm text-muted-foreground font-mono">
-                {getFirstAndLast(address)}
-              </span>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => copyToClipboard(address, `addr-${index}`)}
-                className="h-7 w-7 p-0"
-              >
-                {copiedItems.has(`addr-${index}`) ? (
-                  <Check className="w-3.5 h-3.5 text-green-600" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-              </Button>
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-center gap-2">
-              {!isVerified && isCurrentUser && (
-                <Button size="sm" onClick={() => signVerify()} className="h-8 px-3 text-xs flex-1">
-                  Verify
-                </Button>
-              )}
-              {!discordId && !isLoadingDiscordIds && isCurrentUser && (
-                <Button variant="outline" size="sm" onClick={() => handleConnectDiscord()} className="h-8 px-3 text-xs flex-1">
-                  Connect Discord
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {/* Desktop Layout */}
-          <div className="hidden sm:flex items-center justify-between">
-            <div className="flex items-center gap-3 flex-1 min-w-0">
-              {/* User Icon */}
-              <ProfileIconWithDiscord discordId={discordId} size="md" />
-              
-              {/* Signer Info */}
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-base font-medium truncate">{signerName}</h3>
-                  {/* Verification Status */}
-                  {isVerified ? (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger>
-                          <Check className="h-4 w-4 text-green-500 flex-shrink-0" />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p>Verified</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  ) : (
-                    <TooltipProvider>
-                      <Tooltip>
-                        <TooltipTrigger>
-                          <X className="h-4 w-4 text-red-400 flex-shrink-0" />
-                        </TooltipTrigger>
-                        <TooltipContent>
-                          <p>Not verified</p>
-                        </TooltipContent>
-                      </Tooltip>
-                    </TooltipProvider>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="text-sm text-muted-foreground font-mono">
-                    {getFirstAndLast(address)}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => copyToClipboard(address, `addr-${index}`)}
-                    className="h-7 w-7 p-0"
-                  >
-                    {copiedItems.has(`addr-${index}`) ? (
-                      <Check className="w-3.5 h-3.5 text-green-600" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" />
-                    )}
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-center gap-2 flex-shrink-0">
-              {/* Verification Button */}
-              {!isVerified && isCurrentUser && (
-                <Button size="sm" onClick={() => signVerify()} className="h-8 px-3 text-sm">
-                  Verify
-                </Button>
-              )}
-
-              {/* Connect Discord Button */}
-              {!discordId && !isLoadingDiscordIds && isCurrentUser && (
-                <Button variant="outline" size="sm" onClick={() => handleConnectDiscord()} className="h-8 px-3 text-sm">
-                  Connect Discord
-                </Button>
-              )}
-            </div>
-          </div>
-        </div>
+      const data = (await r.json()) as { url?: string };
+      if (!data.url) throw new Error("No Discord auth URL");
+      window.location.href = data.url;
+    } catch (err) {
+      console.error(
+        "Discord auth start failed:",
+        err instanceof Error ? err.message : err,
       );
-    });
-  }, [
-    appWallet,
-    discordIds,
-    userAddress,
-    connected,
-    wallet,
-    updateWalletVerifiedList,
-    isLoadingDiscordIds,
-    currentUserDiscordId,
-    copiedItems,
-  ]);
+    }
+  }
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      {signersList}
+      {authorized && personal.isError && (
+        <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
+          Could not load My Contacts.
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void personal.refetch()}
+          >
+            Retry
+          </Button>
+        </div>
+      )}
+      {appWallet.signersAddresses.map((address, index) => {
+        const role =
+          appWallet.signersDescriptions[index]?.trim() || `Signer ${index + 1}`;
+        const discordId = discordIds?.[address];
+        const profile = sharedProfiles?.[address];
+        const isVerified = appWallet.verified.includes(address);
+        const isCurrentUser = !!userAddress && address === userAddress;
+        const canSave =
+          authorized &&
+          personal.data &&
+          !personal.isError &&
+          canSaveSigner(
+            address,
+            userAddress,
+            isVerified,
+            appWallet.rawImportBodies,
+          );
+        const saved = contacts.has(address);
+        const ContactIcon = saved ? BookUser : UserRoundPlus;
+        const status = isVerified ? "Verified" : "Not verified";
+        const copyKey = "addr-" + index;
+        return (
+          <div
+            key={index + ":" + address}
+            className="flex flex-wrap items-center gap-3 rounded-lg border border-border/30 bg-card p-3 sm:p-4"
+          >
+            <div className="flex min-w-0 flex-[1_1_15rem] items-center gap-3">
+              {profile ? (
+                <UserProfilePopover
+                  profile={profile}
+                  signerLabel={role}
+                  address={address}
+                />
+              ) : discordId ? (
+                <DiscordAvatar discordId={discordId} />
+              ) : (
+                <UserAvatar className="h-7 w-7 sm:h-8 sm:w-8" />
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <h3
+                    className="truncate text-sm font-medium sm:text-base"
+                    title={role}
+                  >
+                    {role}
+                  </h3>
+                  <TooltipProvider>
+                    <Tooltip>
+                      <TooltipTrigger aria-label={status}>
+                        {isVerified ? (
+                          <Check className="h-4 w-4 text-green-500" />
+                        ) : (
+                          <X className="h-4 w-4 text-red-400" />
+                        )}
+                      </TooltipTrigger>
+                      <TooltipContent>{status}</TooltipContent>
+                    </Tooltip>
+                  </TooltipProvider>
+                </div>
+                {profile?.displayName && (
+                  <p
+                    dir="auto"
+                    className="truncate text-xs text-muted-foreground"
+                  >
+                    {profile.displayName}
+                  </p>
+                )}
+                <div className="flex items-center gap-1">
+                  <span
+                    className="truncate font-mono text-xs text-muted-foreground"
+                    title={address}
+                  >
+                    {address
+                      ? getFirstAndLast(address, 10, 6)
+                      : "Unresolved signer"}
+                  </span>
+                  {address && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 w-7 shrink-0 p-0"
+                      aria-label={"Copy signer identifier for " + role}
+                      onClick={() => void copyToClipboard(address, copyKey)}
+                    >
+                      {copiedItems.has(copyKey) ? (
+                        <Check className="h-3.5 w-3.5 text-green-600" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="flex max-w-full flex-wrap items-center gap-2">
+              {!isVerified && isCurrentUser && (
+                <Button size="sm" onClick={() => void signVerify()}>
+                  Verify
+                </Button>
+              )}
+              {!discordId && !isLoadingDiscordIds && isCurrentUser && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void handleConnectDiscord()}
+                >
+                  Connect Discord
+                </Button>
+              )}
+              {canSave && (
+                <Button
+                  variant="outline"
+                  className="gap-2"
+                  size="sm"
+                  onClick={() => setSelected(address)}
+                >
+                  <ContactIcon className="h-4 w-4" />
+                  {saved ? "View in My Contacts" : "Save to My Contacts"}
+                </Button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {authorized &&
+        selected &&
+        selectedIndex >= 0 &&
+        personal.data &&
+        !personal.isError &&
+        canSaveSigner(
+          selected,
+          userAddress,
+          appWallet.verified.includes(selected),
+          appWallet.rawImportBodies,
+        ) && (
+          <ContactDialog
+            key={existing?.id ?? selected}
+            activeAddress={userAddress}
+            action={
+              existing ? { mode: "edit", contact: existing } : { mode: "add" }
+            }
+            signer={{
+              address: selected,
+              name: suggestedName(selected, selectedIndex),
+            }}
+            wallets={[]}
+            onClose={close}
+            onSaved={close}
+          />
+        )}
     </div>
   );
 }

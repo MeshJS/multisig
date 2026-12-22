@@ -5,9 +5,8 @@ import type { AddressLabeler } from "@/types/token-flow";
 /**
  * Server-side address labelling for the review card.
  *
- * Same resolution order as `src/hooks/useAddressLabels.ts` (which cannot run
- * here — it is a React hook over tRPC queries): the wallet itself, then a
- * named signer, then a saved contact, else unknown. The label is what the
+ * Only shared wallet labels belong here. Personal contacts and opt-in
+ * profile names are local UI hints. The label is what the
  * human reads next to an amount, so it must come from data the wallet's own
  * signers control, never from the transaction being reviewed.
  */

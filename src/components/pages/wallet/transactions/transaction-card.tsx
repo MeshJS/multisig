@@ -19,9 +19,12 @@ import {
   truncateTokenSymbol,
 } from "@/utils/strings";
 import { useUserStore } from "@/lib/zustand/user";
+import RecipientIdentity from "./recipient-identity";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import { api } from "@/utils/api";
 import useAppWallet from "@/hooks/useAppWallet";
+import type { WalletProfiles } from "@/hooks/useWalletProfiles";
+import { UserProfilePopover } from "@/components/common/UserProfile";
 import { useToast } from "@/hooks/use-toast";
 import { type Transaction } from "@prisma/client";
 
@@ -55,7 +58,6 @@ import { Button as ShadcnButton } from "@/components/ui/button";
 import Button from "@/components/common/button";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
 import {
   Card,
   CardContent,
@@ -237,9 +239,11 @@ function VoteRationale({
 export default function TransactionCard({
   walletId,
   transaction,
+  profiles,
 }: {
   walletId: string;
   transaction: Transaction;
+  profiles?: WalletProfiles;
 }) {
   const { wallet, connected } = useMeshWallet();
   const { activeWallet, isWalletReady, isAnyWalletConnected } =
@@ -392,67 +396,6 @@ export default function TransactionCard({
   const { data: discordIds } = api.user.getDiscordIds.useQuery({
     addresses: appWallet?.signersAddresses || [],
   });
-
-  // Fetch contacts for address labeling
-  const { data: contacts } = api.contact.getAll.useQuery(
-    { walletId: appWallet?.id ?? "" },
-    { enabled: !!appWallet?.id },
-  );
-
-  // Create contact map
-  const contactMap = useMemo(() => {
-    if (!contacts) return new Map();
-    const map = new Map<
-      string,
-      { name: string; description?: string | null }
-    >();
-    contacts.forEach(
-      (contact: {
-        address: string;
-        name: string;
-        description?: string | null;
-      }) => {
-        map.set(contact.address, {
-          name: contact.name,
-          description: contact.description,
-        });
-      },
-    );
-    return map;
-  }, [contacts]);
-
-  // Function to get address label
-  const getAddressLabel = useMemo(() => {
-    return (
-      address: string,
-    ): { label: string; type: "self" | "signer" | "contact" | "unknown" } => {
-      if (!appWallet) return { label: "", type: "unknown" };
-
-      // Check if it's the multisig wallet address
-      if (address === appWallet.address) {
-        return { label: "Self (Multisig)", type: "self" };
-      }
-
-      // Check if it's a signer
-      const signerIndex = appWallet.signersAddresses?.findIndex(
-        (addr) => addr === address,
-      );
-      if (signerIndex !== undefined && signerIndex >= 0) {
-        const signerDescription =
-          appWallet.signersDescriptions?.[signerIndex] ||
-          `Signer ${signerIndex + 1}`;
-        return { label: signerDescription, type: "signer" };
-      }
-
-      // Check if it's a contact
-      const contact = contactMap.get(address);
-      if (contact) {
-        return { label: contact.name, type: "contact" };
-      }
-
-      return { label: "", type: "unknown" };
-    };
-  }, [appWallet, contactMap]);
 
   async function sendReminder(signerAddress: string) {
     try {
@@ -750,58 +693,14 @@ export default function TransactionCard({
                     );
                   })}
                 </div>
-                <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground">
-                    to{" "}
-                    {output.address.length > 20
-                      ? `${output.address.slice(0, 10)}...${output.address.slice(-10)}`
-                      : output.address}
-                  </span>
-                  {(() => {
-                    const addressLabel = getAddressLabel(output.address);
-                    if (addressLabel.label) {
-                      // Use shorter label on mobile for "Self (Multisig)"
-                      const displayLabel =
-                        addressLabel.type === "self" &&
-                        addressLabel.label === "Self (Multisig)"
-                          ? "Self"
-                          : addressLabel.label;
-
-                      return (
-                        <Badge
-                          variant="outline"
-                          className={cn(
-                            "max-w-full shrink-0 text-xs",
-                            addressLabel.type === "self" &&
-                              "border-blue-500 text-blue-700 dark:text-blue-400",
-                            addressLabel.type === "signer" &&
-                              "border-green-500 text-green-700 dark:text-green-400",
-                            addressLabel.type === "contact" &&
-                              "border-purple-500 text-purple-700 dark:text-purple-400",
-                          )}
-                          title={
-                            addressLabel.label !== displayLabel
-                              ? addressLabel.label
-                              : undefined
-                          }
-                        >
-                          <span className="hidden sm:inline">
-                            {addressLabel.label}
-                          </span>
-                          <span className="sm:hidden">{displayLabel}</span>
-                        </Badge>
-                      );
-                    }
-                    return null;
-                  })()}
-                </div>
+                <RecipientIdentity key={output.address} address={output.address} />
               </div>
             </div>
           );
         })}
       </>
     );
-  }, [displayTxJson, walletAssetMetadata, getAddressLabel]);
+  }, [displayTxJson, walletAssetMetadata]);
 
   function handleRemindAll() {
     appWallet?.signersAddresses.map((signerAddress) => {
@@ -1310,6 +1209,8 @@ export default function TransactionCard({
                   transaction.rejectedAddresses.includes(signerAddress);
                 const isPending = !hasSigned && !hasRejected;
                 const isYou = signerAddress === userAddress;
+                const profile = profiles?.[signerAddress];
+                const role = appWallet.signersDescriptions[index]?.trim() || `Signer ${index + 1}`;
                 const canRemind =
                   !isYou &&
                   isPending &&
@@ -1318,7 +1219,7 @@ export default function TransactionCard({
 
                 return (
                   <div
-                    key={signerAddress}
+                    key={`${index}:${signerAddress}`}
                     className={`flex items-center gap-3 rounded-lg border p-3.5 transition-all hover:shadow-sm ${
                       hasSigned
                         ? "border-green-500/30 bg-green-500/10 hover:bg-green-500/15"
@@ -1354,15 +1255,8 @@ export default function TransactionCard({
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <div className="break-words text-sm font-medium">
-                          {(() => {
-                            const signerDescription =
-                              appWallet.signersDescriptions?.[index];
-                            return signerDescription &&
-                              signerDescription.length > 0
-                              ? signerDescription
-                              : getFirstAndLast(signerAddress);
-                          })()}
+                        <div className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+                          {role}
                         </div>
                         {isYou && (
                           <span className="rounded-full border border-primary/30 bg-primary/20 px-2 py-0.5 text-xs font-semibold text-primary">
@@ -1370,19 +1264,30 @@ export default function TransactionCard({
                           </span>
                         )}
                       </div>
+                      {profile && (
+                        <div className="mt-1 flex min-w-0 items-center gap-2">
+                          <UserProfilePopover profile={profile} address={signerAddress} signerLabel={role} />
+                          {profile.displayName && (
+                            <span dir="auto" className="truncate text-xs text-muted-foreground">
+                              {profile.displayName}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       <button
+                        disabled={!signerAddress}
+                        title={signerAddress || undefined}
                         onClick={() => {
                           navigator.clipboard.writeText(signerAddress);
                           toast({
-                            title: "Address copied",
-                            description: "Signer address copied to clipboard",
+                            title: "Signer identifier copied",
                             duration: 2000,
                           });
                         }}
-                        className="group mt-1 flex items-center gap-1.5 font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
+                        className="group mt-1 flex max-w-full items-center gap-1.5 break-all font-mono text-xs text-muted-foreground transition-colors hover:text-foreground"
                       >
-                        <span>{getFirstAndLast(signerAddress)}</span>
-                        <Copy className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />
+                        <span>{signerAddress ? getFirstAndLast(signerAddress) : "Unresolved signer"}</span>
+                        {signerAddress && <Copy className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-100" />}
                       </button>
                     </div>
                     {canRemind && (
