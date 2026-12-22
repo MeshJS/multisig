@@ -2,17 +2,11 @@ import { useState, useRef, useEffect } from "react";
 import { useDropzone } from "react-dropzone";
 import { Upload, X } from "lucide-react";
 import { isAvatarCid } from "@/lib/profile";
+import { IMAGE_PIN_ROUTE, pinImageFile, sha256Hex } from "@/lib/storage/pinImage";
 import { Input } from "@/components/ui/input";
 import Image from "next/image"; // Using next/image for optimized images
 
-// Define expected types for API responses
-interface ImageExistsResponse {
-  exists: boolean;
-  url?: string;
-}
-
 interface UploadResponse {
-  url: string;
   cid: string;
 }
 
@@ -27,17 +21,12 @@ interface ImgDragAndDropProps {
 
 const MAX_IMAGE_BYTES = 1024 * 1024;
 
-async function computeSha256(file: File): Promise<string> {
-  const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-async function uploadImage(file: File, shortHash: string, filename: string, signal?: AbortSignal) {
+async function pinAvatar(file: File, shortHash: string, filename: string, signal: AbortSignal) {
   const formData = new FormData();
   formData.append("file", file, filename);
   formData.append("shortHash", shortHash);
   formData.append("filename", filename);
-  const response = await fetch("/api/pinata-storage/image/put", {
+  const response = await fetch(IMAGE_PIN_ROUTE, {
     method: "POST",
     body: formData,
     signal,
@@ -59,8 +48,8 @@ export async function uploadAvatar(file: File, signal: AbortSignal) {
   }
   const image = await createImageBitmap(file);
   image.close();
-  const digest = await computeSha256(file);
-  const result = await uploadImage(file, digest.slice(-10), `avatar.${file.type.slice(6)}`, signal);
+  const digest = await sha256Hex(await file.arrayBuffer());
+  const result = await pinAvatar(file, digest.slice(-10), `avatar.${file.type.slice(6)}`, signal);
   if (!isAvatarCid(result.cid)) throw new Error("Invalid photo CID");
   return result.cid;
 }
@@ -104,6 +93,10 @@ export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAnd
   const [filePath, setFilePath] = useState<string>(initialUrl ?? "");
   const [digest, setDigest] = useState<string>("");
   const lastComputedUrlRef = useRef<string>("");
+  // URL currently being downloaded for hashing, and a counter that marks
+  // older downloads stale (see the URL effect below).
+  const hashingUrlRef = useRef<string>("");
+  const hashRunRef = useRef(0);
 
   // Update state when initialUrl changes
   useEffect(() => {
@@ -112,24 +105,6 @@ export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAnd
       setFilePath(initialUrl);
     }
   }, [initialUrl]);
-
-  async function checkImageExists(shortHash: string): Promise<string | null> {
-    try {
-      const response = await fetch(`/api/pinata-storage/image/exists?shortHash=${shortHash}`, {
-        method: "GET",
-      });
-      if (response.ok) {
-        // Type the parsed JSON response
-        const data = (await response.json()) as ImageExistsResponse;
-        if (data.exists && data.url) {
-          return data.url;
-        }
-      }
-    } catch (err) {
-      console.error("Error checking image existence:", err);
-    }
-    return null;
-  }
 
   async function handleDropAsync(acceptedFiles: File[]): Promise<void> {
     if (!acceptedFiles.length) return;
@@ -146,26 +121,22 @@ export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAnd
     setError(null);
 
     try {
-      const fileDigest = await computeSha256(file);
+      const { url, digest: fileDigest } = await pinImageFile(file);
+      // The digest is of the bytes just uploaded. Marking the URL as hashed
+      // keeps the "image from URL" effect below from downloading the file
+      // again to hash it a second time — a fresh pin is often not on the
+      // gateway yet, and that failed download used to clear the preview and
+      // report "Failed to load image" for an upload that had succeeded.
+      lastComputedUrlRef.current = url;
       setDigest(fileDigest);
-      const shortHash = fileDigest.slice(-10);
-
-      const existingUrl = await checkImageExists(shortHash);
-      if (existingUrl) {
-        setImageUrl(existingUrl);
-        setFilePath(existingUrl);
-        onImageUpload(existingUrl, fileDigest);
-        setUploading(false);
-        return;
-      }
-
-      const uploadRes = await uploadImage(file, shortHash, file.name);
-      setImageUrl(uploadRes.url);
-      setFilePath(uploadRes.url);
-      onImageUpload(uploadRes.url, fileDigest);
+      setImageUrl(url);
+      setFilePath(url);
+      onImageUpload(url, fileDigest);
     } catch (err) {
       console.error("Image upload error:", err);
-      setError("Failed to upload image.");
+      // pinImageFile's messages are written for the user (expired session,
+      // rate limit, size or type rejected by the route).
+      setError(err instanceof Error && err.message ? err.message : "Failed to upload image.");
     } finally {
       setUploading(false);
     }
@@ -193,12 +164,26 @@ export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAnd
     },
   });
 
-  // Compute image digest for manually entered URLs
+  // Compute image digest for manually entered URLs.
+  //
+  // A download is only valid while the field still holds its URL: a slow one
+  // for a URL the user has since replaced (typed over, cleared, or superseded
+  // by a dropped file) must not report its digest or clear the preview. Each
+  // change of URL starts a new run and every older run checks `stale()` after
+  // each await. A re-render with the same URL (the wallet card passes an
+  // inline callback) leaves the download in flight rather than restarting it.
   useEffect(() => {
+    if (filePath === hashingUrlRef.current) return;
+    hashRunRef.current += 1;
+    hashingUrlRef.current = "";
     if (filePath && filePath.startsWith("http") && filePath !== lastComputedUrlRef.current) {
+      const run = hashRunRef.current;
+      const stale = () => hashRunRef.current !== run;
+      hashingUrlRef.current = filePath;
       void (async () => {
         try {
           const response = await fetch(filePath);
+          if (stale()) return;
           if (!response.ok) throw new Error("Image fetch failed");
           
           // Check Content-Length header if available
@@ -212,6 +197,7 @@ export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAnd
           }
           
           const arrayBuffer = await response.arrayBuffer();
+          if (stale()) return;
           
           // Check actual file size
           if (arrayBuffer.byteLength > MAX_FILE_SIZE) {
@@ -221,18 +207,20 @@ export default function ImgDragAndDrop({ onImageUpload, initialUrl }: ImgDragAnd
             return;
           }
           
-          const hashBuffer = await crypto.subtle.digest("SHA-256", arrayBuffer);
-          const hashArray = Array.from(new Uint8Array(hashBuffer));
-          const urlDigest = hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
+          const urlDigest = await sha256Hex(arrayBuffer);
+          if (stale()) return;
           setDigest(urlDigest);
           setError(null);
           lastComputedUrlRef.current = filePath;
           onImageUpload(filePath, urlDigest);
         } catch (err) {
+          if (stale()) return;
           console.error("Failed to generate digest from URL:", err);
           setError("Failed to load image from URL. Please check the URL and try again.");
           setFilePath("");
           setImageUrl(null);
+        } finally {
+          if (!stale()) hashingUrlRef.current = "";
         }
       })();
     }

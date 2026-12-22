@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { validateMultisigImportPayload } from "@/utils/validateMultisigImport";
+import { inviteUrlFor } from "@/utils/inviteUrl";
 import { db } from "@/server/db";
 import { checkRateLimit, getClientIP } from "@/lib/security/rateLimit";
 
@@ -192,9 +193,11 @@ export default async function handler(
             console.error("[api/v1/import/summon] NewWallet upsert failed:", err);
         }
 
-        // Generate the URL for the multisig wallet invite page
-        const baseUrl = "https://multisig.meshjs.dev";
-        const inviteUrl = newWalletId ? `${baseUrl}/wallets/invite/${newWalletId}` : null;
+        // Invite page on the configured site URL (NEXT_PUBLIC_SITE_URL, production
+        // by default) instead of a hard-coded production host: the draft only
+        // exists in this deployment's database, so a deployment that sets its
+        // own site URL must hand out links to itself.
+        const inviteUrl = newWalletId ? inviteUrlFor(newWalletId) : null;
 
         return res.status(200).json({
             ok: true,

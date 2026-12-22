@@ -23,6 +23,7 @@ import { useSiteStore } from "@/lib/zustand/site";
 import { useToast } from "@/hooks/use-toast";
 import useUser from "@/hooks/useUser";
 import { makeSignerId } from "./signerRows";
+import { inviteUrlFor } from "@/utils/inviteUrl";
 
 export interface WalletFlowState {
   // Core wallet data
@@ -262,7 +263,7 @@ export function useWalletFlowState(): WalletFlowState {
       setLoading(false);
       void router.push(`/wallets/new-wallet-flow/create/${data.id}`);
       void navigator.clipboard.writeText(
-        `https://multisig.meshjs.dev/wallets/invite/${data.id}`,
+        inviteUrlFor(data.id),
       );
       toast({
         title: "Wallet Saved and invite link copied",

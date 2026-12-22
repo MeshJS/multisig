@@ -135,6 +135,35 @@ for (const width of [375, 1280]) {
   });
 }
 
+for (const width of [320, 375, 1280]) {
+  test(`the hero prompt box keeps its height while typing at ${width}px`, async ({
+    page,
+  }) => {
+    // At phone widths the first prompt wraps onto a third line part-way through
+    // typing. The box used to grow by that line, pushing #developers-and-bots
+    // (and a reader parked on it) down while they read; the history test above
+    // flaked by exactly that much. Measured on the box itself so unrelated late
+    // layout (hydrating CTAs, OG cards) cannot fail this for the wrong reason.
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto("/about");
+    const typed = page.locator("[data-typewriter-text]");
+    const box = typed.locator("..");
+    const firstPrompt = await page
+      .locator("[data-typewriter-reserve]")
+      .first()
+      .textContent();
+    expect(firstPrompt).toBeTruthy();
+    const heights = new Set<number>();
+    const sample = async () => {
+      heights.add(await box.evaluate((el) => el.getBoundingClientRect().height));
+      return typed.textContent();
+    };
+    // Sample from the empty box through the fully typed phrase.
+    await expect.poll(sample, { intervals: [50] }).toBe(firstPrompt);
+    expect([...heights]).toHaveLength(1);
+  });
+}
+
 test("all resource pages respond and Getting Started has complete guidance", async ({
   page,
   request,

@@ -42,41 +42,6 @@ const getUserIdForAddress = async (ctx: AuthCtx, address: string) => {
   return user.id;
 };
 
-const assertProxyAccess = async (
-  ctx: AuthCtx,
-  proxy: { walletId: string | null; userId: string | null },
-  requesterAddresses: string[],
-) => {
-  if (proxy.walletId) {
-    let hasWalletAccess = false;
-    for (const addr of requesterAddresses) {
-      try {
-        await assertWalletAccess(ctx, proxy.walletId, addr);
-        hasWalletAccess = true;
-        break;
-      } catch {
-        // Continue checking with remaining addresses
-      }
-    }
-    if (hasWalletAccess) return;
-  }
-
-  if (proxy.userId) {
-    for (const addr of requesterAddresses) {
-      try {
-        const requesterUserId = await getUserIdForAddress(ctx, addr);
-        if (requesterUserId === proxy.userId) {
-          return;
-        }
-      } catch {
-        // Continue checking with remaining addresses
-      }
-    }
-  }
-
-  throw new TRPCError({ code: "FORBIDDEN", message: "Not authorized for this proxy" });
-};
-
 const getRequesterAddresses = (ctx: AuthCtx): string[] => {
   const sessionWallets: string[] = ctx.sessionWallets ?? [];
   return sessionWallets.length ? sessionWallets : [requireSessionAddress(ctx)];
@@ -116,51 +81,126 @@ const proxyAddressSchema = z
     message: "Not a valid Cardano payment address",
   });
 
-const hasOwnerProxyAccess = async (
-  ctx: AuthCtx,
-  proxy: { walletId: string | null; userId: string | null },
-  addresses: string[],
-) => {
-  try {
-    await assertProxyAccess(ctx, proxy, addresses);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 type ProxyPermissions = {
   canRead: boolean;
   canManage: boolean;
   role: "owner" | ProxyMemberRole | null;
 };
 
+type ProxyOwnership = { id: string; walletId: string | null; userId: string | null };
+
+const NO_ACCESS: ProxyPermissions = { canRead: false, canManage: false, role: null };
+
 /**
- * Resolves what the caller may do with a proxy.
+ * Resolves what the caller may do with each of `proxies`.
  *
- * Owners (signers of the controlling multisig, or the proxy's own user) always
+ * Owners — signers of the controlling multisig, or the proxy's own user — always
  * get full access. Everyone else gets whatever their ProxyMember row grants:
  * `manager` can also change the member list, `viewer` is read-only.
+ *
+ * Answers for the whole set in at most three queries (wallets, users,
+ * memberships) whatever the number of proxies or caller addresses. The
+ * per-proxy version this replaced re-read the wallet once per caller address
+ * and then looked the user up once per address, and listProxyMembers ran it
+ * proxy by proxy, so a list of proxy cards cost a serial chain of round trips
+ * that grew with both. A read that fails is no longer taken for "no access":
+ * it surfaces as an error instead of silently hiding proxies the caller owns.
  */
-const resolveProxyPermissions = async (
+const resolveProxyPermissionsBatch = async (
   ctx: AuthCtx,
-  proxy: { walletId: string | null; userId: string | null },
-  proxyId: string,
+  proxies: ProxyOwnership[],
   addresses: string[],
-): Promise<ProxyPermissions> => {
-  if (await hasOwnerProxyAccess(ctx, proxy, addresses)) {
-    return { canRead: true, canManage: true, role: "owner" };
+): Promise<Map<string, ProxyPermissions>> => {
+  const result = new Map<string, ProxyPermissions>();
+  if (proxies.length === 0) return result;
+
+  // An empty address list grants nothing, even if the context carries
+  // connected wallets: the old per-address loop never ran for it.
+  const signerCandidates =
+    addresses.length > 0
+      ? new Set([...addresses, ...(ctx.sessionWallets ?? [])])
+      : new Set<string>();
+  const callerAddresses = new Set(addresses);
+
+  const walletIds = [
+    ...new Set(proxies.flatMap((proxy) => (proxy.walletId ? [proxy.walletId] : []))),
+  ];
+  const userIds = [
+    ...new Set(proxies.flatMap((proxy) => (proxy.userId ? [proxy.userId] : []))),
+  ];
+
+  const [wallets, users] = await Promise.all([
+    walletIds.length > 0 && signerCandidates.size > 0
+      ? ctx.db.wallet.findMany({
+          where: { id: { in: walletIds } },
+          select: { id: true, signersAddresses: true },
+        })
+      : Promise.resolve([]),
+    userIds.length > 0 && callerAddresses.size > 0
+      ? ctx.db.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, address: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  // Wallet model does not include ownerAddress; signer membership is the
+  // access control source.
+  const signerWalletIds = new Set(
+    wallets
+      .filter(
+        (wallet) =>
+          Array.isArray(wallet.signersAddresses) &&
+          wallet.signersAddresses.some((addr) => signerCandidates.has(addr)),
+      )
+      .map((wallet) => wallet.id),
+  );
+  const callerUserIds = new Set(
+    users.filter((user) => callerAddresses.has(user.address)).map((user) => user.id),
+  );
+
+  const nonOwners: string[] = [];
+  for (const proxy of proxies) {
+    const isOwner =
+      (proxy.walletId !== null && signerWalletIds.has(proxy.walletId)) ||
+      (proxy.userId !== null && callerUserIds.has(proxy.userId));
+    if (isOwner) {
+      result.set(proxy.id, { canRead: true, canManage: true, role: "owner" });
+    } else {
+      nonOwners.push(proxy.id);
+    }
   }
+  if (nonOwners.length === 0) return result;
 
   const memberships = await ctx.db.proxyMember.findMany({
-    where: { proxyId, address: { in: addresses } },
+    where: { proxyId: { in: nonOwners }, address: { in: addresses } },
+    select: { proxyId: true, role: true },
   });
-  if (memberships.length === 0) {
-    return { canRead: false, canManage: false, role: null };
+  for (const proxyId of nonOwners) {
+    const roles = memberships
+      .filter((member) => member.proxyId === proxyId)
+      .map((member) => member.role);
+    if (roles.length === 0) {
+      result.set(proxyId, NO_ACCESS);
+      continue;
+    }
+    const canManage = roles.includes("manager");
+    result.set(proxyId, {
+      canRead: true,
+      canManage,
+      role: canManage ? "manager" : "viewer",
+    });
   }
+  return result;
+};
 
-  const canManage = memberships.some((member) => member.role === "manager");
-  return { canRead: true, canManage, role: canManage ? "manager" : "viewer" };
+const resolveProxyPermissions = async (
+  ctx: AuthCtx,
+  proxy: ProxyOwnership,
+  addresses: string[],
+): Promise<ProxyPermissions> => {
+  const permissions = await resolveProxyPermissionsBatch(ctx, [proxy], addresses);
+  return permissions.get(proxy.id) ?? NO_ACCESS;
 };
 
 const requireManageableProxy = async (
@@ -172,7 +212,7 @@ const requireManageableProxy = async (
   if (!proxy) {
     throw new TRPCError({ code: "NOT_FOUND", message: "Proxy not found" });
   }
-  const permissions = await resolveProxyPermissions(ctx, proxy, proxyId, addresses);
+  const permissions = await resolveProxyPermissions(ctx, proxy, addresses);
   if (!permissions.canManage) {
     throw new TRPCError({
       code: "FORBIDDEN",
@@ -361,12 +401,7 @@ export const proxyRouter = createTRPCRouter({
       }
 
       const addresses = getAllRequesterAddresses(ctx);
-      const permissions = await resolveProxyPermissions(
-        ctx,
-        proxy,
-        proxy.id,
-        addresses,
-      );
+      const permissions = await resolveProxyPermissions(ctx, proxy, addresses);
       if (!permissions.canRead) {
         throw new TRPCError({
           code: "FORBIDDEN",
@@ -509,13 +544,11 @@ export const proxyRouter = createTRPCRouter({
         where: { id: { in: proxyIds } },
       });
 
-      const permissionsByProxy = new Map<string, ProxyPermissions>();
-      for (const proxy of proxies) {
-        permissionsByProxy.set(
-          proxy.id,
-          await resolveProxyPermissions(ctx, proxy, proxy.id, addresses),
-        );
-      }
+      const permissionsByProxy = await resolveProxyPermissionsBatch(
+        ctx,
+        proxies,
+        addresses,
+      );
 
       const readableIds = proxies
         .filter((proxy) => permissionsByProxy.get(proxy.id)?.canRead)

@@ -2,6 +2,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Copy } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useInviteUrl } from "@/hooks/useInviteUrl";
 
 interface InviteLinkCardProps {
   walletId: string;
@@ -9,7 +10,7 @@ interface InviteLinkCardProps {
 
 export default function InviteLinkCard({ walletId }: InviteLinkCardProps) {
   const { toast } = useToast();
-  const inviteLink = `https://multisig.meshjs.dev/wallets/invite/${walletId}`;
+  const inviteLink = useInviteUrl(walletId);
 
   const copyToClipboard = () => {
     navigator.clipboard.writeText(inviteLink);

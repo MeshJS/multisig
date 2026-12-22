@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 
 import { ChevronLeft, Copy, ChevronDown, ChevronRight } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
+import { useInviteUrl } from "@/hooks/useInviteUrl";
 
 
 const MAX_SIGNER_NAME_LENGTH = 32;
@@ -43,6 +44,7 @@ export default function ManageSignerCard({
   const [editName, setEditName] = useState(signerName);
   const [isTechnicalExpanded, setIsTechnicalExpanded] = useState(false);
   const { toast } = useToast();
+  const inviteUrl = useInviteUrl(walletId);
 
   // Update editName when signerName prop changes
   useEffect(() => {
@@ -222,13 +224,13 @@ export default function ManageSignerCard({
                 <p className="text-xs text-muted-foreground">Optional: Share the link below to let other signers add themselves to the wallet</p>
                 <div className="flex items-center gap-2 p-2.5 bg-muted rounded-md">
                   <span className="font-mono text-xs flex-1 break-all">
-                    {`https://multisig.meshjs.dev/wallets/invite/${walletId}`}
+                    {inviteUrl}
                   </span>
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => {
-                      navigator.clipboard.writeText(`https://multisig.meshjs.dev/wallets/invite/${walletId}`);
+                      navigator.clipboard.writeText(inviteUrl);
                       toast({
                         title: "Copied!",
                         description: "Invite link copied to clipboard",

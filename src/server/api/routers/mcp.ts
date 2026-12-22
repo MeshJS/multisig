@@ -150,17 +150,21 @@ export const mcpRouter = createTRPCRouter({
       const scopes = MCP_SCOPES.filter((s) => input.scopes.includes(s));
       const removed = grant.scopes.filter((s) => !scopes.includes(s as never));
 
-      await ctx.db.$transaction([
-        ctx.db.oAuthGrant.update({
+      // Interactive $transaction, not the array form: `db` is wrapped in a
+      // retry proxy that turns every model call into a plain Promise, which
+      // the array form rejects — after those calls have already run, outside
+      // any transaction. This mutation answered with an error on every call.
+      await ctx.db.$transaction(async (tx) => {
+        await tx.oAuthGrant.update({
           where: { id: grant.id },
           data: { scopes },
-        }),
+        });
         // Keep refresh tokens in step, so a refresh cannot re-widen the grant.
-        ctx.db.oAuthRefreshToken.updateMany({
+        await tx.oAuthRefreshToken.updateMany({
           where: { subjectAddress, clientId: input.clientId, revokedAt: null },
           data: { scopes },
-        }),
-      ]);
+        });
+      });
 
       void audit(ctx.db, {
         actorAddress: subjectAddress,
@@ -297,13 +301,15 @@ export const mcpRouter = createTRPCRouter({
         throw new TRPCError({ code: "NOT_FOUND", message: "Connection not found" });
       }
 
-      const [, revoked] = await ctx.db.$transaction([
-        ctx.db.oAuthGrant.delete({ where: { id: grant.id } }),
-        ctx.db.oAuthRefreshToken.updateMany({
+      // Interactive form for the reason given in updateConnectionScopes.
+      const revoked = await ctx.db.$transaction(async (tx) => {
+        // deleteMany so a concurrent or retried revoke is not a 500.
+        await tx.oAuthGrant.deleteMany({ where: { id: grant.id } });
+        return tx.oAuthRefreshToken.updateMany({
           where: { subjectAddress, clientId: input.clientId, revokedAt: null },
           data: { revokedAt: new Date() },
-        }),
-      ]);
+        });
+      });
 
       void audit(ctx.db, {
         actorAddress: subjectAddress,
