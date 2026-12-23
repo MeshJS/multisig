@@ -1208,7 +1208,7 @@ This API uses **Bearer Token** authentication (JWT).
           summary:
             "Resolve the native script(s) of a CIP-0146 registration transaction",
           description:
-            "Reads the transaction's UTxO addresses and returns every script-credential address seen, with its script hash, stake credential and timelock JSON. Public, unauthenticated.",
+            "Reads the transaction's UTxO addresses and returns the script-credential addresses seen (outputs first, at most 8 distinct scripts), with their script hash, stake credential and timelock JSON. `truncated` is true when the transaction held more scripts than were looked up. Public, unauthenticated.",
           parameters: [
             {
               name: "txHash",
@@ -1249,6 +1249,7 @@ This API uses **Bearer Token** authentication (JWT).
                           },
                         },
                       },
+                      truncated: { type: "boolean" },
                     },
                   },
                 },
