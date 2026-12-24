@@ -10,6 +10,7 @@ export default function McpGuide() {
     <div className="mt-8" id="connect-mcp">
       <CardUI
         title="Connect an AI agent (MCP)"
+        headingLevel={2}
         description="An open Model Context Protocol endpoint — works with any MCP-capable client, no vendor lock-in."
       >
         <div className="mt-4 space-y-5 text-sm">
@@ -144,7 +145,7 @@ export default function McpGuide() {
           </ol>
 
           <div className="flex flex-col gap-2">
-            <h4 className="text-sm font-medium">What it can do</h4>
+            <h3 className="text-sm font-medium">What it can do</h3>
             <p className="text-xs text-muted-foreground">
               {MCP_TOOL_SUMMARIES.length} tools, grouped by the permission they
               need. You choose which permissions to grant, and can change them
@@ -184,7 +185,7 @@ export default function McpGuide() {
                     permission away bites at once while adding one cannot reach
                     a token already issued. */}
           <div className="rounded-lg border border-dashed p-3">
-            <h4 className="text-sm font-medium">Changing permissions later</h4>
+            <h3 className="text-sm font-medium">Changing permissions later</h3>
             <p className="mt-1 text-xs text-muted-foreground">
               Under{" "}
               <Link
