@@ -116,7 +116,7 @@ export default function LayoutFrame({
       {/* Content area with sidebar + main */}
       <div className="flex flex-1 overflow-hidden">
         {showSidebar && (
-          <aside className="hidden w-[260px] border-r border-gray-300/50 bg-muted/40 dark:border-white/[0.03] md:block lg:w-[280px]">
+          <aside aria-label="Sidebar" className="hidden w-[260px] border-r border-gray-300/50 bg-muted/40 dark:border-white/[0.03] md:block lg:w-[280px]">
             <div className="flex h-full max-h-[100dvh] flex-col">
               <nav
                 aria-label="Main navigation"

@@ -9,6 +9,26 @@ import CardUI from "@/components/ui/card-content";
 import FileDrop from "@/components/pages/wallet/documents/file-drop";
 import { VaultGraphView } from "@/components/pages/homepage/roadmap/graph";
 import { loadVaultGraph } from "@/lib/vault";
+import SiteFooter from "@/components/common/overall-layout/site-footer";
+import { PageFeature } from "@/components/pages/homepage/features";
+import PageGovernance from "@/components/pages/homepage/governance";
+import McpGuide from "@/components/pages/docs/mcp-guide";
+import PageVerifyProof from "@/components/pages/verify";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+// The pages below are rendered for their markup only: no network, no tRPC.
+jest.mock("@/utils/api", () => ({
+  api: {
+    document: {
+      verifyProof: {
+        useMutation: () => ({ mutate: () => undefined, isPending: false }),
+      },
+    },
+  },
+}));
+jest.mock("@/utils/blockfrost-get", () => ({
+  getBlockfrostReader: () => ({ get: () => new Promise(() => undefined) }),
+}));
 
 /**
  * Each case here is an axe-core WCAG 2 A/AA violation that was live on a public
@@ -192,8 +212,92 @@ describe("CardUI title (landing-page DApp cards on / and /about)", () => {
 
   it("still renders the heading when there is a title", () => {
     const html = render(
-      React.createElement(CardUI, { title: "Live Cardano governance", children: "body" }),
+      React.createElement(CardUI, { title: "Signers", children: "body" }),
     );
-    expect(html).toMatch(/<h3[^>]*>Live Cardano governance<\/h3>/);
+    expect(html).toMatch(/<h3[^>]*>Signers<\/h3>/);
+  });
+});
+
+/** Heading levels in document order, e.g. [1, 2, 3, 2]. */
+function headingLevels(html: string): number[] {
+  return [...html.matchAll(/<h([1-6])\b/g)].map((m) => Number(m[1]));
+}
+
+/**
+ * The first level that skips one (h1 → h3), or undefined when the outline is
+ * sound. `start` is the level already open around the fragment: every page
+ * renders inside the layout frame with exactly one <h1> of its own.
+ */
+function firstSkip(levels: number[], start: number): string | undefined {
+  let previous = start;
+  for (const level of levels) {
+    if (level > previous + 1) return `h${previous} → h${level}`;
+    previous = level;
+  }
+  return undefined;
+}
+
+describe("heading order (axe heading-order on /404, /api-docs, /features, /governance, /governance/drep, /verify, /docs/mcp)", () => {
+  // Screen-reader users jump between headings by level; a page that goes from
+  // its <h1> straight to <h3> reads as if a section were missing. Each page
+  // below went h1 → h3, through the site footer or through its own cards.
+
+  it("the site footer's column headings are h2, so pages with only an h1 stay in order", () => {
+    // The footer follows every page's main content. With h3 columns, a page
+    // whose main area has just an <h1> (/404, /api-docs, /governance/drep)
+    // skipped a level at the footer.
+    const html = render(React.createElement(SiteFooter));
+    expect(headingLevels(html)).toEqual([2, 2]);
+    expect(html).toMatch(/<h2[^>]*>Product<\/h2>/);
+  });
+
+  const pages: Array<[string, () => React.ReactElement, number]> = [
+    // The page components render their own <h1>.
+    ["/features", () => React.createElement(PageFeature), 0],
+    ["/governance", () => React.createElement(PageGovernance), 0],
+    ["/verify", () => React.createElement(PageVerifyProof), 0],
+    // The guide sits under the /docs/mcp page's <h1>.
+    ["/docs/mcp", () => React.createElement(McpGuide), 1],
+  ];
+
+  it.each(pages)("%s never skips a heading level", (_route, Page, start) => {
+    // Server rendering never runs a query, but the demo widgets need a client.
+    const levels = headingLevels(
+      render(
+        React.createElement(
+          QueryClientProvider,
+          { client: new QueryClient() },
+          Page(),
+        ),
+      ),
+    );
+    expect(levels.length).toBeGreaterThan(0);
+    expect(firstSkip(levels, start)).toBeUndefined();
+  });
+
+  it("CardUI renders an h2 when it is a top-level section, h3 otherwise", () => {
+    const top = render(
+      React.createElement(CardUI, { title: "Section", headingLevel: 2, children: "x" }),
+    );
+    const nested = render(React.createElement(CardUI, { title: "Sub", children: "x" }));
+    expect(top).toMatch(/<h2[^>]*>Section<\/h2>/);
+    expect(nested).toMatch(/<h3[^>]*>Sub<\/h3>/);
+  });
+});
+
+describe("complementary landmarks have distinct names (/vault)", () => {
+  // /vault shows the layout sidebar next to its own two side panels; three
+  // unnamed <aside>s are three identical "complementary" stops for a screen
+  // reader (axe landmark-unique).
+  const root = path.resolve(__dirname, "../..");
+  const asides = (file: string) =>
+    fs.readFileSync(path.join(root, file), "utf8").match(/<aside\b[^>]*>/g) ?? [];
+
+  it("labels the layout sidebar and both vault panels", () => {
+    const labels = [
+      ...asides("src/components/common/overall-layout/layout-frame.tsx"),
+      ...asides("src/components/pages/vault/browser.tsx"),
+    ].map((tag) => /aria-label="([^"]+)"/.exec(tag)?.[1]);
+    expect(labels).toEqual(["Sidebar", "Notes", "Trust path"]);
   });
 });

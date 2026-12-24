@@ -33,11 +33,15 @@ const CardHeader = React.forwardRef<
 ))
 CardHeader.displayName = "CardHeader"
 
+// A card is an <h3> by default (a subsection inside a titled page section).
+// A card that is itself a top-level section directly under the page's <h1>
+// passes as="h2": skipping a level breaks screen-reader heading navigation
+// (axe heading-order).
 const CardTitle = React.forwardRef<
-  HTMLParagraphElement,
-  React.HTMLAttributes<HTMLHeadingElement>
->(({ className, ...props }, ref) => (
-  <h3
+  HTMLHeadingElement,
+  React.HTMLAttributes<HTMLHeadingElement> & { as?: "h2" | "h3" | "h4" }
+>(({ className, as: Heading = "h3", ...props }, ref) => (
+  <Heading
     ref={ref}
     className={cn("font-semibold leading-none tracking-tight", className)}
     {...props}
