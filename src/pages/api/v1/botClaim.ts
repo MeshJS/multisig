@@ -4,7 +4,7 @@ import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit, enforceBodySize } from "@/lib/security/requestGuards";
 import { verifyJwt, isBotJwt } from "@/lib/verifyJwt";
 import { BOT_SCOPES, type BotScope } from "@/lib/auth/botKey";
-import { ClaimError, performClaim } from "@/lib/auth/claimBot";
+import { ClaimError, claimBot } from "@/lib/auth/claimBot";
 import { getWalletSessionFromReq } from "@/lib/auth/walletSession";
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -86,13 +86,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   // --- Perform claim ---
 
   try {
-    const result = await db.$transaction(async (tx) => {
-      return performClaim(tx, {
-        pendingBotId,
-        claimCode,
-        approvedScopes: finalScopes,
-        ownerAddress,
-      });
+    const result = await claimBot(db, {
+      pendingBotId,
+      claimCode,
+      approvedScopes: finalScopes,
+      ownerAddress,
     });
 
     return res.status(200).json(result);

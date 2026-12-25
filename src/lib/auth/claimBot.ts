@@ -42,13 +42,49 @@ export interface ClaimBotResult {
 type TxClient = Omit<PrismaClient, "$connect" | "$disconnect" | "$on" | "$transaction" | "$use" | "$extends">;
 
 /**
- * Core claim logic shared between the REST endpoint and tRPC procedure.
- * Must be called within a Prisma transaction (or with a transaction client).
+ * What a claim transaction hands back. A rejection is returned rather than
+ * thrown when the transaction made writes that must survive it: throwing
+ * inside `$transaction` rolls everything back, and that is how the
+ * failed-attempt counter used to be undone on every wrong code, so the
+ * MAX_CLAIM_ATTEMPTS lockout never engaged.
+ */
+export type ClaimOutcome =
+  | { ok: true; result: ClaimBotResult }
+  | { ok: false; error: ClaimError };
+
+/**
+ * Claim a registered bot: runs performClaim in one transaction and throws the
+ * ClaimError of a rejected claim only after that transaction has committed.
+ * Both claim paths (REST botClaim and the bot.claimBot tRPC mutation) use it.
+ */
+export async function claimBot(
+  db: Pick<PrismaClient, "$transaction">,
+  input: ClaimBotInput,
+): Promise<ClaimBotResult> {
+  // Claims on one registration queue behind each other's row lock (see
+  // performClaim), and the pool is small; give a queued claim longer than
+  // Prisma's 2 s default to get a connection before it fails with P2028.
+  const outcome = await db.$transaction((tx) => performClaim(tx, input), {
+    maxWait: 10_000,
+  });
+  if (!outcome.ok) throw outcome.error;
+  return outcome.result;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return (error as { code?: unknown } | null)?.code === "P2002";
+}
+
+/**
+ * Core claim logic. Must run inside a Prisma transaction — use claimBot() —
+ * so a claim that fails part-way leaves nothing behind. Throws ClaimError for
+ * rejections that write nothing; returns `{ ok: false }` for a wrong code,
+ * whose attempt has to be committed.
  */
 export async function performClaim(
   tx: TxClient,
   input: ClaimBotInput,
-): Promise<ClaimBotResult> {
+): Promise<ClaimOutcome> {
   const { pendingBotId, claimCode, approvedScopes, ownerAddress } = input;
   const incomingHash = sha256(claimCode);
 
@@ -83,6 +119,31 @@ export async function performClaim(
     throw new ClaimError(409, "claim_locked_out", "Too many failed attempts. Ask the bot to re-register.");
   }
 
+  // Spend one attempt before the code is compared. The checks above read a
+  // snapshot that a concurrent claim may already have outdated; this
+  // conditional update is what decides. Its row lock is held until the
+  // transaction ends, so claims on the same registration run one after the
+  // other: a second right code finds the token consumed instead of minting a
+  // second BotKey, and parallel wrong guesses cannot get past the limit.
+  const reserved = await tx.botClaimToken.updateMany({
+    where: { id: claimToken.id, consumedAt: null, attempts: { lt: MAX_CLAIM_ATTEMPTS } },
+    data: { attempts: { increment: 1 } },
+  });
+  if (reserved.count !== 1) {
+    const current = await tx.botClaimToken.findUnique({
+      where: { id: claimToken.id },
+      select: { consumedAt: true },
+    });
+    if (!current) {
+      // Registration cleanup deleted the row while this claim waited for it.
+      throw new ClaimError(404, "bot_not_found", "Bot not found or registration expired");
+    }
+    if (current.consumedAt) {
+      throw new ClaimError(409, "bot_already_claimed", "This bot has already been claimed");
+    }
+    throw new ClaimError(409, "claim_locked_out", "Too many failed attempts. Ask the bot to re-register.");
+  }
+
   // Constant-time hash comparison
   const storedBuf = Buffer.from(claimToken.tokenHash, "hex");
   const incomingBuf = Buffer.from(incomingHash, "hex");
@@ -93,11 +154,11 @@ export async function performClaim(
   }
 
   if (!hashMatch) {
-    await tx.botClaimToken.update({
-      where: { id: claimToken.id },
-      data: { attempts: claimToken.attempts + 1 },
-    });
-    throw new ClaimError(409, "invalid_or_expired_claim_code", "Invalid claim code");
+    // Returned, not thrown, so the spent attempt commits.
+    return {
+      ok: false,
+      error: new ClaimError(409, "invalid_or_expired_claim_code", "Invalid claim code"),
+    };
   }
 
   // Parse requested scopes
@@ -129,14 +190,29 @@ export async function performClaim(
   // botAuth, which upserts by botKeyId with the address the bot presents.
   let botUser = null;
   if (pendingBot.paymentAddress) {
-    botUser = await tx.botUser.create({
-      data: {
-        botKeyId: botKey.id,
-        paymentAddress: pendingBot.paymentAddress,
-        stakeAddress: pendingBot.stakeAddress,
-        displayName: pendingBot.name,
-      },
-    });
+    try {
+      botUser = await tx.botUser.create({
+        data: {
+          botKeyId: botKey.id,
+          paymentAddress: pendingBot.paymentAddress,
+          stakeAddress: pendingBot.stakeAddress,
+          displayName: pendingBot.name,
+        },
+      });
+    } catch (error) {
+      // botRegister refuses an address that is already bound, but another
+      // registration with the same address can be claimed (or bound at its
+      // first botAuth) in the meantime. That is the same conflict, so say so
+      // instead of answering 500; the throw rolls the BotKey back with it.
+      if (isUniqueViolation(error)) {
+        throw new ClaimError(
+          409,
+          "address_already_registered",
+          "This bot's address is already registered to another bot",
+        );
+      }
+      throw error;
+    }
   }
 
   // Update PendingBot. Storing botKeyId lets pickup resolve the key directly
@@ -158,9 +234,12 @@ export async function performClaim(
   });
 
   return {
-    botKeyId: botKey.id,
-    botId: botUser?.id ?? null,
-    name: pendingBot.name,
-    scopes,
+    ok: true,
+    result: {
+      botKeyId: botKey.id,
+      botId: botUser?.id ?? null,
+      name: pendingBot.name,
+      scopes,
+    },
   };
 }

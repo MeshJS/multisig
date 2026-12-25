@@ -126,6 +126,8 @@ export default function BotManagementCard() {
         bot_already_claimed: "This bot has already been claimed.",
         invalid_or_expired_claim_code: "Invalid or expired claim code.",
         claim_locked_out: "Too many failed attempts. Ask the bot to re-register.",
+        address_already_registered:
+          "This bot's address is already registered to another bot.",
       };
       toast({
         title: "Claim failed",
