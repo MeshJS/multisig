@@ -1525,7 +1525,7 @@ This API uses **Bearer Token** authentication (JWT).
             401: { description: "Unauthorized (human JWT required)" },
             404: { description: "Pending bot not found or expired" },
             405: { description: "Method not allowed" },
-            409: { description: "Invalid claim code, already claimed, or claim locked" },
+            409: { description: "Invalid claim code (each counts toward the limit of 3 attempts), already claimed, claim locked, or the bot's address is already registered to another bot (address_already_registered)" },
             429: { description: "Too many requests" },
             500: { description: "Internal server error" },
           },
