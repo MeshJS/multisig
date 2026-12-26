@@ -33,7 +33,7 @@ export const config = {
   },
 };
 
-/** Mirrors the dropzone's `maxSize` in ImgDragAndDrop. */
+/** Mirrors the client-side limit, MAX_IMAGE_BYTES in src/lib/storage/avatar.ts. */
 const MAX_IMAGE_BYTES = 1024 * 1024;
 
 /**

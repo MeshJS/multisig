@@ -1,57 +1,14 @@
 import { useState, useRef, useEffect } from "react";
 import { useDropzone } from "react-dropzone";
 import { Upload, X } from "lucide-react";
-import { isAvatarCid } from "@/lib/profile";
-import { IMAGE_PIN_ROUTE, pinImageFile, sha256Hex } from "@/lib/storage/pinImage";
+import { MAX_IMAGE_BYTES, PHOTO_TYPES } from "@/lib/storage/avatar";
+import { pinImageFile, sha256Hex } from "@/lib/storage/pinImage";
 import { Input } from "@/components/ui/input";
 import Image from "next/image"; // Using next/image for optimized images
-
-interface UploadResponse {
-  cid: string;
-}
-
-interface ErrorResponse {
-  error: string;
-}
 
 interface ImgDragAndDropProps {
   onImageUpload: (url: string, digest: string) => void;
   initialUrl?: string | null;
-}
-
-const MAX_IMAGE_BYTES = 1024 * 1024;
-
-async function pinAvatar(file: File, shortHash: string, filename: string, signal: AbortSignal) {
-  const formData = new FormData();
-  formData.append("file", file, filename);
-  formData.append("shortHash", shortHash);
-  formData.append("filename", filename);
-  const response = await fetch(IMAGE_PIN_ROUTE, {
-    method: "POST",
-    body: formData,
-    signal,
-  });
-  if (!response.ok) {
-    const errorData = (await response.json()) as ErrorResponse;
-    throw new Error(errorData.error || "Upload failed");
-  }
-  return (await response.json()) as UploadResponse;
-}
-
-const photoTypes = { "image/png": [], "image/jpeg": [], "image/webp": [] };
-
-// Profile photos stay local until Save. Never reuse a short-hash lookup
-// as proof of a photo's identity, or publish the user's original filename.
-export async function uploadAvatar(file: File, signal: AbortSignal) {
-  if (!Object.hasOwn(photoTypes, file.type) || file.size > MAX_IMAGE_BYTES) {
-    throw new Error("Invalid photo");
-  }
-  const image = await createImageBitmap(file);
-  image.close();
-  const digest = await sha256Hex(await file.arrayBuffer());
-  const result = await pinAvatar(file, digest.slice(-10), `avatar.${file.type.slice(6)}`, signal);
-  if (!isAvatarCid(result.cid)) throw new Error("Invalid photo CID");
-  return result.cid;
 }
 
 export function AvatarDropzone({ disabled, onSelect }: {
@@ -59,7 +16,7 @@ export function AvatarDropzone({ disabled, onSelect }: {
   onSelect: (file: File) => void;
 }) {
   const { getRootProps, getInputProps, isDragActive, fileRejections } = useDropzone({
-    accept: photoTypes,
+    accept: PHOTO_TYPES,
     multiple: false,
     maxSize: MAX_IMAGE_BYTES,
     disabled,
