@@ -1,6 +1,7 @@
 /**
  * Browser-side client for POST /api/pinata-storage/image/put, used by the
- * image dropzone (DRep form, wallet info card).
+ * image dropzone (DRep form, wallet info card) and the profile photo upload
+ * (src/lib/storage/avatar.ts).
  *
  * WHY this is its own module: the dropzone used to do three things per upload
  * that cost time or lost information —
@@ -35,25 +36,49 @@ export async function sha256Hex(bytes: ArrayBuffer): Promise<string> {
     .join("");
 }
 
+/** What the route answered for one upload, with the digest of the bytes sent. */
+export type ImageUpload = {
+  url?: string;
+  cid?: string;
+  digest: string;
+};
+
 /**
- * Pin `file` and return its gateway URL with the digest of the bytes sent.
+ * POST `file` to the pin route once and return what it answered.
+ *
+ * Every pinning caller goes through here so they all report failures the same
+ * way: the profile photo upload used to carry its own copy of this request,
+ * which parsed every error body as JSON — a platform 413 or an HTML 502 then
+ * surfaced as a JSON syntax error — and which could not tell an expired
+ * session or a rate limit from a bad file.
  *
  * Throws an Error whose message is written for the user ("Image upload
- * failed: …"), so the caller can show `error.message` as it is.
+ * failed: …"). Once the caller's signal has aborted — during the request or
+ * while the body is read — the abort itself is rethrown, so a caller that
+ * cancelled can recognise its own cancellation instead of showing an error.
  */
-export async function pinImageFile(file: File): Promise<PinnedImage> {
+export async function postImage(
+  file: File,
+  options: { filename?: string; signal?: AbortSignal } = {},
+): Promise<ImageUpload> {
   const digest = await sha256Hex(await file.arrayBuffer());
+  const filename = options.filename ?? file.name;
 
   const formData = new FormData();
-  formData.append("file", file);
+  formData.append("file", file, filename);
   // The route requires the field; it names nothing server-side any more.
   formData.append("shortHash", digest.slice(-10));
-  formData.append("filename", file.name);
+  formData.append("filename", filename);
 
   let response: Response;
   try {
-    response = await fetch(IMAGE_PIN_ROUTE, { method: "POST", body: formData });
-  } catch {
+    response = await fetch(IMAGE_PIN_ROUTE, {
+      method: "POST",
+      body: formData,
+      signal: options.signal,
+    });
+  } catch (err) {
+    if (options.signal?.aborted) throw err;
     throw new Error("Image upload failed: network error — check your connection and try again");
   }
 
@@ -67,20 +92,37 @@ export async function pinImageFile(file: File): Promise<PinnedImage> {
       try {
         const body = (await response.json()) as { error?: unknown };
         if (typeof body?.error === "string" && body.error) detail = body.error;
-      } catch {
+      } catch (err) {
+        if (options.signal?.aborted) throw err;
         // keep the status wording
       }
     }
     throw new Error(`Image upload failed: ${detail}`);
   }
 
-  let url: unknown;
+  let body: { url?: unknown; cid?: unknown } = {};
   try {
-    ({ url } = (await response.json()) as { url?: unknown });
-  } catch {
-    url = undefined;
+    body = ((await response.json()) as typeof body) ?? {};
+  } catch (err) {
+    if (options.signal?.aborted) throw err;
+    // an unreadable 200 carries neither field; callers check the one they need
   }
-  if (typeof url !== "string" || !url) {
+  return {
+    url: typeof body.url === "string" && body.url ? body.url : undefined,
+    cid: typeof body.cid === "string" && body.cid ? body.cid : undefined,
+    digest,
+  };
+}
+
+/**
+ * Pin `file` and return its gateway URL with the digest of the bytes sent.
+ *
+ * Throws an Error whose message is written for the user ("Image upload
+ * failed: …"), so the caller can show `error.message` as it is.
+ */
+export async function pinImageFile(file: File): Promise<PinnedImage> {
+  const { url, digest } = await postImage(file);
+  if (!url) {
     throw new Error("Image upload failed: no URL returned");
   }
   return { url, digest };
