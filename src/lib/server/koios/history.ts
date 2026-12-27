@@ -6,6 +6,7 @@ import {
   outputIndex,
 } from "../../koios/contracts";
 import { koiosRows, txInfoRows } from "./transport";
+import { collateralOutput } from "./collateral";
 
 const index = z.number().int().nonnegative().safe();
 const coins = z.string().regex(/^\d+$/);
@@ -34,15 +35,7 @@ const tx = z.object({
   outputs: ref.array(),
   collateral_inputs: ref.array(),
   reference_inputs: ref.array(),
-  // Mainnet can encode the collateral return's asset list as JSON text.
-  collateral_output: ref
-    .extend({
-      asset_list: z.preprocess(
-        (v) => (typeof v === "string" ? (JSON.parse(v) as unknown) : v),
-        ref.shape.asset_list,
-      ),
-    })
-    .nullable(),
+  collateral_output: collateralOutput(ref),
 });
 const detail = tx.extend({
   fee: coins,
@@ -204,6 +197,13 @@ export async function transactionData(
   } satisfies TxFlowData;
 }
 
+const listedTransaction = z.object({
+  tx_hash: transactionHash,
+  block_height: index,
+  block_time: index,
+});
+type ListedTransaction = z.infer<typeof listedTransaction>;
+
 // address_txs omits the transaction index. Include complete boundary blocks
 // before slicing, so same-block transactions stay in ledger order across pages.
 export async function history(
@@ -216,18 +216,15 @@ export async function history(
   const offset = (page - 1) * count;
   const body = { _addresses: [address] };
   const query = { order: "block_height." + order + ",tx_hash.asc" };
-  const rows = await koiosRows<{ tx_hash: string; block_height: number }>(
-    base,
-    {
-      endpoint: "address_txs",
-      body,
-      query,
-      window: {
-        offset: Math.max(0, offset - 1),
-        count: count + (offset ? 2 : 1),
-      },
+  const rows = await koiosRows<ListedTransaction>(base, {
+    endpoint: "address_txs",
+    body,
+    query,
+    window: {
+      offset: Math.max(0, offset - 1),
+      count: count + (offset ? 2 : 1),
     },
-  );
+  });
   const start = offset ? 1 : 0;
   const selected = rows.slice(start, start + count);
   if (!selected.length) return [];
@@ -240,14 +237,11 @@ export async function history(
       (height === last && height === rows[start + count]?.block_height)
     ))
       continue;
-    const block = await koiosRows<{ tx_hash: string; block_height: number }>(
-      base,
-      {
-        endpoint: "address_txs",
-        body,
-        query: { ...query, block_height: "eq." + index.parse(height) },
-      },
-    );
+    const block = await koiosRows<ListedTransaction>(base, {
+      endpoint: "address_txs",
+      body,
+      query: { ...query, block_height: "eq." + index.parse(height) },
+    });
     const at = selected.findIndex((r) => r.block_height === height);
     const before = block.findIndex((r) => r.tx_hash === selected[at]?.tx_hash);
     if (before < 0) throw new KoiosError(502, "History changed while paging");
@@ -258,31 +252,40 @@ export async function history(
       ...block,
     );
   }
-  const transactions: Tx[] = [];
+  const transactions = [];
   for (let i = 0; i < selected.length; i += 25) {
-    const hashes = selected
-      .slice(i, i + 25)
-      .map((r) => transactionHash.parse(r.tx_hash));
-    const { rows, missing } = await txInfoRows(base, hashes, flags);
-    if (missing.length || rows.length !== hashes.length)
-      throw new KoiosError(502, "Incomplete wallet history");
-    transactions.push(...tx.array().parse(rows));
+    const batch = listedTransaction.array().parse(selected.slice(i, i + 25));
+    const hashes = batch.map((r) => r.tx_hash);
+    // The address listing is authoritative. Only the optional history details
+    // may degrade to empty inputs and outputs, never direct transaction reads.
+    const { rows } = await txInfoRows<{
+      tx_hash: string;
+      tx_block_index?: number;
+    }>(base, hashes, flags).catch((error: unknown) => {
+      if (!(error instanceof KoiosError)) throw error;
+      return { rows: [] };
+    });
+    const byHash = new Map(rows.map((r) => [r.tx_hash.toLowerCase(), r]));
+    for (const listed of batch) {
+      const raw = byHash.get(listed.tx_hash);
+      const parsed = tx.safeParse(raw);
+      // Keep a known index even when the UTxOs are malformed. Unknown
+      // indexes sort together in the stable hash order from address_txs.
+      const tx_index = index.safeParse(raw?.tx_block_index).data ?? -1;
+      transactions.push({
+        tx: { ...listed, tx_index },
+        utxos: parsed.success
+          ? txUtxos(parsed.data)
+          : { hash: listed.tx_hash, inputs: [], outputs: [] },
+      });
+    }
   }
   return transactions
     .sort(
       (a, b) =>
         (order === "asc" ? 1 : -1) *
-        (a.block_height - b.block_height ||
-          a.tx_block_index - b.tx_block_index),
+        (a.tx.block_height - b.tx.block_height ||
+          a.tx.tx_index - b.tx.tx_index),
     )
-    .slice(skip, skip + count)
-    .map((t) => ({
-      tx: {
-        tx_hash: t.tx_hash,
-        block_height: t.block_height,
-        block_time: t.tx_timestamp,
-        tx_index: t.tx_block_index,
-      },
-      utxos: txUtxos(t),
-    }));
+    .slice(skip, skip + count);
 }

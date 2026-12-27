@@ -127,7 +127,11 @@ it.each([true, false])(
 );
 
 it("matches unordered details by ID and orders a split block by ledger index", async () => {
-  const ids = [hash, second].map((tx_hash) => ({ tx_hash, block_height: 7 }));
+  const ids = [hash, second].map((tx_hash) => ({
+    tx_hash,
+    block_height: 7,
+    block_time: 1,
+  }));
   mock
     .mockResolvedValueOnce(page(ids, "0-1/2"))
     .mockResolvedValueOnce(Response.json(ids))
@@ -137,6 +141,71 @@ it("matches unordered details by ID and orders a split block by ledger index", a
   const result = await provider.fetchHistory(own, 1, 1);
   expect(result.map((r) => r.tx.tx_hash)).toEqual([second]);
   expect(mock.mock.calls[2]?.[1]?.body).toContain('"_inputs":true');
+});
+
+it("keeps listed transactions when a detail is missing or malformed", async () => {
+  const third = "cc".repeat(32);
+  mock
+    .mockResolvedValueOnce(
+      Response.json([
+        { tx_hash: second, block_height: 8, block_time: 2 },
+        { tx_hash: hash, block_height: 7, block_time: 1 },
+        { tx_hash: third, block_height: 7, block_time: 1 },
+      ]),
+    )
+    .mockResolvedValueOnce(
+      Response.json([
+        {
+          ...tx,
+          tx_hash: third,
+          tx_block_index: 3,
+          collateral_output: { ...row, asset_list: "bad JSON" },
+        },
+        tx,
+      ]),
+    );
+  const result = await provider.fetchHistory(own);
+  expect(result.map((r) => r.tx.tx_hash)).toEqual([second, third, hash]);
+  expect(result[0]).toMatchObject({
+    tx: { tx_hash: second, block_height: 8, block_time: 2, tx_index: -1 },
+    utxos: { hash: second, inputs: [], outputs: [] },
+  });
+  expect(result[1]).toMatchObject({
+    tx: { tx_hash: third, tx_index: 3 },
+    utxos: { hash: third, inputs: [], outputs: [] },
+  });
+  expect(result[2]?.utxos.outputs).toHaveLength(1);
+  expect(result[2]?.utxos.inputs).toHaveLength(1);
+});
+
+it("keeps summaries for a failed detail batch and still loads later batches", async () => {
+  const listed = Array.from({ length: 26 }, (_, i) => ({
+    tx_hash: i === 25 ? hash : i.toString(16).padStart(64, "0"),
+    block_height: 32 - i,
+    block_time: 26 - i,
+  }));
+  mock
+    .mockResolvedValueOnce(Response.json(listed))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json([tx]));
+  const result = await provider.fetchHistory(own);
+  expect(result).toHaveLength(26);
+  expect(result[0]?.utxos).toEqual({
+    hash: listed[0]!.tx_hash,
+    inputs: [],
+    outputs: [],
+  });
+  expect(result[25]?.utxos.outputs).toHaveLength(1);
+  // Listing failures and direct UTxO lookups must still reject.
+  mock
+    .mockResolvedValueOnce(new Response(null, { status: 403 }))
+    .mockResolvedValueOnce(Response.json([]));
+  await expect(provider.fetchHistory(own)).rejects.toMatchObject({
+    status: 403,
+  });
+  await expect(provider.get(`/txs/${hash}/utxos`)).rejects.toMatchObject({
+    status: 404,
+  });
 });
 
 it("keeps script failures limited to consumed collateral and the return", async () => {

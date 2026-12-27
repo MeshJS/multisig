@@ -230,6 +230,71 @@ it("reads historical outputs by ledger index, including inline datum and referen
   expect(await reader.fetchUTxOs(hash)).toEqual([]);
 });
 
+it("includes a separate historical collateral return by its exact output index", async () => {
+  const output = { ...row, payment_addr: { bech32: address } };
+  const collateral = {
+    ...output,
+    tx_index: 4,
+    value: "2000000",
+    asset_list: JSON.stringify(row.asset_list),
+  };
+  const tx = {
+    tx_hash: hash,
+    outputs: [output],
+    collateral_output: collateral,
+  };
+  fetchMock
+    .mockResolvedValueOnce(reply([tx]))
+    .mockResolvedValueOnce(
+      reply([
+        { ...tx, collateral_output: [{ ...collateral, asset_list: [] }] },
+      ]),
+    )
+    .mockResolvedValueOnce(reply([tx]));
+  const all = await reader.fetchUTxOs(hash);
+  expect(all.map((u) => u.input.outputIndex)).toEqual([0, 4]);
+  expect(all[1]?.output.amount).toEqual([
+    { unit: "lovelace", quantity: "2000000" },
+    { unit: policy, quantity: "9007199254740993" },
+  ]);
+  await expect(reader.fetchUTxOs(hash, 4)).resolves.toMatchObject([
+    {
+      input: { txHash: hash, outputIndex: 4 },
+      output: { address, amount: [{ unit: "lovelace", quantity: "2000000" }] },
+    },
+  ]);
+  await expect(reader.fetchUTxOs(hash, 1)).resolves.toEqual([]);
+});
+
+it("validates collateral returns like all other historical outputs", async () => {
+  const output = { ...row, payment_addr: { bech32: address } };
+  fetchMock.mockResolvedValueOnce(
+    reply([
+      { tx_hash: hash, outputs: [], collateral_output: [output, output] },
+    ]),
+  );
+  await expect(reader.fetchUTxOs(hash)).rejects.toMatchObject({ status: 502 });
+  for (const invalid of [
+    { tx_index: 0 },
+    { tx_hash: "cd".repeat(32) },
+    { payment_addr: { bech32: payment(1) } },
+    { asset_list: "bad JSON" },
+  ]) {
+    fetchMock.mockResolvedValueOnce(
+      reply([
+        {
+          tx_hash: hash,
+          outputs: [output],
+          collateral_output: { ...output, tx_index: 1, ...invalid },
+        },
+      ]),
+    );
+    await expect(reader.fetchUTxOs(hash)).rejects.toMatchObject({
+      status: 502,
+    });
+  }
+});
+
 it("shares pending historical reads per network and evicts failures before retry", async () => {
   fetchMock
     .mockResolvedValueOnce(new Response("", { status: 403 }))

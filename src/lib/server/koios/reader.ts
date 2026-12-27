@@ -10,6 +10,7 @@ import {
   type ReadOperation,
 } from "../../koios/contracts";
 import { koiosBase, koiosRows, txInfoRows } from "./transport";
+import { collateralOutput } from "./collateral";
 
 const bytes = z.string().regex(/^(?:[0-9a-f]{2})+$/i);
 const hash28 = z.string().regex(/^[0-9a-f]{56}$/i);
@@ -31,11 +32,13 @@ const output = z.object({
   reference_script: reference.nullable(),
 });
 const live = output.extend({ address: z.string(), is_spent: z.literal(false) });
+const historicalOutput = output.extend({
+  payment_addr: z.object({ bech32: z.string() }),
+});
 const historical = z.object({
   tx_hash: transactionHash,
-  outputs: z.array(
-    output.extend({ payment_addr: z.object({ bech32: z.string() }) }),
-  ),
+  outputs: historicalOutput.array(),
+  collateral_output: collateralOutput(historicalOutput).optional(),
 });
 
 function invalid(): never {
@@ -129,7 +132,9 @@ async function fetchHistoricalOutputs(network: Network, hash: string) {
   if (!rows.length) return [];
   const tx = historical.safeParse(rows[0]);
   if (rows.length !== 1 || !tx.success || tx.data.tx_hash !== hash) invalid();
-  return tx.data.outputs;
+  // Preserve the ledger index and apply the same ref and network checks below.
+  const { outputs, collateral_output } = tx.data;
+  return collateral_output ? [...outputs, collateral_output] : outputs;
 }
 
 // Different inputs may reference the same transaction. Share the read only
