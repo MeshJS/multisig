@@ -16,6 +16,15 @@ import {
 import { networkId, paymentCredential } from "./classify";
 import type { RiskAssessment, RiskContext } from "./types";
 import { readContractDetails } from "./contract-details";
+import { mapWithConcurrency } from "@/utils/concurrency";
+
+/**
+ * Chain lookups in flight at once while resolving a transaction's inputs.
+ * Blockfrost allows a burst of 500 and 10/s sustained; a transaction can
+ * reference a few hundred UTxOs, so firing every lookup at once could spend
+ * that burst on one review.
+ */
+export const RISK_LOOKUP_CONCURRENCY = 8;
 
 export type ResolvedRiskFacts = {
   /** Trusted chain results for exactly referenced inputs; never proposer-supplied JSON. */
@@ -319,8 +328,6 @@ export async function resolveTransactionRisks(
   provider: ScriptInputProvider,
   isCurrent: () => boolean = () => true,
 ): Promise<RiskAssessment> {
-  const utxos: UTxO[] = [];
-  const liveByAddress = new Map<string, UTxO[]>();
   const stale = () => {
     const result = assessTransactionRisks(txHex, ctx);
     result.errors.push({
@@ -344,28 +351,56 @@ export async function resolveTransactionRisks(
       ...refs(body.reference_inputs()),
     ].map((ref) => [utxoRefKey(ref), ref]),
   );
-  for (const [key, ref] of uniqueRefs) {
-    if (!isCurrent()) return stale();
-    try {
-      const matches = (
-        await provider.fetchUTxOs(ref.txHash, ref.outputIndex)
-      ).filter((u) => utxoRefKey(u.input) === key);
-      if (!isCurrent()) return stale();
-      if (matches.length !== 1) continue;
-      const address = matches[0]!.output.address;
-      if (!liveByAddress.has(address))
-        liveByAddress.set(address, await provider.fetchAddressUTxOs(address));
-      if (!isCurrent()) return stale();
-      const live = liveByAddress
-        .get(address)!
-        .filter(
+  // Each ref costs two chain round trips (the historical output, then the
+  // live UTxOs at its address). Resolving refs one after another made a
+  // review wait for all of them in series — seconds for an ordinary
+  // multi-input transaction, every time a signer opened it, and inside the
+  // MCP preview's serverless budget. They are independent, so run a few at a
+  // time. Concurrent refs at one address share a single in-flight address
+  // lookup, as the serial loop's cache did.
+  const liveByAddress = new Map<string, Promise<UTxO[]>>();
+  const liveAt = (address: string) => {
+    let pending = liveByAddress.get(address);
+    if (!pending) {
+      pending = provider.fetchAddressUTxOs(address);
+      liveByAddress.set(address, pending);
+      // Share answers, not failures: a failed lookup leaves the cache, so a
+      // retry (below) or a later ref at this address asks again, as each ref
+      // did in the serial loop, instead of inheriting one transient error.
+      // Registered first, so it runs before any waiter retries.
+      pending.catch(() => {
+        if (liveByAddress.get(address) === pending) liveByAddress.delete(address);
+      });
+    }
+    return pending;
+  };
+  const resolved = await mapWithConcurrency(
+    [...uniqueRefs],
+    RISK_LOOKUP_CONCURRENCY,
+    async ([key, ref]) => {
+      // A superseded review stops issuing new lookups; its result is
+      // discarded below either way.
+      if (!isCurrent()) return undefined;
+      try {
+        const matches = (
+          await provider.fetchUTxOs(ref.txHash, ref.outputIndex)
+        ).filter((u) => utxoRefKey(u.input) === key);
+        if (matches.length !== 1 || !isCurrent()) return undefined;
+        const address = matches[0]!.output.address;
+        // Refs that were waiting on a failed lookup try once more, together.
+        const atAddress = await liveAt(address).catch(() => liveAt(address));
+        const live = atAddress.filter(
           (u) => utxoRefKey(u.input) === key && u.output.address === address,
         );
-      if (live.length === 1) utxos.push(live[0]!);
-    } catch {
-      // The pure adapter reports unresolved refs explicitly, retaining outputs.
-    }
-  }
+        return live.length === 1 ? live[0]! : undefined;
+      } catch {
+        // The pure adapter reports unresolved refs explicitly, retaining outputs.
+        return undefined;
+      }
+    },
+  );
+  // Kept in transaction order, as the serial loop produced them.
+  const utxos = resolved.filter((u): u is UTxO => u !== undefined);
   if (!isCurrent()) return stale();
   return assessTransactionRisks(txHex, ctx, { utxos });
 }
