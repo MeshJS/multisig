@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Globe, Loader2, LockKeyhole, Pencil, UsersRound } from "lucide-react";
 
-import {
-  AvatarDropzone,
-  uploadAvatar,
-} from "@/components/common/ImgDragAndDrop";
+import { AvatarDropzone } from "@/components/common/ImgDragAndDrop";
 import { UserAvatar, type Profile } from "@/components/common/UserProfile";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -15,6 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
 import useMyProfile from "@/hooks/useMyProfile";
 import { BIO_LIMIT, DISPLAY_NAME_LIMIT } from "@/lib/profile";
+import { photoUploadError, uploadAvatar } from "@/lib/storage/avatar";
 import { api } from "@/utils/api";
 import { getFirstAndLast } from "@/utils/strings";
 
@@ -190,11 +188,11 @@ function ProfileEditor({
       utils.profile.getMine.setData({ activeAddress }, updated);
       onClose();
       toast({ title: "Profile saved" });
-    } catch {
+    } catch (err) {
       if (!signal.aborted)
         setError(
           uploadingPhoto
-            ? "Could not upload this photo. Check the file and your wallet connection, then try again."
+            ? photoUploadError(err)
             : "Could not save your profile. Your changes are still here. Please try again.",
         );
     } finally {

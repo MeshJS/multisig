@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, jest } from "@jest/globals";
 import fs from "fs";
 import path from "path";
 import { createHash } from "crypto";
-import { IMAGE_PIN_ROUTE, pinImageFile, sha256Hex } from "@/lib/storage/pinImage";
+import { IMAGE_PIN_ROUTE, pinImageFile, postImage, sha256Hex } from "@/lib/storage/pinImage";
 
 // The image dropzone (DRep form, wallet info card) uploads through this
 // helper. It must make exactly one request per upload — no pre-check against
@@ -110,6 +110,62 @@ describe("pinImageFile", () => {
     respond(200, { cid: "bafyimg" });
 
     await expect(pinImageFile(pngFile())).rejects.toThrow("Image upload failed: no URL returned");
+  });
+});
+
+// postImage is the one request every pinning caller shares, so the profile
+// photo upload reports failures exactly as the dropzone does.
+describe("postImage", () => {
+  it("returns both the URL and the CID the route answered", async () => {
+    respond(200, { url: "https://gw/ipfs/bafyimg", cid: "bafyimg" });
+
+    await expect(postImage(pngFile())).resolves.toEqual({
+      url: "https://gw/ipfs/bafyimg",
+      cid: "bafyimg",
+      digest: DIGEST,
+    });
+  });
+
+  it("sends a caller-chosen filename instead of the file's own name", async () => {
+    const fetchMock = respond(200, { cid: "bafyimg" });
+
+    await postImage(pngFile(), { filename: "avatar.png" });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const form = init.body as FormData;
+    expect(form.get("filename")).toBe("avatar.png");
+    expect((form.get("file") as File).name).toBe("avatar.png");
+  });
+
+  it("leaves out a field the route did not return instead of inventing one", async () => {
+    respond(200, { url: "https://gw/ipfs/bafyimg" });
+
+    await expect(postImage(pngFile())).resolves.toEqual({
+      url: "https://gw/ipfs/bafyimg",
+      cid: undefined,
+      digest: DIGEST,
+    });
+  });
+
+  it("rethrows the caller's own abort rather than calling it a network error", async () => {
+    const controller = new AbortController();
+    const abort = new DOMException("The operation was aborted.", "AbortError");
+    global.fetch = jest.fn(async () => {
+      controller.abort();
+      throw abort;
+    }) as unknown as typeof fetch;
+
+    await expect(postImage(pngFile(), { signal: controller.signal })).rejects.toBe(abort);
+  });
+
+  it("forwards the signal so cancelling stops the upload", async () => {
+    const fetchMock = respond(200, { cid: "bafyimg" });
+    const controller = new AbortController();
+
+    await postImage(pngFile(), { signal: controller.signal });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.signal).toBe(controller.signal);
   });
 });
 
