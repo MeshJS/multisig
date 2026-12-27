@@ -9,6 +9,7 @@ export default function CardUI({
   cardClassName,
   headerDom,
   profileImage,
+  headingLevel = 3,
 }: {
   children: React.ReactNode;
   title: string;
@@ -17,6 +18,8 @@ export default function CardUI({
   cardClassName?: string;
   headerDom?: ReactNode;
   profileImage?: ReactNode;
+  /** 2 when the card is a top-level section directly under the page's <h1>. */
+  headingLevel?: 2 | 3;
 }) {
   return (
     <Card className={`w-full ${cardClassName || ""}`}>
@@ -31,7 +34,12 @@ export default function CardUI({
               the body) gets a plain spacer, not an empty <h3>: screen readers
               list empty headings in their heading navigation as blank stops. */}
           {title ? (
-            <CardTitle className="text-lg sm:text-xl font-medium pr-2 flex-1 min-w-0">{title}</CardTitle>
+            <CardTitle
+              as={headingLevel === 2 ? "h2" : "h3"}
+              className="text-lg sm:text-xl font-medium pr-2 flex-1 min-w-0"
+            >
+              {title}
+            </CardTitle>
           ) : (
             <div className="flex-1" />
           )}

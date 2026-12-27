@@ -100,7 +100,7 @@ export default function VaultBrowser({ view }: { view: VaultTrustView }) {
       >
         {/* ── Tree ───────────────────────────────────────────────────────── */}
         {mode === "browse" && (
-          <aside className="rounded-lg border border-border bg-card/60 p-3">
+          <aside aria-label="Notes" className="rounded-lg border border-border bg-card/60 p-3">
             <nav className="space-y-3 text-sm">
               {view.hubs.map((hub) => {
                 const kids = (childrenOf.get(hub) ?? []).filter(matches);
@@ -234,7 +234,7 @@ export default function VaultBrowser({ view }: { view: VaultTrustView }) {
         )}
 
         {/* ── Trust overlay ────────────────────────────────────────────────── */}
-        <aside className="rounded-lg border border-border bg-card/60 p-4">
+        <aside aria-label="Trust path" className="rounded-lg border border-border bg-card/60 p-4">
           <button
             onClick={() => setShowTrust((v) => !v)}
             className="mb-3 flex w-full items-center gap-2 text-left text-sm font-medium"

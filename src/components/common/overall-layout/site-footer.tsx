@@ -83,7 +83,7 @@ export default function SiteFooter() {
 
           {/* Product */}
           <div>
-            <h3 className="text-sm font-semibold text-foreground">Product</h3>
+            <h2 className="text-sm font-semibold text-foreground">Product</h2>
             <ul className="mt-4 space-y-2.5">
               {productLinks.map((link) => (
                 <li key={link.href}>
@@ -101,9 +101,9 @@ export default function SiteFooter() {
 
           {/* Developers */}
           <div>
-            <h3 className="text-sm font-semibold text-foreground">
+            <h2 className="text-sm font-semibold text-foreground">
               Developers
-            </h3>
+            </h2>
             <ul className="mt-4 space-y-2.5">
               {developerLinks.map((link) =>
                 link.external ? (

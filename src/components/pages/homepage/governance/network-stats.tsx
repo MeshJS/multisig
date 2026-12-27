@@ -78,6 +78,7 @@ export default function GovernanceNetworkStats() {
   return (
     <CardUI
       title="Live Cardano governance"
+      headingLevel={2}
       description={`Snapshot from ${network === 0 ? "preprod" : "mainnet"} (first 100 DReps and proposals).`}
       cardClassName="w-full"
     >
