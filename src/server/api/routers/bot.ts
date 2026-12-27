@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "@/server/api/trpc";
 import { BOT_SCOPES, parseScope, type BotScope } from "@/lib/auth/botKey";
-import { ClaimError, performClaim } from "@/lib/auth/claimBot";
+import { ClaimError, claimBot } from "@/lib/auth/claimBot";
 import { BotWalletRole } from "@prisma/client";
 import { audit } from "@/lib/observability/audit";
 
@@ -326,13 +326,11 @@ export const botRouter = createTRPCRouter({
       });
 
       try {
-        return await ctx.db.$transaction(async (tx) => {
-          return performClaim(tx, {
-            pendingBotId: input.pendingBotId,
-            claimCode: input.claimCode,
-            approvedScopes: input.approvedScopes as BotScope[],
-            ownerAddress,
-          });
+        return await claimBot(ctx.db, {
+          pendingBotId: input.pendingBotId,
+          claimCode: input.claimCode,
+          approvedScopes: input.approvedScopes as BotScope[],
+          ownerAddress,
         });
       } catch (err) {
         if (err instanceof ClaimError) {
@@ -341,6 +339,7 @@ export const botRouter = createTRPCRouter({
             bot_already_claimed: "CONFLICT",
             invalid_or_expired_claim_code: "CONFLICT",
             claim_locked_out: "CONFLICT",
+            address_already_registered: "CONFLICT",
             invalid_claim_payload: "BAD_REQUEST",
           };
           throw new TRPCError({
