@@ -8,6 +8,7 @@
 
 import { unstable_cache } from "next/cache";
 import type { BlockfrostProvider } from "@meshsdk/core";
+import type { KoiosReader } from "@/lib/koios/contracts";
 
 /**
  * Cache configuration for different types of blockchain data
@@ -49,6 +50,7 @@ export const CACHE_CONFIG = {
  * Generate a cache key for blockchain API calls
  */
 function getCacheKey(
+  provider: BlockfrostProvider | KoiosReader,
   network: number,
   endpoint: string,
   params?: Record<string, string | number>,
@@ -59,7 +61,12 @@ function getCacheKey(
         .map(([k, v]) => `${k}:${v}`)
         .join("_")}`
     : "";
-  return `blockchain_${network}_${endpoint.replace(/\//g, "_")}${paramString}`;
+  if ("cacheNamespace" in provider && provider.network !== network) {
+    throw new Error("Chain cache network mismatch");
+  }
+  const namespace =
+    "cacheNamespace" in provider ? provider.cacheNamespace : "blockfrost-v1";
+  return `blockchain_${namespace}_${network}_${endpoint.replace(/\//g, "_")}${paramString}`;
 }
 
 /**
@@ -78,7 +85,7 @@ export async function cachedGet<T>(
   cacheConfig: typeof CACHE_CONFIG[keyof typeof CACHE_CONFIG],
   params?: Record<string, string | number>,
 ): Promise<T> {
-  const cacheKey = getCacheKey(network, endpoint, params);
+  const cacheKey = getCacheKey(provider, network, endpoint, params);
   
   // Use unstable_cache for server-side caching
   const getCachedData = unstable_cache(
@@ -103,11 +110,11 @@ export async function cachedGet<T>(
  * @param network - Network ID (0 = preprod, 1 = mainnet)
  */
 export async function cachedFetchAddressUTxOs(
-  provider: BlockfrostProvider,
+  provider: BlockfrostProvider | KoiosReader,
   address: string,
   network: number,
 ) {
-  const cacheKey = getCacheKey(network, `addresses/${address}/utxos`);
+  const cacheKey = getCacheKey(provider, network, `addresses/${address}/utxos`);
   
   const getCachedData = unstable_cache(
     async () => {

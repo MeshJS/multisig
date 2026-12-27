@@ -1,10 +1,9 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { applyRateLimit } from "@/lib/security/requestGuards";
+import { koiosBase, koiosRows } from "@/lib/server/koios/transport";
 import {
-  KOIOS_BASES,
   PROPOSAL_TITLES_MISS_MAX_AGE_MS,
   fetchProposalTitleRows,
-  koiosGetAllPages,
   normalizeProposalType,
   normalizeVote,
   type KoiosProposalTitleRow,
@@ -52,7 +51,7 @@ export default async function handler(
   if (!DREP_ID_RE.test(drepId)) {
     return res.status(400).json({ error: "Invalid or missing drepId" });
   }
-  const base = KOIOS_BASES[String(req.query.network ?? "")];
+  const base = koiosBase(req.query.network);
   if (!base) {
     return res.status(400).json({ error: "network must be 0 or 1" });
   }
@@ -64,9 +63,10 @@ export default async function handler(
     // cached in @/lib/governance/koios) costs only the votes. The catch is
     // attached up front so a failed sweep can never become an unhandled
     // rejection while the votes are still loading.
-    const votesPromise = koiosGetAllPages<KoiosDrepVote>(
-      `${base}/drep_votes?_drep_id=${encodeURIComponent(drepId)}&order=block_time.desc`,
-    );
+    const votesPromise = koiosRows<KoiosDrepVote>(base, {
+      endpoint: "drep_votes",
+      query: { _drep_id: drepId, order: "block_time.desc,vote_tx_hash.desc,proposal_id.desc" },
+    });
     const titlesPromise = fetchProposalTitleRows(base).catch((error) => {
       // Titles are decoration — still return the votes without them.
       console.warn("drepVotes: proposal title join failed:", error);

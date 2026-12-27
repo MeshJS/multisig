@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest } from "next";
+import { bech32 } from "@scure/base";
 import { createMockResponse, makeApiRequest } from "./apiTestUtils";
 
 /**
@@ -29,11 +30,19 @@ jest.mock("@/server/db", () => ({
   },
 }));
 
-// The chain helpers pull in the Mesh WASM; no spec here gets past an empty batch.
-jest.mock("@/utils/common", () => ({ __esModule: true, buildWallet: jest.fn() }));
-jest.mock("@/utils/get-provider", () => ({ __esModule: true, getProvider: jest.fn() }));
-jest.mock("@/utils/getBalance", () => ({ __esModule: true, getBalance: jest.fn() }));
-jest.mock("@/utils/multisigSDK", () => ({ __esModule: true, addressToNetwork: jest.fn() }));
+// Keep the snapshot tests independent of Mesh WASM and live providers.
+const walletAddress = bech32.encode(
+  "addr_test",
+  bech32.toWords(Uint8Array.from([112, ...new Array<number>(28).fill(1)])),
+);
+const readAddress = jest.fn<() => Promise<unknown[]>>();
+const getProvider = jest.fn((_network: number) => ({ fetchAddressUTxOs: readAddress }));
+jest.mock("@/utils/common", () => ({
+  __esModule: true,
+  buildWallet: () => ({ address: walletAddress }),
+}));
+jest.mock("@/utils/get-provider", () => ({ __esModule: true, getProvider }));
+jest.mock("@/utils/getBalance", () => ({ __esModule: true, getBalance: () => ({}) }));
 
 import handler from "@/pages/api/v1/stats/run-snapshots-batch";
 
@@ -62,6 +71,9 @@ beforeEach(() => {
   process.env.SNAPSHOT_AUTH_TOKEN = TOKEN;
   walletCount.mockReset().mockResolvedValue(0);
   walletFindMany.mockReset().mockResolvedValue([]);
+  getProvider.mockClear();
+  readAddress.mockReset().mockResolvedValue([]);
+  snapshotCreate.mockClear();
   jest.spyOn(console, "log").mockImplementation(() => undefined);
   jest.spyOn(console, "error").mockImplementation(() => undefined);
 });
@@ -73,6 +85,30 @@ afterEach(() => {
 });
 
 describe("POST /api/v1/stats/run-snapshots-batch auth", () => {
+  it("records a genuine empty wallet without a second network lookup", async () => {
+    walletCount.mockResolvedValue(1);
+    walletFindMany.mockResolvedValue([{ id: "wallet", signersAddresses: ["addr_test1signer"] }]);
+    await handler(request({ headers: bearer(TOKEN) }), createMockResponse());
+    expect(getProvider.mock.calls).toEqual([[0]]);
+    expect(readAddress).toHaveBeenCalledTimes(1);
+    expect(snapshotCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ address: walletAddress, assetBalances: {} }),
+    });
+  });
+
+  it("does not store zeroes for unknown networks, mismatches or transport errors", async () => {
+    walletCount.mockResolvedValue(3);
+    walletFindMany.mockResolvedValue([
+      { id: "unknown", signersAddresses: [] },
+      { id: "mismatch", signersAddresses: ["addr1signer"] },
+      { id: "offline", signersAddresses: ["addr_test1signer"] },
+    ]);
+    readAddress.mockRejectedValue(new Error("offline"));
+    await handler(request({ headers: bearer(TOKEN) }), createMockResponse());
+    expect(getProvider.mock.calls).toEqual([[0]]);
+    expect(snapshotCreate).not.toHaveBeenCalled();
+  });
+
   it("runs the batch with the snapshot token", async () => {
     const res = createMockResponse();
     await handler(request({ headers: bearer(TOKEN) }), res);

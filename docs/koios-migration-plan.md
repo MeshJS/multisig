@@ -1,0 +1,191 @@
+# Migrate Mesh Multisig from Blockfrost to Koios
+
+Proposed 27 December 2026. Reviewed against [preprod at ff19cd4b](https://github.com/MeshJS/multisig/commit/ff19cd4b84cf6982af98dc58a297ca8420f32617) after [PR #492](https://github.com/MeshJS/multisig/pull/492) added parallel transaction risk lookups. No provider traffic has been switched.
+
+**Target Preprod by 29 December and Mainnet by 15 January.** [Blockfrost's shutdown notice](https://blog.blockfrost.io/blockfrost-is-shutting-down/) gives 30 December 2026 for Preprod and IPFS and 31 January 2027 for Mainnet. It gives no cutoff hour. [Demeter's instructions](https://demeter.run/docs/blockfrost) cover its own compatible service. Koios has different operations, request bodies and responses.
+
+**Decide before scheduling the merge.** Identify which deployed builds, background jobs and CI runners serve each network. If a single build serves both networks, Phase 6 makes the first deployment a cutover for both. In that case, move the Mainnet checks up to the Preprod deadline. The January window only applies to deployments that can stay on their previous build independently.
+
+Success means every chain request controlled by this project uses Koios on both networks, including browser, server, scheduled jobs, scripts and tests. Keep the existing UI, REST v1, tRPC, bot and MCP contracts. Leave signing and submission delegated to external CIP-30 wallets where the app already does so. Their private infrastructure is outside this migration.
+
+## One branch, six phases, one pull request
+
+Work on one migration branch based on `preprod`. Each phase should leave the branch buildable and include its own tests. Keep existing call sites working until their replacement is ready. The changes ship together so no intermediate commit needs to be deployed.
+
+**André makes every commit.** For each phase, the implementing agent changes only that phase's scope, runs the focused checks and typecheck, then reports the changed files, results, unresolved issues and suggested commit message. Leave the changes unstaged and pause for André to review and commit before starting the next phase. Do not stage or commit changes on André's behalf. If a check fails, fix it within the phase or flag the blocker explicitly.
+
+| Done | Phase | Suggested commit for André |
+| --- | --- | --- |
+| [x] | 1. Transport and baseline | `feat(koios): add shared transport and chain data contracts` |
+| [ ] | 2. Transaction safety | `feat(koios): support transaction building, evaluation and submission` |
+| [ ] | 3. Wallet and discovery | `feat(koios): migrate wallet data, staking and multisig discovery` |
+| [ ] | 4. Governance | `feat(koios): migrate governance queries and deadline jobs` |
+| [ ] | 5. CI and configuration | `test(koios): migrate browser tests, CI and runtime configuration` |
+| [ ] | 6. Cleanup and verification | `chore(koios): remove Blockfrost integration and update runbooks` |
+
+Open **one PR into `preprod` after Phase 6**. Review the commits in order and run the release checks on the combined change. The main risk is discovering a cross-feature failure too late for the Preprod cutoff. Test the transaction path early and allow time for the two live workflows, which share test wallets and run serially.
+
+## Proposed schedule
+
+| Target | Work and dependencies | Evidence needed to advance |
+| --- | --- | --- |
+| Dec 27 | Phases 1–2. Capture redacted fixtures before Preprod closes. Check IPFS dependencies now. | Read a funded Preprod wallet, build a native transaction and evaluate a Plutus transaction with additional inputs. |
+| Dec 28 | Phases 3–6. Test the branch without Blockfrost credentials or connectivity. Open the single PR after André's final commit. | Run the combined checks below, including the live Preprod jobs. Start Mainnet read-only comparisons. |
+| Dec 29 | Merge after review and passing checks. Deploy to all Preprod callers, including CI, scheduled jobs, public demos and the Preprod option on production. | Record the release SHA and results. If incomplete, use the outage procedure below. |
+| Jan 4–15, 2027 | Complete Mainnet rollout of the same reviewed code. Check load and read parity before expanding traffic. | No unexplained critical differences. Monitor normal authorised submissions and confirmations. No synthetic Mainnet spends. |
+| By Jan 22 | Retire old credentials after the observation window. | Verify both deployments operate without Blockfrost. |
+
+Dates are proposed targets. The network selector and the Git branch are separate. A merge to `preprod` alone cannot establish that all Preprod callers have moved.
+
+Use separate read-only comparisons against the previous release or saved fixtures. Never send a transaction through both providers.
+
+## Findings and proof still needed
+
+- [get-provider.ts](../src/utils/get-provider.ts) constructs a Mesh provider. [get-tx-builder.ts](../src/utils/get-tx-builder.ts) calls `fetchCostModels()` on every build. The lockfile resolves `@meshsdk/provider` beta.101 under core 1.9.1 and beta.105 directly. In both installed Koios implementations, that method throws and `fetchAddressUTxOs` catches failures and returns an empty array. A constructor change would break builds and could display zero balances during outages.
+- [completeTxWithFreshCostModels.ts](../src/lib/completeTxWithFreshCostModels.ts) separately fetches parameters to recompute the script-data hash. The public reader, UTXOS wallet, governance fallback, two v1 handlers and test tooling also bypass the factory.
+- [Koios governance helpers](../src/lib/governance/koios.ts), [drepVotes](../src/pages/api/governance/drepVotes.ts) and [txGovernance](../src/pages/api/governance/txGovernance.ts) now use the [shared transport](../src/lib/server/koios/transport.ts). Phase 1 replaced the silent 4,000-row cutoff with range checks and an explicit error if a read cannot finish within 20 pages.
+- Pinning uses `src/pages/api/pinata-storage/` and reads use [gateway fallback](../src/lib/ipfs.ts). No direct Blockfrost IPFS client was found. Check deployed gateway overrides, external jobs, pins and webhooks before Dec 30. Repin any Blockfrost-only content independently and verify existing CIDs, avatars and rationale anchors.
+
+### Read-only verification on 27 December
+
+The [Koios OpenAPI file](https://raw.githubusercontent.com/cardano-community/koios-artifacts/master/specs/results/koiosapi-mainnet.yaml) reviewed was **v1.5.0rc**. Treat it as a reference. Save sanitized examples from each deployed network, validate required fields at runtime and test for changes to response shapes.
+
+| What was checked | Result and implication |
+| --- | --- |
+| Both networks | `tip`, `epoch_info`, V1/V2/V3 cost model arrays, proposals, votes and Ogmios `queryNetwork/tip` responded. Label 1854 resolved through `tx_by_metalabel` followed by `tx_metadata` or `tx_info`. Preprod also returned extended UTxO and native script fields. |
+| [Five recorded Plutus cases](evidence/plutus-acceptance-2026-10-27.json) | All five Preprod transactions matched the recorded ID, block, fee, funding input and collateral reference. Both inline cases matched datum bytes. The sampled `tx_info` and `tx_cbor` JSON omitted `valid_contract` even though the specification lists it. Decoding `tx_cbor.cbor` with CSL returned `is_valid() === true` in all five cases. |
+| Limits of the check | Historical successes do not exercise failed scripts, current collateral availability, ledger cost ordering, a live evaluation or submission, or production load. Keep those checks in the phases below. |
+
+## Phase 1 — Shared Koios transport and contracts
+
+Capture redacted examples of the same historical transactions, wallet outputs, registrations, governance records and same-epoch parameters for both providers. Run a clean lockfile install and record baseline failures. Verify the IPFS configuration described above before the shutdown.
+
+1. Extract the transport from `src/lib/governance/koios.ts` into a server-only module usable by Next.js and Node scripts. Allow only network 0 → `https://preprod.koios.rest/api/v1` and 1 → `https://api.koios.rest/api/v1`. Reject unknown IDs and mismatched addresses. Remove the opposite-network retry in `stats/run-snapshots-batch.ts`. Isolate caches and in-flight requests by network.
+2. Define typed operations for the Mesh fetcher, evaluator and submitter. Build the Koios adapter alongside the current factory. Implement address UTxOs and historical transaction outputs first so Phase 2 can use real inputs. Leave `getProvider(network)` unchanged until its callers have migrated.
+3. Add validated same-origin browser operations and a lightweight client that avoids Mesh/WASM on public pages. Server handlers and scripts call the underlying service directly. Preserve method restrictions, CORS, validation, per-IP limits and bounded request bodies. Never forward arbitrary paths, filters or JSON-RPC methods.
+4. Configure optional server-only `KOIOS_TOKEN_PREPROD` and `KOIOS_TOKEN_MAINNET` as bearer credentials. Keep them out of client bundles, build arguments, logs and errors. Restrict authenticated requests to the configured Koios origin. Only retry idempotent reads, including read-only POSTs, within a timeout and attempt budget. Respect `Retry-After` when present. Split oversized read batches on 413, never signed CBOR or evaluation requests.
+5. Translate page/count/order to stable ordering with limit/offset or a cursor for GET and POST reads. Check `Content-Range` where available. Test ties, exact boundaries, duplicate rows, smaller upstream page limits and a failed second page. Match batched results by ID, never array position. Report missing rows and truncation explicitly. Map genuine absence to each caller's empty, inactive or missing result. Surface transport, schema, authorization and rate errors separately. Preserve `fresh=true` and bypass caches for spend checks. Keep amounts as decimal strings or bigint throughout.
+6. Account for [transaction risk review](../src/lib/tx-risk/transaction.ts) when sizing the transport. The resolver already runs up to `RISK_LOOKUP_CONCURRENCY` (currently 8) lookups per review. Apply the shared Koios request limit across reviews and paginated reads. Keep the resolver's single shared retry for a failed address lookup and avoid multiplying attempts with automatic transport retries. Evict rejected promises so the retry makes a fresh request.
+
+**Capacity check.** [Koios publishes](https://www.koios.rest/tiers.html) 5,000 requests/day on Public and 50,000 on registered Free, both at 100 requests per 10 seconds. Tokens work across networks. Mainnet usage is separate from the combined Preprod and Preview allowance. Count actual upstream calls across replicas, cold wallet refreshes, hourly reminders, daily snapshots, CI and polling. Record peak ten-second and daily demand with headroom, the selected tier and a token renewal owner before rollout. Reserve capacity for transaction operations when background reads spike. A per-process concurrency limit alone cannot enforce those quotas.
+
+**Phase 1 checkpoint.** Test routing, cache isolation, pagination, request guards and error handling. Compare one funded and one empty wallet. A failed lookup must never appear as an empty wallet. Version the existing `blockchain-cache.ts` keys so cached payloads from the old provider cannot cross the migration.
+
+### Phase 1 evidence, 27 December 2026
+
+The local dependency tree differed from the lockfile, so verification used an isolated copy with `npm ci`. Typechecking passed before and after the changes. All 76 focused tests passed. The full Jest run passed 3,090 tests and skipped two. Targeted ESLint reported nine existing warnings in the snapshot handler and no errors.
+
+The [reader tests](../src/__tests__/koiosReader.test.ts) use synthetic addresses, references and quantities. The following paired read-only samples omit identifiers and signer data. Counts reflect a single observation and can change.
+
+| Same record on each provider | Blockfrost | Koios |
+| --- | --- | --- |
+| Live output on each network | `tx_hash`, `output_index`, `amount[unit=lovelace].quantity` | Matching `tx_hash`, `tx_index` and decimal `value`. Both samples had `is_spent=false`, `asset_list=[]`, no datum and no script. |
+| Historical transaction on each network | `txs/{hash}/utxos` output index, address and lovelace | `tx_info.outputs` matched the output count and all three fields by index using `payment_addr.bech32` and `value`. |
+| Registration on each network | Label 1854 `json_metadata.participants` | Matching `metadata["1854"].participants`. Other rows with that label lacked participants. Skip those during registration discovery. |
+| Proposals, Preprod | `info_action` expiration 340, expired `treasury_withdrawals` 334 | `InfoAction` 340, `TreasuryWithdrawals` 334 |
+| Proposals, Mainnet | `treasury_withdrawals` expiration 682, expired 675 | `TreasuryWithdrawals` 682, expired 675 |
+| Parameters, Preprod epoch 334 and Mainnet epoch 676 | `min_fee_a=44`, `min_fee_b=155381`, `key_deposit="2000000"` | All three values matched for the same epoch on each network. |
+
+The new reader returned 7 live outputs on the sampled Preprod address and 64 on Mainnet. A synthetic empty address on each network returned zero. The existing vote and title reads also succeeded on each network. These checks used public Koios access. The app provider remains unchanged.
+
+Local IPFS settings use Pinata with no Blockfrost gateway override found. Deployment overrides, external pins, jobs and webhooks still need an operator check. The transport limits each network to eight active requests and 100 starts per ten seconds per process. Confirm aggregate usage, daily allowance and token ownership before rollout.
+
+## Phase 2 — Transaction safety and submission
+
+Use the Phase 1 adapter explicitly in transaction builders and submission paths. Keep unrelated readers on their existing provider until their phase. Test submission with controlled responses here and reserve live broadcasts for the designated Preprod workflows.
+
+| Existing path | Koios implementation and release check |
+| --- | --- |
+| `get-tx-builder.ts`, `completeTxWithFreshCostModels.ts`, `tx-draft/` | Read `tip`, `epoch_params` and `cli_protocol_params`. Share a validated snapshot per network and epoch. Supply both the Mesh tuple and CSL language map from the same ordered arrays. Refresh at rollover and before final hashing. Reject missing or unordered models. Compare fees, deposits, execution limits, collateral and script-data hashes against fixed transactions for every supported language. |
+| Mesh evaluator, proxy builders, `evaluate-plutus.ts` | Call [Ogmios evaluation](https://ogmios.dev/mini-protocols/local-tx-submission/#evaluating-transactions) via Koios `POST /ogmios`. Allow only `evaluateTransaction` on this operation. Map purpose, index, CPU and memory. Detect JSON-RPC errors even on HTTP 200. Retain budget coverage, ledger checks and final validation. |
+| `createPendingMultisigTransaction.ts`, `txScriptRecovery.ts`, UTXOS and CI | Send signed bytes as `application/cbor` to `POST /submittx`. HTTP 202 with a matching 64-hex transaction ID means accepted for submission. Confirm separately. Preserve explicit ledger rejections for witness recovery. Never automatically retry or repair after an ambiguous response. Preserve signer thresholds. |
+
+**Evaluation fixtures.** The installed Mesh helper converts asset quantities to JavaScript numbers and omits datum and script fields in its Koios additional UTxO mapping. Test an unconfirmed parent transaction, multi-asset values above the safe integer range, inline datums and reference scripts. Preserve exact values and required fields in the Ogmios payload or reject unsupported inputs before signing. If the epoch changes mid-build, refresh the entire parameter snapshot and rebuild before collecting signatures.
+
+**Submission regression to test first.** [signTransaction.ts](../src/pages/api/v1/signTransaction.ts) currently stores a caught broadcast error in `multisig.submissionError`. [freeUtxos.ts](../src/pages/api/v1/freeUtxos.ts) treats that field as a rejection and releases the inputs. Distinguish an unknown outcome from a confirmed rejection across both handlers, the immediate-submit path, `useTransaction.ts` and `transaction-card.tsx`. Simulate a timeout after acceptance and a delayed indexer. Inputs must remain reserved until reconciliation.
+
+Record the expected transaction ID and network before broadcasting. On timeout, malformed success or hash mismatch, reconcile the original ID through `POST /tx_status` and `tx_info`. A missing row or null `num_confirmations` leaves the outcome unknown. Test a delayed indexer, process restart and duplicate submit attempt. Release reservations only on confirmed rejection, verified expiry without inclusion, or a reconciled chain outcome. An immediate submit currently can return before creating a pending row, so test that path explicitly.
+
+**Phase 2 checkpoint.** Build a native transaction and run a live Preprod Plutus evaluation without broadcasting. Check script-data hashes, additional inputs, budget coverage, rejection and ambiguous timeout handling. Stop here if the evaluator or cost models cannot be verified.
+
+## Phase 3 — Wallet, discovery and history
+
+Migrate wallet and history callers to the Phase 2 adapter. Switch `useUTXOS.ts` from [the catch-all proxy](../src/pages/api/blockfrost/%5B...slug%5D.ts) to the validated operations. Exercise the lockfile's UTXOS SDK with its injected fetcher and submitter. Keep its separate project ID. Update affected browser mocks alongside each caller.
+
+Test each transformation against caller expectations on both networks. Keep the raw Koios shapes inside the adapter. Replace floating-point asset addition in `getBalance.ts` with exact integer arithmetic before switching balance consumers. Test totals above `Number.MAX_SAFE_INTEGER`.
+
+| Consumers | Koios operations | Required behaviour |
+| --- | --- | --- |
+| Wallet loader, balances, UTxO selector, `freeUtxos`, snapshots, proxy audit, risk, collateral and MCP review | `address_info`, `address_utxos` with `_extended: true`, `utxo_info`, `tx_info` | Map `tx_index` to output index, `value` to lovelace, and `asset_list` to policy plus asset-name hex and quantity. Preserve datum hash, inline bytes and script references. Derive the wallet's full amount list from live outputs. A failed second page in `utxoSelector.tsx` must not look like the end of the list. |
+| `useTxFlowData`, mobile history, public demo, transaction router, proxy setup and cleanup | `address_txs` then batched `tx_info` and, where needed, `tx_cbor` | Request `_inputs`, `_assets`, `_withdrawals`, `_certs`, `_scripts`, `_bytecode`, `_metadata` and `_governance` as required. Map `tx_timestamp`, `tx_block_index`, `fee`, deposits, certificates and separate collateral/reference fields. Verify proxy state transitions against confirmed outputs. |
+| `label1854Index`, `lookupMultisigWallet`, `resolveRegistrationScript`, `resolveScript` | `tx_by_metalabel?_label=1854` then batched `tx_metadata` or `tx_info`, plus `script_info` | Extract `metadata["1854"]` as registration JSON. Restore oldest-first order using block height and transaction index, including ties. Preserve the shared cache, participant filtering and native script signer extraction. Check native JSON or decode bytes, verify the script hash and handle missing or Plutus scripts separately. |
+| Assets, ADA Handle, proxy recovery | `asset_info`, `asset_addresses`, `asset_history`, `tx_info` | Preserve registry and on-chain metadata, decimals, empty asset names, mainnet handle policy, mint versus burn and original mint inputs. Verify exact auth-token identity before adopting a proxy. |
+| Staking, import, invites, pool selector, review cards and bot certificates | `account_info`, `account_addresses`, `pool_list`, `pool_info`, `pool_metadata` | Map registration from `status`, delegation from `delegated_pool` and `delegated_drep`, and distinguish total balance, rewards earned, withdrawals and available rewards. Ignore stale delegation after deregistration. Test special DRep choices. Preserve pool hex and bech32 IDs. Koios saturation is already a percentage. Convert once for [PoolSelector](../src/components/pages/wallet/staking/poolSelector.tsx), which multiplies by 100. Test null and over-100% values. |
+
+**Historical and live outputs.** Keep `fetchUTxOs(hash, index?)` capable of resolving past outputs, including spent ones. For proxy funding and collateral, check the exact reference and expected address in [proxyUtxos.ts](../src/lib/server/proxyUtxos.ts) and [resolveUtxoRefsFromChain.ts](../src/lib/server/resolveUtxoRefsFromChain.ts). Require a fresh live match or an explicit `is_spent: false` from `utxo_info` for the requested `hash#index`. Never infer spendability from a historical output or a missing row. Preserve the pending-input exclusions in `freeUtxos` and MCP's use of that handler.
+
+**Script validity.** Share a validity reader between [token flow](../src/utils/token-flow/from-onchain.ts) and the evidence checks in Phase 5. If `valid_contract` is absent for a script transaction, fetch its indexed CBOR, verify the transaction ID and read `csl.Transaction.from_hex(cbor).is_valid()` on the server. Missing or conflicting evidence is an unknown outcome. Test a failed-script fixture where only collateral moves and no ordinary transfers, minting or certificate effects are shown.
+
+**Transaction risk review.** Preserve parallel resolution of distinct spending, collateral and reference inputs. Match each historical output by hash and index, then verify it against live UTxOs at the same address. Share one live lookup per address within a review. Keep results in transaction order even when responses arrive out of order. A persistent failure must leave only the affected inputs unresolved and the review incomplete. Stop starting new lookups when a review is superseded and discard stale results.
+
+**Phase 3 checkpoint.** Run [txRiskLookups.test.ts](../src/__tests__/txRiskLookups.test.ts) and add a Koios adapter test with mocked HTTP responses. Verify that concurrent inputs at one address share a single retry after a 429 and that persistent failures never become empty balances. Check the wallet builder, pending signer review and unsigned MCP preview. Compare complete multi-page balances, token flows, reserved inputs, staking status and recovered signers with the fixtures. Verify UTXOS connect and network change and proxy recovery.
+
+## Phase 4 — Governance and scheduled jobs
+
+- Remove the raw REST fallback in `src/lib/governance/provider.ts` and direct requests in `botBallotsUpsert.ts` and `proxyDRepInfo.ts`. Share the new operations with `governanceActiveProposals.ts`, `drepInfo.ts`, the public explorer, wallet governance, proxy and Hydra flows, vote builder, tRPC tallies, review cards and notifications.
+- Use `drep_list` with batched `drep_info` and `drep_metadata` for profiles and stats. Use `drep_updates` and `drep_delegators` for history and proxy checks. Preserve key versus script credentials when converting CIP-105 to CIP-129. Test missing metadata and retired DReps.
+- **Separate registration from activity.** Both networks returned registered DReps with `active: false`. [Koios computes activity separately](https://github.com/cardano-community/koios-artifacts/blob/master/files/grest/rpc/governance/drep_info.sql). Use `drep_status` for registration decisions in [drep-status.ts](../src/lib/governance/drep-status.ts), wallet and proxy certificate flows, v1 and MCP. Keep the existing registration meaning of v1 `active`. Use Koios `active` for current activity and `expires_epoch_no` for expiry. An inactive registered DRep must not trigger duplicate registration.
+- Use `proposal_list` for details, status, metadata, parameter changes and withdrawals. Map `proposal_tx_hash` and `proposal_index` to the existing hash and certificate index. Support governance action IDs too. Preserve anchor resolution, status precedence, `includeRatified` and pagination semantics. Keep the advisory ballot existence check in `botBallotsUpsert.ts` tri-state. A confirmed miss differs from an unavailable provider. Required draft registration checks must surface outages.
+- **Preserve the public expiration value.** Both providers returned the same `expiration` for matching current and expired proposals on both networks. Preserve that boundary E in v1, including nulls, and keep terminal status fields unchanged. Only derive E−1 for calculations that require the last votable epoch, including [ballot reminders](../src/lib/notifications/ballotDeadlines.ts). Check `tip.epoch_no`, `epoch_info.end_time`, expiry transitions, 24/48-hour windows and duplicate suppression without sending notifications.
+- **Deadline regression fixture.** The [Cardano CLI example](https://developerportal.cf-deployments.org/docs/get-started/cardano-cli/governance/gov-queries) reports `proposedIn=812` and `expiresAfter=842`. [The same proposal on Koios Preview](https://preview.koios.rest/api/v1/proposal_list?proposal_tx_hash=eq.d098afe0db98605c243c13c8a537a3eb51e6ded5e3a48acca83e7082a0086428&proposal_index=eq.0&select=proposal_tx_hash,proposal_index,proposed_epoch,expiration,expired_epoch) returned `proposed_epoch=812`, `expiration=843` and `expired_epoch=843`. Assert the app deadline is the end of 842. Use this as an offline fixture only. Verify one known action on each supported network before enabling reminders.
+- Use `proposal_votes` for voter-level tallies and filtered `vote_list` for DRep history. The linked specification marks `drep_votes` deprecated. Verify parity before replacing the existing Koios route. Map `voter_role` and `voter_id` explicitly in [the tally router](../src/server/api/routers/governance.ts). Its current fallback keys do not match the sampled response. Preserve rationale anchors and proposal titles. For repeat votes use ledger order, joining `vote_tx_hash` to `tx_info.tx_block_index` for same-block ties where needed. Keep raw vote history separate from latest-vote counts and voting power.
+- Move the remaining public readers off `blockfrost-get.ts`. Once all app consumers use typed operations, make Koios the implementation behind `getProvider(network)`. Check all remaining raw `.get(path)` calls before switching the factory.
+
+**Phase 4 checkpoint.** Verify proposal status, latest-vote tallies, DRep profiles, ballot deadlines and bot responses on both networks. Dry-run scheduled jobs. Confirm the app makes no Blockfrost requests, including on upstream failure.
+
+## Phase 5 — CI, browser tests and configuration
+
+- Replace `e2e/helpers/blockfrostUtils.ts` and its fixture imports. Update global setup, `phase3Mocks.ts`, `recipientWallet.ts`, signing and risk mocks, and explicit HTTP calls in `ring-transfer`, `transaction-risk-preprod` and `plutus-acceptance-matrix`. Mock the new browser operations and separately exercise the server transport.
+- Audit URL-only mocks in `builder-collateral`, `builder-imported-pending`, `builder-script-inputs`, `new-transaction-validation`, `recipients`, `responsive-smoke` and `tasks-assets-layout`. Update both route and unroute patterns. Assert each expected mock is reached and fail mocked scenarios on unexpected chain calls. Keep live workflows separate.
+- Share the Node adapter with `scripts/ci/framework/walletBalances.ts`, `transferFlow`, `utxoShapeFlow`, `proxyBot`, `proxyChainRecovery`, `proxyOrphanAdoption` and `scripts/plutus-acceptance-evidence.mjs`. Check certificate cleanup, stale reads, confirmation polling and failure reporting.
+- Preserve [the Plutus evidence script's](../scripts/plutus-acceptance-evidence.mjs) assertions. Koios `is_spent` cannot identify the spender by itself. Prove consumption using the confirmed valid spending transaction's ordinary inputs and exact funding reference. Check the original collateral reference independently remains unspent at verification time. Replay all five saved cases for immutable fields, then run fresh cases for live collateral and signing checks. Never default missing `consumed_by_tx` to null or missing validity to true.
+- Update `src/env.js`, `.env.example`, Jest setup, `Dockerfile.ci`, both CI and Playwright Compose files, and the `pr-multisig-v1-smoke` and `pr-playwright-browser` workflows. Remove mandatory public keys and old secret-based skip conditions. Inject any Koios credentials at runtime only. Keep unrelated wallet and JWT secret checks. A skipped live job provides no cutover evidence.
+
+**Phase 5 checkpoint.** Build the app and both test environments without Blockfrost keys. Run the bot unit suite and use `npm run test:e2e` with a filter for the mocked Playwright flows. Verify both workflows still select their intended live scenarios and preserve the shared wallet concurrency group.
+
+## Phase 6 — Remove the old integration and verify the branch
+
+Delete the unused proxy, key reader, provider-specific types, error parsing, throttle and stale mocks. Retain equivalent caching and rate controls. Update README, agent setup instructions, Swagger, bot/MCP docs, CI and Playwright runbooks and Plutus evidence instructions. Leave deployed credentials in place until the rollout is complete.
+
+Review each search result, including indirect SDK consumers and generated URLs. Historical documentation and explicit regression guards may mention Blockfrost.
+
+```sh
+git grep -inE 'blockfrost|project_id|koios' -- src scripts e2e .github .env.example Dockerfile.ci 'docker-compose*.yml'
+git grep -nE 'getProvider\(|\.get\(|fetchAddressUTxOs|fetchUTxOs|fetchCostModels|evaluateTx|submitTx' -- src scripts e2e
+git grep -nE 'page\.(route|unroute)\(|epochs/latest|utils/txs|consumed_by_tx|valid_contract' -- e2e scripts src
+```
+
+**Phase 6 checkpoint.** Run the local checks below on the combined branch. Report any unresolved references or skipped checks to André before his final commit. Include the phase summaries, test evidence, rollout steps and rollback procedure in the single PR description.
+
+## Single PR and release checks
+
+### Before opening the PR
+
+- [ ] Run a clean lockfile install. The inspected local UTXOS SDK was 0.0.78 while the lockfile specifies 0.1.5. Run `npm run typecheck`, `npm run lint`, `npm run test:ci`, `npm run test:bot:unit`, `npm run build` and the public bundle budget check.
+- [ ] Extend existing Jest suites for provider errors, proxy request guards, cost models, script recovery, registration, governance and balances. Include empty, multi-page and multi-asset wallets, spent outputs, partial pages, malformed bodies, 401/403/413/429/5xx, timeouts and epoch changes. Simulate ambiguous submission and prove it cannot automatically unlock inputs or trigger a second broadcast.
+- [ ] Run the browser, Node and scheduled-job checks with outbound Blockfrost hosts denied. Inspect attempted calls, including SDK defaults. Check the built client for provider credentials.
+
+### Before merging the PR
+
+- [ ] Verify the final commit passed both live Preprod workflows. Run the normal browser suite and separately dispatch Playwright with `plutus_matrix=true` for [Plutus acceptance](plutus-acceptance-matrix.md). These workflows share wallets, so keep them serial. Use only designated Preprod test wallets. Verify UTXOS connect and network change, send and multisign, reject, confirm, stake, vote and proxy lifecycle. Check MCP preview and proposal remain unsigned. Confirm the jobs ran with assertions enabled and no Blockfrost connectivity.
+- [ ] Review the combined diff and rehearse disabling writes and restoring a tested release. Check all networks served by the first deployment against the read and capacity criteria before switching traffic. Recheck affected phases and required CI after any review fixes. André commits those fixes on the same branch.
+
+### After merge, for each deployment
+
+- [ ] Verify [the deployed Preprod smoke run](../.github/workflows/ci-smoke-preprod.yml) targeted the released SHA and actually executed. Check the daily balance snapshot and hourly ballot reminder jobs against their configured hosts. Watch for stale data, false zeroes and shifted deadlines.
+- [ ] Compare normalized reads at equivalent chain points. Require exact UTxO references, quantities, script data, proposal identities, registration state and vote counts. Recheck indexing lag after convergence. Record latency, 429s, failed requests, tip lag, evaluation failures and time to confirmation against baseline before expanding traffic.
+- [ ] Inspect browser, Node, CI and scheduled-job traffic for attempted Blockfrost calls, including stale browser bundles. Once both networks pass the observation window, revoke and remove old hosting, CI and local credentials.
+
+**If a check fails**, pause expansion for that network. Before shutdown, a still-operational previous release is a temporary rollback only if validated on the same network. After shutdown, use the last working Koios release or disable affected actions explicitly. Show unavailable data as unavailable. Suspend jobs that would persist false zero balances or send incorrect reminders. Preserve pending transactions and reconcile by hash when service recovers. Never redirect to another network. A degraded deployment remains incomplete.
+
+Close the migration only after both networks pass without old keys, old runtime paths, attempted Blockfrost traffic or skipped critical tests.
