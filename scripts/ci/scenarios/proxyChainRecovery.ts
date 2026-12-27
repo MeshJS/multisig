@@ -1,6 +1,10 @@
 import { PrismaClient, type Proxy as DbProxy } from "@prisma/client";
 import { createPrismaClient } from "../framework/prismaClient";
-import { BlockfrostProvider, type UTxO } from "@meshsdk/core";
+import type { UTxO } from "@meshsdk/core";
+import { getKoiosReader } from "../../../src/lib/server/koios/reader";
+import { assetHistory } from "../../../src/lib/server/koios/wallet";
+import { transactionData } from "../../../src/lib/server/koios/history";
+import { koiosBase } from "../../../src/lib/server/koios/transport";
 import {
   deriveProxyScripts,
   findProxyAddressInOutputs,
@@ -51,7 +55,8 @@ type ProxyRecoveryDb = {
 
 export type ProxyChainRecoveryProvider = {
   fetchAddressUTxOs: (address: string) => Promise<UTxO[]>;
-  get: (path: string) => Promise<unknown>;
+  assetHistory: (unit: string) => Promise<unknown>;
+  txUtxos: (hash: string) => Promise<unknown>;
 };
 
 type AssetHistoryEntry = {
@@ -60,6 +65,8 @@ type AssetHistoryEntry = {
 };
 
 type TxUtxoEntry = {
+  collateral?: boolean;
+  reference?: boolean;
   tx_hash?: string;
   output_index?: number;
   address?: string;
@@ -101,7 +108,6 @@ export type ProxyChainRecoveryResult = {
 };
 
 const DEFAULT_MAX_CANDIDATES = 25;
-const ASSET_HISTORY_PAGE_SIZE = 100;
 
 const proxySelect: Record<keyof ProxyRecoveryRow, true> = {
   id: true,
@@ -120,16 +126,11 @@ function getDefaultDb(): PrismaClient {
 }
 
 function createDefaultProvider(networkId: 0 | 1): ProxyChainRecoveryProvider {
-  const apiKey =
-    networkId === 0
-      ? process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim() ||
-        process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD?.trim()
-      : process.env.CI_BLOCKFROST_MAINNET_API_KEY?.trim() ||
-        process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET?.trim();
-  if (!apiKey) {
-    throw new Error(`Missing Blockfrost API key for proxy chain recovery on network ${networkId}`);
-  }
-  return new BlockfrostProvider(apiKey) as unknown as ProxyChainRecoveryProvider;
+  return {
+    ...getKoiosReader(networkId),
+    assetHistory: unit => assetHistory(networkId, unit),
+    txUtxos: hash => transactionData(koiosBase(networkId)!, hash, false),
+  };
 }
 
 async function runInTransaction<T>(
@@ -206,9 +207,7 @@ async function inspectAssetCandidate(args: {
   let history: AssetHistoryEntry[];
   try {
     history = normalizeAssetHistory(
-      await args.provider.get(
-        `/assets/${encodeURIComponent(args.assetUnit)}/history?order=asc&count=${ASSET_HISTORY_PAGE_SIZE}`,
-      ),
+      await args.provider.assetHistory(args.assetUnit),
     );
   } catch (error) {
     return {
@@ -226,7 +225,7 @@ async function inspectAssetCandidate(args: {
   let txUtxos: TxUtxosResponse;
   try {
     txUtxos = normalizeTxUtxos(
-      await args.provider.get(`/txs/${encodeURIComponent(mintTxHash)}/utxos`),
+      await args.provider.txUtxos(mintTxHash),
     );
   } catch (error) {
     return {
@@ -241,6 +240,7 @@ async function inspectAssetCandidate(args: {
     .map((output) => (typeof output.address === "string" ? output.address : ""))
     .filter(Boolean);
   for (const input of inputs) {
+    if (input.reference || input.collateral) continue;
     const paramUtxo = inputToRef(input);
     if (!paramUtxo) continue;
 

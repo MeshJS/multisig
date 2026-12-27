@@ -1,12 +1,13 @@
 import type { PrismaClient } from "@prisma/client";
-import type { BlockfrostProvider } from "@meshsdk/core";
-
+import type { getProvider } from "@/utils/get-provider";
 import type { AssetMetadataMap } from "@/components/common/token-flow/format";
 import { parseProposalId } from "@/lib/governance";
 import { ballotTitleMap } from "@/lib/governance/proposal-titles";
 import { fetchProposalMetadataWithFallback } from "@/lib/governance/proposalMetadata";
 import type { ProposalDetails } from "@/types/governance";
 import { cachedGetAssetMetadata } from "@/utils/blockchain-cache";
+
+type ChainProvider = ReturnType<typeof getProvider>;
 
 /**
  * Lookups that turn on-chain identifiers into the words a human recognises:
@@ -65,7 +66,7 @@ export type ResolvedAssetMetadata = {
 };
 
 export async function resolveAssetMetadata(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   units: string[],
   network: number,
   opts: { budgetMs?: number } = {},
@@ -100,7 +101,7 @@ export async function resolveAssetMetadata(
 
 /** Bech32 pool id → "[TICKER] Name", mirroring `usePoolNames`. */
 export async function resolvePoolNames(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   poolIds: string[],
   opts: { budgetMs?: number } = {},
 ): Promise<(poolId: string) => string | undefined> {
@@ -130,7 +131,7 @@ export async function resolvePoolNames(
  */
 export async function resolveProposalTitles(
   db: PrismaClient,
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   walletId: string,
   proposalIds: string[],
   opts: { budgetMs?: number } = {},

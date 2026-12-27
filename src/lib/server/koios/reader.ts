@@ -93,10 +93,15 @@ async function toUTxO(
   };
 }
 
-async function addressUTxOs(network: Network, address: string) {
+async function addressUTxOs(network: Network, address: string, order?: "desc") {
   const rows = await koiosRows<unknown>(koiosBase(network)!, {
     endpoint: "address_utxos",
-    query: { order: "tx_hash.asc,tx_index.asc" },
+    query: {
+      order:
+        order === "desc"
+          ? "block_height.desc,tx_hash.asc,tx_index.asc"
+          : "tx_hash.asc,tx_index.asc",
+    },
     body: { _addresses: [address], _extended: true },
     // Risk reviews share and retry a failed address lookup themselves.
     retry: false,
@@ -163,7 +168,11 @@ async function txOutputs(network: Network, hash: string) {
 
 export const readKoios: ReadOperation = async (request) => {
   if (request.operation === "addressUTxOs") {
-    const rows = await addressUTxOs(request.network, request.address);
+    const rows = await addressUTxOs(
+      request.network,
+      request.address,
+      request.order,
+    );
     return request.asset === undefined
       ? rows
       : rows.filter((u) =>

@@ -1,3 +1,4 @@
+import { mockRead, meshOutput } from "../helpers/koiosMocks";
 import { csl } from "@meshsdk/core-csl";
 import { test, expect } from "../fixtures/authFixture";
 import { getWallet, loadContext } from "../helpers/contextLoader";
@@ -20,24 +21,19 @@ test("select existing wallet collateral, keep exposure visible, and reject spent
   await authenticateAs(page, 0);
   await mockWalletUtxos(page);
   let spent = false;
-  await page.route(`**/addresses/${address}/utxos*`, (route) =>
-    route.fulfill({
-      json:
-        spent ||
-        Number(new URL(route.request().url()).searchParams.get("page") ?? 1) > 1
-          ? []
-          : [
-              {
-                address,
-                tx_hash: hash,
-                output_index: 0,
-                amount: [{ unit: "lovelace", quantity: "2000000" }],
-                data_hash: null,
-                inline_datum: null,
-                reference_script_hash: null,
-              },
-            ],
-    }),
+  await mockRead(page, "addressUTxOs", (r) =>
+    r.address !== address
+      ? undefined
+      : spent
+        ? []
+        : [
+            meshOutput({
+              address,
+              tx_hash: hash,
+              output_index: 0,
+              amount: [{ unit: "lovelace", quantity: "2000000" }],
+            }),
+          ],
   );
   await page.goto(`/wallets/${wallet.walletId}/build`);
   await expect(page.getByTestId("tx-builder-canvas")).toBeVisible({

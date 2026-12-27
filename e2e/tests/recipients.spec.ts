@@ -1,3 +1,4 @@
+import { mockRead } from "../helpers/koiosMocks";
 import { expect, test, type Page } from "@playwright/test";
 import { layoutWidths, checkControls } from "../helpers/profileLayout";
 import superjson from "superjson";
@@ -121,25 +122,16 @@ async function setup(page: Page, withContact = true) {
     return route.fulfill({ json });
   });
   await mockChainReads(page);
-  let source = "";
-  await page.route("**/addresses/*/transactions?*", (route) => {
-    source = new URL(route.request().url()).pathname
-      .split("/addresses/")[1]!
-      .split("/")[0]!;
-    return route.fulfill({
-      json: [
-        {
-          tx_hash: historyHash,
-          tx_index: 0,
-          block_height: 100,
-          block_time: 1760000000,
-        },
-      ],
-    });
-  });
-  await page.route("**/txs/" + historyHash + "/utxos", (route) =>
-    route.fulfill({
-      json: {
+  await mockRead(page, "history", ({ address: source }) => [
+    {
+      tx: {
+        tx_hash: historyHash,
+        tx_index: 0,
+        block_height: 100,
+        block_time: 1760000000,
+      },
+      utxos: {
+        hash: historyHash,
         inputs: [
           {
             address: source,
@@ -153,8 +145,8 @@ async function setup(page: Page, withContact = true) {
           },
         ],
       },
-    }),
-  );
+    },
+  ]);
   return { wallet, other, personal };
 }
 

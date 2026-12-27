@@ -73,8 +73,35 @@ export async function currentParameters(network: number): Promise<Snapshot> {
 }
 
 const unsupported = async (): Promise<never> => {
-  throw new Error("Unsupported transaction builder lookup");
+  throw new Error("Unsupported Koios lookup");
 };
+
+const unusedLookups = {
+  fetchAccountInfo: unsupported,
+  fetchAddressTxs: unsupported,
+  fetchAssetAddresses: unsupported,
+  fetchAssetMetadata: unsupported,
+  fetchBlockInfo: unsupported,
+  fetchCollectionAssets: unsupported,
+  fetchTxInfo: unsupported,
+  fetchGovernanceProposal: unsupported,
+  get: unsupported,
+};
+
+// The locked UTXOS SDK reads live UTxOs and historical outputs. Keep enable()
+// synchronous up to the wallet prompt, with no parameter fetch on connect.
+export function utxosFetcher(network: number): IFetcher {
+  return {
+    ...getBrowserKoiosReader(network),
+    ...unusedLookups,
+    async fetchCostModels() {
+      return meshModels(await currentParameters(network));
+    },
+    async fetchProtocolParameters() {
+      return (await currentParameters(network)).protocol;
+    },
+  };
+}
 
 // Keep the builder restricted to its actual Mesh fetcher methods. Wallet
 // discovery and governance use their own services.
@@ -122,15 +149,7 @@ export async function transactionProvider(network: number) {
       checkEpoch(epoch);
       return { ...initial.protocol };
     },
-    fetchAccountInfo: unsupported,
-    fetchAddressTxs: unsupported,
-    fetchAssetAddresses: unsupported,
-    fetchAssetMetadata: unsupported,
-    fetchBlockInfo: unsupported,
-    fetchCollectionAssets: unsupported,
-    fetchTxInfo: unsupported,
-    fetchGovernanceProposal: unsupported,
-    get: unsupported,
+    ...unusedLookups,
   } satisfies IFetcher;
   return {
     fetcher,

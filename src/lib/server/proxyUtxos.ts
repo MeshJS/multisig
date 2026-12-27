@@ -14,7 +14,6 @@ export async function resolveSingleUtxoRefFromChain(args: {
   expectedAddress?: string;
   provider?: UtxoFetcher;
 }): Promise<{ utxo: UTxO } | { error: string; status: number }> {
-  // Same validation as the multi-ref resolver: the hash goes into a Blockfrost URL.
   const normalized = parseUtxoRef(args.ref);
   if (!normalized) {
     return {
@@ -28,10 +27,20 @@ export async function resolveSingleUtxoRefFromChain(args: {
     (await import("@/utils/get-provider")).getProvider(args.network);
   let fetched: UTxO[];
   try {
-    fetched = await provider.fetchUTxOs(
-      normalized.txHash,
-      normalized.outputIndex,
-    );
+    const matches = (utxo: UTxO) =>
+      utxo.input.txHash === normalized.txHash &&
+      utxo.input.outputIndex === normalized.outputIndex;
+    // History can locate the address, but only a live read can prove the
+    // exact output is still available for funding or collateral.
+    const address = args.expectedAddress ??
+      (await provider.fetchUTxOs(normalized.txHash, normalized.outputIndex))
+        .find(matches)?.output.address;
+    fetched = address
+      ? (await provider.fetchAddressUTxOs(address)).filter(matches)
+      : [];
+    if (address && fetched.some(u => u.output.address !== address)) {
+      return { error: "UTxO is not at the expected address", status: 400 };
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
@@ -44,13 +53,6 @@ export async function resolveSingleUtxoRefFromChain(args: {
   if (!utxo) {
     return {
       error: `UTxO not found or already spent: ${normalized.txHash}#${normalized.outputIndex}`,
-      status: 400,
-    };
-  }
-
-  if (args.expectedAddress && utxo.output.address !== args.expectedAddress) {
-    return {
-      error: `UTxO ${normalized.txHash}#${normalized.outputIndex} is not at the expected address`,
       status: 400,
     };
   }

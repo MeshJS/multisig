@@ -15,6 +15,18 @@ export function koiosBase(network: unknown) {
 type Read = {
   endpoint:
     | "address_utxos"
+    | "address_txs"
+    | "tx_by_metalabel"
+    | "tx_cbor"
+    | "script_info"
+    | "account_info"
+    | "account_addresses"
+    | "asset_info"
+    | "asset_addresses"
+    | "asset_history"
+    | "pool_list"
+    | "pool_info"
+    | "pool_metadata"
     | "tx_info"
     | "proposal_list"
     | "drep_votes"
@@ -23,6 +35,7 @@ type Read = {
   query: Record<string, string>;
   body?: Record<string, unknown>;
   retry?: boolean;
+  window?: { offset: number; count: number };
 };
 
 const PAGE_SIZE = 500;
@@ -86,9 +99,10 @@ async function readPage<T>(
   read: Read,
   offset: number,
   deadline: number,
+  limit: number,
 ) {
   const params = new URLSearchParams(read.query);
-  params.set("limit", String(PAGE_SIZE));
+  params.set("limit", String(limit));
   params.set("offset", String(offset));
   const url = `${bases[network]}/${read.endpoint}?${params}`;
   const headers = authHeaders(network);
@@ -112,6 +126,14 @@ async function readPage<T>(
           });
           if (!response.ok) {
             await response.body?.cancel().catch(() => undefined);
+            // Koios reports a missing record as a successful empty list.
+            // A missing endpoint must never turn into an empty wallet.
+            if (
+              response.status === 404 &&
+              !["drep_votes", "proposal_list"].includes(read.endpoint)
+            ) {
+              throw new InvalidResponse();
+            }
             throw new KoiosError(
               response.status,
               undefined,
@@ -159,8 +181,18 @@ export async function koiosRows<T>(base: string, read: Read): Promise<T[]> {
   const result: T[] = [];
   let total: number | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const offset = result.length;
-    const { rows, range } = await readPage<T>(network, read, offset, deadline);
+    const offset = (read.window?.offset ?? 0) + result.length;
+    const limit = read.window
+      ? Math.min(PAGE_SIZE, read.window.count - result.length)
+      : PAGE_SIZE;
+    const { rows, range } = await readPage<T>(
+      network,
+      read,
+      offset,
+      deadline,
+      limit,
+    );
+    if (rows.length > limit) throw new InvalidResponse();
     if (range) {
       const match = /^(?:(\d+)-(\d+)|\*)\/(\d+|\*)$/.exec(range);
       if (!match) throw new InvalidResponse();
@@ -178,12 +210,14 @@ export async function koiosRows<T>(base: string, read: Read): Promise<T[]> {
       }
     }
     result.push(...rows);
+    const end = offset + rows.length;
     if (total !== undefined) {
-      if (result.length === total) return result;
-      if (!rows.length || result.length > total) throw new InvalidResponse();
-    } else if (!rows.length || (!range && rows.length < PAGE_SIZE)) {
+      if (end === total || (!rows.length && offset > total)) return result;
+      if (!rows.length || end > total) throw new InvalidResponse();
+    } else if (!rows.length || (!range && rows.length < limit)) {
       return result;
     }
+    if (result.length === read.window?.count) return result;
   }
   throw new KoiosError(502, "Koios pagination limit reached");
 }

@@ -8,7 +8,7 @@ export interface StakePool {
   active_stake: string;
   live_stake: string;
   blocks_minted: number;
-  live_saturation: number;
+  live_saturation: number | null;
   declared_pledge: string;
   margin_cost: number;
   fixed_cost: string;
@@ -97,7 +97,7 @@ export default function PoolSelector({
                 <div className="flex justify-between gap-2">
                   <span className="shrink-0">Saturation:</span>
                   <span className="text-right">
-                    {(pool.live_saturation * 100).toFixed(2)}%
+                    {pool.live_saturation == null ? "N/A" : (pool.live_saturation * 100).toFixed(2) + "%"}
                   </span>
                 </div>
                 <div className="flex justify-between gap-2">

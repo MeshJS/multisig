@@ -14,6 +14,7 @@
 // only signer 0 ever signs, so proposals stay pending and are deleted in
 // cleanup.
 
+import { mockRead, mockParameters, meshOutput } from "./koiosMocks";
 import type { Page } from "@playwright/test";
 import { loadContext, type CIBootstrapContext } from "./contextLoader";
 import {
@@ -27,7 +28,7 @@ export const FAKE_UTXO_TX_HASH = "3".repeat(64);
  * Serves one fake UTxO for every address the page asks about, echoing the
  * requested address back so the UTxO always matches the address the app
  * queried (throwaway SDK wallets display a stakeable address the spec never
- * derives). Page 2+ returns [] so BlockfrostProvider pagination terminates.
+ * derives).
  *
  * The default 600 ADA covers the DRep registration deposit (500 ADA), the
  * stake registration deposit (2 ADA), and fees for every Phase 3 proposal.
@@ -37,142 +38,88 @@ export async function mockWalletUtxos(
   options: { lovelace?: string } = {},
 ): Promise<void> {
   const lovelace = options.lovelace ?? "600000000";
-  await page.route(/\/addresses\/[^/]+\/utxos/, async (route) => {
-    const url = new URL(route.request().url());
-    const pageNumber = Number(url.searchParams.get("page") ?? "1");
-    const segments = url.pathname.split("/");
-    const address = decodeURIComponent(
-      segments[segments.indexOf("addresses") + 1] ?? "",
-    );
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(
-        pageNumber === 1
-          ? [
-              {
-                address,
-                tx_hash: FAKE_UTXO_TX_HASH,
-                output_index: 0,
-                amount: [{ unit: "lovelace", quantity: lovelace }],
-                data_hash: null,
-                inline_datum: null,
-                reference_script_hash: null,
-              },
-            ]
-          : [],
-      ),
-    });
-  });
+  await mockParameters(page);
+  await mockRead(page, "addressUTxOs", ({ address }) => [
+    meshOutput({
+      address,
+      tx_hash: FAKE_UTXO_TX_HASH,
+      output_index: 0,
+      amount: [{ unit: "lovelace", quantity: lovelace }],
+    }),
+  ]);
+  await mockRead(page, "history", () => []);
 }
 
-/**
- * Mocks the Blockfrost transaction reads the token-flow visualization
- * performs on expansion:
- *   - `/txs/{hash}/utxos` -> one input/output pair echoing the requested
- *     hash, with output 0 at the given address (this also resolves pending
- *     inputs that lack address/amount in their builder body)
- *   - `/txs/{hash}`       -> minimal tx info with zero certificate /
- *     withdrawal / mint counts, so no follow-up detail reads fire
- */
+/** Serve the same input and output to the review and history readers. */
 export async function mockTxFlowReads(
   page: Page,
   address: string,
   options: { lovelace?: string } = {},
 ): Promise<void> {
   const lovelace = options.lovelace ?? "5000000";
-  await page.route(/\/txs\/[0-9a-f]{64}\/utxos/, async (route) => {
-    const hash = /\/txs\/([0-9a-f]{64})\/utxos/.exec(
-      route.request().url(),
-    )?.[1];
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        hash,
-        inputs: [
-          {
-            address,
-            amount: [{ unit: "lovelace", quantity: lovelace }],
-            tx_hash: "0".repeat(64),
-            output_index: 0,
-            data_hash: null,
-            collateral: false,
-            reference: false,
-          },
-        ],
-        outputs: [
-          {
-            address,
-            amount: [{ unit: "lovelace", quantity: lovelace }],
-            output_index: 0,
-            data_hash: null,
-            collateral: false,
-          },
-        ],
-      }),
-    });
+  const amount = [{ unit: "lovelace", quantity: lovelace }];
+  const utxos = (hash: string) => ({
+    hash,
+    inputs: [
+      {
+        address,
+        amount,
+        tx_hash: "0".repeat(64),
+        output_index: 0,
+        data_hash: null,
+        collateral: false,
+        reference: false,
+      },
+    ],
+    outputs: [
+      { address, amount, output_index: 0, data_hash: null, collateral: false },
+    ],
   });
-  await page.route(/\/txs\/[0-9a-f]{64}$/, async (route) => {
-    const hash = /\/txs\/([0-9a-f]{64})$/.exec(route.request().url())?.[1];
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        hash,
-        block_time: 1700000000,
-        fee: "200000",
-        deposit: "0",
-        valid_contract: true,
-        withdrawal_count: 0,
-        delegation_count: 0,
-        stake_cert_count: 0,
-        pool_update_count: 0,
-        pool_retire_count: 0,
-        asset_mint_or_burn_count: 0,
-        redeemer_count: 0,
-      }),
-    });
-  });
+  await mockRead(page, "txOutputs", ({ hash, index }) =>
+    index && index !== 0
+      ? []
+      : [meshOutput({ address, amount, tx_hash: hash, output_index: 0 })],
+  );
+  await mockRead(page, "utxos", ({ hash }) => utxos(hash));
+  await mockRead(page, "transaction", ({ hash }) => ({
+    utxos: utxos(hash),
+    info: {
+      hash,
+      block_height: 100,
+      block_time: 1700000000,
+      fees: "200000",
+      deposit: "0",
+      valid_contract: true,
+      withdrawal_count: 0,
+      delegation_count: 0,
+      stake_cert_count: 0,
+      pool_update_count: 0,
+      pool_retire_count: 0,
+      asset_mint_or_burn_count: 0,
+      redeemer_count: 0,
+    },
+  }));
 }
 
-/**
- * Mocks the Blockfrost `/accounts/{stakeAddress}` read the staking page uses.
- * `active: false` exposes the RegisterAndDelegate action; `active: true`
- * exposes Delegate + Deregister instead.
- */
 export async function mockAccountState(
   page: Page,
   options: { active: boolean; poolId?: string | null; rewards?: string },
 ): Promise<void> {
-  await page.route(/\/accounts\/[^/]+$/, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify({
-        stake_address: "mocked",
-        active: options.active,
-        pool_id: options.poolId ?? null,
-        controlled_amount: "600000000",
-        rewards_sum: options.rewards ?? "0",
-        withdrawals_sum: "0",
-        reserves_sum: "0",
-        treasury_sum: "0",
-        drep_id: null,
-      }),
-    });
-  });
+  await mockRead(page, "account", ({ stake }) => ({
+    stake_address: stake,
+    active: options.active,
+    pool_id: options.poolId ?? null,
+    controlled_amount: "600000000",
+    rewards_sum: options.rewards ?? "0",
+    withdrawals_sum: "0",
+    reserves_sum: "0",
+    treasury_sum: "0",
+    drep_id: null,
+  }));
 }
 
-/** Mocks `/pools/extended` so PoolSelector renders without live Blockfrost. */
 export async function mockPoolList(page: Page): Promise<void> {
-  await page.route(/\/pools\/extended/, async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify([]),
-    });
-  });
+  await mockRead(page, "pools", () => []);
 }
 
 export const MOCK_PROPOSAL_TX_HASH = "4".repeat(64);
@@ -196,7 +143,11 @@ export async function mockGovernanceState(page: Page): Promise<void> {
       await route.fulfill({
         status: 404,
         contentType: "application/json",
-        body: JSON.stringify({ status_code: 404, error: "Not Found", message: "" }),
+        body: JSON.stringify({
+          status_code: 404,
+          error: "Not Found",
+          message: "",
+        }),
       });
       return;
     }
@@ -215,7 +166,8 @@ export async function mockGovernanceState(page: Page): Promise<void> {
           json_metadata: {
             body: {
               title: MOCK_PROPOSAL_TITLE,
-              abstract: "Mock proposal served by the Playwright governance spec.",
+              abstract:
+                "Mock proposal served by the Playwright governance spec.",
               motivation: "",
               rationale: "",
               references: [],
@@ -280,7 +232,11 @@ export async function mockGovernanceState(page: Page): Promise<void> {
 export async function resolveStakePoolHex(
   ctx: CIBootstrapContext,
 ): Promise<string> {
-  const raw = (ctx.stakePoolIdHex ?? process.env.CI_STAKE_POOL_ID_HEX ?? "").trim();
+  const raw = (
+    ctx.stakePoolIdHex ??
+    process.env.CI_STAKE_POOL_ID_HEX ??
+    ""
+  ).trim();
   if (!raw) {
     throw new Error(
       "CI_STAKE_POOL_ID_HEX must be set (env or bootstrap context) for the staking spec",

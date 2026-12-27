@@ -17,14 +17,16 @@ const mkUtxo = (addr: string, txHash = HASH_A, idx = 0): UTxO =>
     output: { address: addr, amount: [{ unit: "lovelace", quantity: "3000000" }] },
   });
 
-/** Records every upstream call; each tx has `outputs` outputs at `address`. */
+/** One live address read must cover all requested references. */
 function recordingProvider(outputs = 3, address = SPEND) {
-  const calls: Array<{ hash: string; index?: number }> = [];
+  const calls: string[] = [];
   const provider: UtxoFetcher = {
-    fetchUTxOs: async (hash, index) => {
-      calls.push({ hash, index });
-      return Array.from({ length: outputs }, (_, i) => mkUtxo(address, hash, i));
+    fetchAddressUTxOs: async (addr) => {
+      calls.push(addr);
+      return [HASH_A, HASH_B].flatMap(hash =>
+        Array.from({ length: outputs }, (_, i) => mkUtxo(address, hash, i)));
     },
+    fetchUTxOs: async () => { throw new Error("Unexpected historical lookup"); },
   };
   return { calls, provider };
 }
@@ -46,7 +48,7 @@ describe("parseUtxoRef", () => {
     });
   });
 
-  it("rejects anything that is not a transaction hash — it becomes a Blockfrost URL path", () => {
+  it("rejects anything that is not a transaction hash", () => {
     for (const txHash of [
       "aa",
       "",
@@ -124,7 +126,7 @@ describe("resolveUtxoRefsFromChain", () => {
     expect(calls).toHaveLength(0);
   });
 
-  it("fetches each transaction once, however many of its outputs are named", async () => {
+  it("checks every ref against one fresh address snapshot", async () => {
     const { provider, calls } = recordingProvider(3);
     const result = await resolve(
       [
@@ -134,7 +136,7 @@ describe("resolveUtxoRefsFromChain", () => {
       ],
       provider,
     );
-    expect(calls.map((c) => c.hash)).toEqual([HASH_A, HASH_B]);
+    expect(calls).toEqual([SPEND]);
     expect("utxos" in result && result.utxos.map((u) => `${u.input.txHash}#${u.input.outputIndex}`)).toEqual([
       `${HASH_A}#2`,
       `${HASH_B}#0`,
@@ -145,7 +147,7 @@ describe("resolveUtxoRefsFromChain", () => {
   it("returns refs in canonical lowercase form to the builder", async () => {
     const { provider, calls } = recordingProvider(1);
     const result = await resolve([{ txHash: HASH_A.toUpperCase(), outputIndex: 0 }], provider);
-    expect(calls[0]!.hash).toBe(HASH_A);
+    expect(calls).toEqual([SPEND]);
     expect("utxos" in result && result.utxos[0]!.input.txHash).toBe(HASH_A);
   });
 
@@ -159,7 +161,8 @@ describe("resolveUtxoRefsFromChain", () => {
 
   it("400s when the provider cannot find the transaction", async () => {
     const result = await resolve([{ txHash: HASH_A, outputIndex: 0 }], {
-      fetchUTxOs: async () => {
+      fetchUTxOs: async () => [],
+      fetchAddressUTxOs: async () => {
         throw new Error("404");
       },
     });

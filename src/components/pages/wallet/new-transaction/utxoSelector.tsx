@@ -9,7 +9,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Checkbox } from "@/components/ui/checkbox";
-import { getProvider } from "@/utils/get-provider";
+import { getBrowserKoiosReader } from "@/lib/koios/client";
 import usePendingTransactions from "@/hooks/usePendingTransactions";
 import { Toggle } from "@/components/ui/toggle";
 import { type UTxO } from "@meshsdk/core";
@@ -81,100 +81,18 @@ export default function UTxOSelector({
   const fetchUtxos = useCallback(async (page: number = currentPage, count: number = pageSize) => {
     if (!appWallet) return;
     const address = sourceAddress ?? appWallet.address;
-    const blockchainProvider = getProvider(network);
+    const blockchainProvider = getBrowserKoiosReader(network, "desc");
 
     try {
       setLoading(true);
       
-      // Only fetch two pages at once if page size exceeds 100 (API limit)
-      const shouldFetchTwoPages = count > 100;
-      const nextPage = page + 1;
-      
-      // Fetch UTxOs (conditionally two pages)
-      const utxoPromises = [
-        blockchainProvider.get(`/addresses/${address}/utxos?page=${page}&count=${Math.min(count, 100)}&order=desc`)
-      ];
-      
-      if (shouldFetchTwoPages) {
-        // For page sizes > 100, we need to split into two requests of 100 each
-        const remainingCount = count - 100;
-        utxoPromises.push(
-          blockchainProvider.get(`/addresses/${address}/utxos?page=${nextPage}&count=${Math.min(remainingCount, 100)}&order=desc`).catch(() => [])
-        );
-      }
-      
-      // Fetch UTxOs
-      const utxoResponses = await Promise.all(utxoPromises);
-      
-      // Process UTxO responses
-      let rawUtxos1: any[] = [];
-      let rawUtxos2: any[] = [];
-      
-      if (Array.isArray(utxoResponses[0])) {
-        rawUtxos1 = utxoResponses[0];
-      } else {
-        rawUtxos1 = utxoResponses[0].data || utxoResponses[0] || [];
-      }
-      
-      if (shouldFetchTwoPages && utxoResponses[1]) {
-        if (Array.isArray(utxoResponses[1])) {
-          rawUtxos2 = utxoResponses[1];
-        } else {
-          rawUtxos2 = utxoResponses[1].data || utxoResponses[1] || [];
-        }
-      }
-      
-      // Combine pages if fetching two
-      const allRawUtxos = shouldFetchTwoPages ? [...rawUtxos1, ...rawUtxos2] : rawUtxos1;
-      
-      // Transform Blockfrost API response to Mesh SDK UTxO format
-      const fetchedUtxos: UTxO[] = allRawUtxos.map((rawUtxo: any) => ({
-        input: {
-          txHash: rawUtxo.tx_hash,
-          outputIndex: rawUtxo.output_index,
-        },
-        output: {
-          address: rawUtxo.address,
-          amount: rawUtxo.amount, // Keep as array format as expected by the UI
-          dataHash: rawUtxo.data_hash,
-          inlineDatum: rawUtxo.inline_datum,
-          referenceScriptHash: rawUtxo.reference_script_hash,
-        },
-      }));
-      
+      // The reader completes every upstream page or rejects the whole read.
+      const all = await blockchainProvider.fetchAddressUTxOs(address);
+      const fetchedUtxos = all.slice((page - 1) * count, page * count);
+      setCurrentPage(page);
       setUtxos(fetchedUtxos);
-      
-      // Calculate pagination based on whether we fetched two pages
-      if (shouldFetchTwoPages) {
-        // Two-page logic: when count > 100, we split into two API requests
-        const displayPage = Math.floor((page - 1) / 2) + 1;
-        const firstPageCount = Math.min(count, 100);
-        const secondPageCount = Math.min(count - 100, 100);
-        
-        if (rawUtxos1.length < firstPageCount) {
-          // First page is incomplete, so we're at the end
-          setTotalUtxos((displayPage - 1) * count + rawUtxos1.length);
-          setTotalPages(displayPage);
-        } else if (rawUtxos2.length < secondPageCount) {
-          // Second page is incomplete, so we're at the end
-          setTotalUtxos((displayPage - 1) * count + rawUtxos1.length + rawUtxos2.length);
-          setTotalPages(displayPage);
-        } else {
-          // Both pages are full, so there might be more
-          setTotalUtxos(displayPage * count);
-          setTotalPages(displayPage + 1);
-        }
-      } else {
-        // Single-page logic: when count <= 100, we use single API request
-        if (rawUtxos1.length < count) {
-          setTotalUtxos((page - 1) * count + rawUtxos1.length);
-          setTotalPages(page);
-        } else {
-          setTotalUtxos(page * count);
-          setTotalPages(page + 1);
-        }
-      }
-      
+      setTotalUtxos(all.length);
+      setTotalPages(Math.max(1, Math.ceil(all.length / count)));
       checkPending(fetchedUtxos);
       setLoaded(true);
       setIsInitialLoad(false);
@@ -197,7 +115,7 @@ export default function UTxOSelector({
     setTotalPages(1);
     setTotalUtxos(0);
     setLoaded(false);
-  }, [appWallet?.id, sourceAddress]);
+  }, [appWallet?.id, sourceAddress, network]);
 
   // Memoize blocked UTxOs computation
   const computedBlockedUtxos = useMemo(() => {
@@ -300,18 +218,7 @@ export default function UTxOSelector({
   // Pagination handlers - memoized
   const handlePageChange = useCallback((newPage: number) => {
     if (newPage >= 1 && newPage <= totalPages && newPage !== currentPage) {
-      setCurrentPage(newPage);
-      
-      // Adjust page number based on whether we're fetching two pages at once
-      if (pageSize > 100) {
-        // For display page 1, we fetch API pages 1&2
-        // For display page 2, we fetch API pages 3&4, etc.
-        const apiPage = (newPage - 1) * 2 + 1;
-        fetchUtxos(apiPage, pageSize);
-      } else {
-        // Single page fetching
-        fetchUtxos(newPage, pageSize);
-      }
+      void fetchUtxos(newPage, pageSize);
     }
   }, [totalPages, currentPage, pageSize, fetchUtxos]);
 
@@ -796,14 +703,14 @@ export default function UTxOSelector({
             <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <span>Showing</span>
               <span className="font-medium text-foreground">
-                {Math.min((currentPage - 1) * pageSize + 1, filteredUtxos.length)}
+                {searchQuery ? 1 : (currentPage - 1) * pageSize + 1}
               </span>
               <span>-</span>
               <span className="font-medium text-foreground">
-                {Math.min(currentPage * pageSize, filteredUtxos.length)}
+                {searchQuery ? filteredUtxos.length : Math.min(currentPage * pageSize, totalUtxos)}
               </span>
               <span>of</span>
-              <span className="font-medium text-foreground">{filteredUtxos.length}</span>
+              <span className="font-medium text-foreground">{searchQuery ? filteredUtxos.length : totalUtxos}</span>
               {searchQuery && (
                 <>
                   <span>•</span>

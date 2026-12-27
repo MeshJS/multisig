@@ -25,13 +25,15 @@ const outputs = z.array(
 );
 
 /** Browser-only reader. Server handlers and scripts use server/koios/reader directly. */
-export function getBrowserKoiosReader(network: number) {
+export function getBrowserKoiosReader(network: number, order?: "desc") {
   return createReader(network, async (request) => {
     const response = await fetch("/api/koios", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       cache: "no-store",
-      body: JSON.stringify(request),
+      body: JSON.stringify(
+        request.operation === "addressUTxOs" ? { ...request, order } : request,
+      ),
     });
     if (!response.ok) throw new KoiosError(response.status);
     const rows = outputs.safeParse(await response.json());

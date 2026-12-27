@@ -1,9 +1,5 @@
-import {
-  resolvePlutusScriptAddress,
-  DEFAULT_V1_COST_MODEL_LIST,
-  DEFAULT_V2_COST_MODEL_LIST,
-  DEFAULT_V3_COST_MODEL_LIST,
-} from "@meshsdk/core";
+import { mockRead, meshOutput } from "../helpers/koiosMocks";
+import { resolvePlutusScriptAddress } from "@meshsdk/core";
 import { csl } from "@meshsdk/core-csl";
 import superjson from "superjson";
 import { test, expect } from "../fixtures/authFixture";
@@ -42,15 +38,12 @@ test("configure and revalidate an explicit Plutus input while incomplete builds 
   let spent = false;
   await authenticateAs(page, 0);
   await mockWalletUtxos(page);
-  await page.route(`**/txs/${hash}/utxos`, (route) =>
-    route.fulfill({ json: { hash, inputs: [], outputs: [output] } }),
+  await mockRead(page, "txOutputs", (r) =>
+    r.hash === hash ? [meshOutput(output)] : undefined,
   );
-  await page.route(`**/addresses/${address}/utxos*`, (route) => {
-    const pageNumber = Number(
-      new URL(route.request().url()).searchParams.get("page") ?? 1,
-    );
-    return route.fulfill({ json: !spent && pageNumber === 1 ? [output] : [] });
-  });
+  await mockRead(page, "addressUTxOs", (r) =>
+    r.address !== address ? undefined : spent ? [] : [meshOutput(output)],
+  );
   await page.goto(`/wallets/${wallet.walletId}/build`);
   await expect(page.getByTestId("tx-builder-canvas")).toBeVisible({
     timeout: 60_000,
@@ -166,76 +159,34 @@ for (const scenario of plutusCases) {
     await mockTxFlowReads(page, wallet.walletAddress, {
       lovelace: "600000000",
     });
-    await page.route(`**/txs/${hash}/utxos`, (route) =>
-      route.fulfill({ json: { hash, inputs: [], outputs: [input] } }),
-    );
     const unavailable = new Set<string>();
     for (const output of [input, collateral]) {
-      await page.route(`**/txs/${output.tx_hash}/utxos`, (route) =>
-        route.fulfill({
-          json: { hash: output.tx_hash, inputs: [], outputs: [output] },
-        }),
+      await mockRead(page, "txOutputs", (r) =>
+        r.hash === output.tx_hash ? [meshOutput(output)] : undefined,
       );
-      await page.route(`**/addresses/${output.address}/utxos*`, (route) =>
-        route.fulfill({
-          json:
-            Number(
-              new URL(route.request().url()).searchParams.get("page") ?? 1,
-            ) === 1 && !unavailable.has(output.tx_hash)
-              ? [output]
-              : [],
-        }),
+      await mockRead(page, "addressUTxOs", (r) =>
+        r.address !== output.address
+          ? undefined
+          : unavailable.has(output.tx_hash)
+            ? []
+            : [meshOutput(output)],
       );
     }
-    await page.route("**/epochs/latest/parameters", (route) =>
-      route.fulfill({
-        json: {
-          coins_per_utxo_word: "4310",
-          collateral_percent: 150,
-          max_collateral_inputs: 3,
-          max_tx_ex_mem: "14000000",
-          max_tx_ex_steps: "10000000000",
-          max_tx_size: 16384,
-          max_val_size: "5000",
-          min_fee_a: 44,
-          min_fee_b: 155381,
-          price_mem: 0.0577,
-          price_step: 0.0000721,
-          key_deposit: "2000000",
-          pool_deposit: "500000000",
-          min_pool_cost: "170000000",
-          epoch: 1,
-          max_block_ex_mem: "62000000",
-          max_block_ex_steps: "20000000000",
-          max_block_header_size: 1100,
-          max_block_size: 90112,
-          decentralisation_param: 0,
-          cost_models_raw: {
-            PlutusV1: DEFAULT_V1_COST_MODEL_LIST,
-            PlutusV2: DEFAULT_V2_COST_MODEL_LIST,
-            PlutusV3: DEFAULT_V3_COST_MODEL_LIST,
-          },
-        },
-      }),
-    );
     const evaluated: string[] = [];
-    await page.route("**/utils/txs/evaluate/utxos", (route) => {
-      const hex = (route.request().postDataJSON() as { cbor: string }).cbor;
-      evaluated.push(hex);
-      const redeemers = csl.Transaction.from_hex(hex)
-        .witness_set()
-        .redeemers()!;
+    await page.route("**/api/koios-transaction", (route) => {
+      const { operation, tx } = route.request().postDataJSON() as {
+        operation: string;
+        tx: string;
+      };
+      if (operation !== "evaluate") return route.fallback();
+      evaluated.push(tx);
+      const redeemers = csl.Transaction.from_hex(tx).witness_set().redeemers()!;
       return route.fulfill({
-        json: {
-          result: {
-            EvaluationResult: Object.fromEntries(
-              Array.from({ length: redeemers.len() }, (_, i) => [
-                `spend:${redeemers.get(i).index().to_str()}`,
-                { memory: 1000, steps: 10000 },
-              ]),
-            ),
-          },
-        },
+        json: Array.from({ length: redeemers.len() }, (_, i) => ({
+          tag: "SPEND",
+          index: Number(redeemers.get(i).index().to_str()),
+          budget: { mem: 1000, steps: 10000 },
+        })),
       });
     });
     await page.goto(`/wallets/${wallet.walletId}/build`);

@@ -1,9 +1,5 @@
-import {
-  MeshTxBuilder,
-  DEFAULT_V1_COST_MODEL_LIST,
-  DEFAULT_V2_COST_MODEL_LIST,
-  DEFAULT_V3_COST_MODEL_LIST,
-} from "@meshsdk/core";
+import { mockRead } from "../helpers/koiosMocks";
+import { MeshTxBuilder } from "@meshsdk/core";
 import { csl } from "@meshsdk/core-csl";
 import superjson from "superjson";
 import { test, expect } from "../fixtures/authFixture";
@@ -82,45 +78,10 @@ for (const entry of [
     await authenticateAs(page, 0);
     await mockWalletUtxos(page);
     await mockTxFlowReads(page, address, { lovelace: "600000000" });
-    await page.route("**/utils/txs/evaluate/utxos", (route) =>
-      route.fulfill({ json: { result: { EvaluationResult: {} } } }),
-    );
-    await page.route("**/epochs/latest/parameters", (route) =>
-      route.fulfill({
-        json: {
-          coins_per_utxo_word: "4310",
-          collateral_percent: 150,
-          max_collateral_inputs: 3,
-          max_tx_ex_mem: "14000000",
-          max_tx_ex_steps: "10000000000",
-          max_tx_size: 16384,
-          max_val_size: "5000",
-          min_fee_a: 44,
-          min_fee_b: 155381,
-          price_mem: 0.0577,
-          price_step: 0.0000721,
-          key_deposit: "2000000",
-          pool_deposit: "500000000",
-          min_pool_cost: "170000000",
-          epoch: 1,
-          max_block_ex_mem: "62000000",
-          max_block_ex_steps: "20000000000",
-          max_block_header_size: 1100,
-          max_block_size: 90112,
-          decentralisation_param: 0,
-          cost_models_raw: {
-            PlutusV1: DEFAULT_V1_COST_MODEL_LIST,
-            PlutusV2: DEFAULT_V2_COST_MODEL_LIST,
-            PlutusV3: DEFAULT_V3_COST_MODEL_LIST,
-          },
-        },
-      }),
-    );
     // Exercise the unavailable -> retry transition in the real picker.
-    await page.route(`**/addresses/${address}/utxos*`, (route) => {
-      if (!spent) return route.fallback();
-      return route.fulfill({ json: [] });
-    });
+    await mockRead(page, "addressUTxOs", (r) =>
+      spent && r.address === address ? [] : undefined,
+    );
     const unsupportedTx = csl.Transaction.from_hex(original);
     const unsupportedInputs = csl.TransactionInputs.new();
     unsupportedInputs.add(

@@ -56,6 +56,7 @@ export const readRequest = z
         operation: z.literal("addressUTxOs"),
         network,
         address: z.string().max(120),
+        order: z.literal("desc").optional(),
         asset: z
           .string()
           .regex(/^(?:lovelace|[\da-f]{56}(?:[\da-f]{2}){0,32})$/i)

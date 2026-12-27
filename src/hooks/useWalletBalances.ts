@@ -91,7 +91,7 @@ export default function useWalletBalances(
     };
   }, []);
 
-  // The address to query Blockfrost with. `buildWallet()` resolves it once and
+  // The address to query. `buildWallet()` resolves it once and
   // caches it on `capabilities`, but `capabilities` is optional on `Wallet` —
   // rows that reach this hook without going through `buildWallet()` (cached
   // records, tests, future call sites) would otherwise crash here. Fall back to
@@ -145,12 +145,9 @@ export default function useWalletBalances(
         const addressNetwork = addressToNetwork(walletAddress);
         const provider = getProvider(addressNetwork);
 
-        // Fetch address info using Blockfrost API
-        // This returns an object with an 'amount' array containing assets
+        // The provider aggregates the assets across all live outputs.
         const addressInfo = await provider.get(`/addresses/${walletAddress}/`);
 
-        // Calculate balance from assets
-        // Blockfrost returns { amount: [{ unit: string, quantity: string }] }
         let balance = 0;
         if (addressInfo && addressInfo.amount && Array.isArray(addressInfo.amount)) {
           const lovelaceAsset = addressInfo.amount.find(
