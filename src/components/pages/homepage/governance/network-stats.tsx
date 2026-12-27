@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import CardUI from "@/components/ui/card-content";
 import { Users, FileText, Coins } from "lucide-react";
-import { getBlockfrostReader as getProvider } from "@/utils/blockfrost-get";
+import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
 import usePublicNetwork from "@/hooks/usePublicNetwork";
 import type { BlockfrostDrepInfo } from "@/types/governance";
 
@@ -54,7 +54,7 @@ export default function GovernanceNetworkStats() {
           const amt = d?.amount ? parseInt(String(d.amount), 10) : 0;
           return acc + (Number.isFinite(amt) ? amt : 0);
         }, 0);
-        const activeCount = dreps.filter((d) => Boolean(d?.active)).length;
+        const activeCount = dreps.filter((d) => Boolean(d?.is_active)).length;
         const proposals = Array.isArray(proposalsPage) ? proposalsPage : [];
 
         if (!cancelled) {

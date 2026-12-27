@@ -521,7 +521,7 @@ export default function ProxyControl() {
 
       // Get DRep ID and status
       const drepId = tempContract.getDrepId();
-      const status = tempContract.getDrepStatus();
+      const status = await tempContract.getDrepStatus();
       
       return { drepId, status };
     } catch (error) {

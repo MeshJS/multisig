@@ -4,13 +4,12 @@ import type {
 } from "@/types/governance";
 import { isBlockfrostNotFound } from "@/utils/blockfrost-not-found";
 
-/** Anything with Blockfrost's raw `get(path)`: the light reader or Mesh's provider. */
 type DrepReader = {
   get: (path: string) => Promise<unknown>;
 };
 
 export type DrepProfile = {
-  /** Null when Blockfrost has no record of this DRep (404). */
+  /** Null when the provider has no record of this DRep (404). */
   details: BlockfrostDrepInfo | null;
   /** Null when the DRep published no metadata, or it could not be read. */
   metadata: BlockfrostDrepMetadata | null;
@@ -23,11 +22,8 @@ export type DrepProfile = {
  * turn doubled the time to first paint of the detail page and, on the list
  * page, held every row's name and avatar back by a second round-trip.
  *
- * Missing metadata is normal — many DReps never publish any — and Blockfrost
- * answers it with a 404, so that case is silent. Any other metadata failure
- * still leaves the record usable and is only warned about. A failure reading
- * the record itself is rethrown (except 404, which is "no such DRep"), because
- * without it the caller has nothing to show.
+ * Metadata is optional. A missing DRep yields a null profile, while any
+ * other failure reading the on-chain record must reach the caller.
  */
 const DREP_ID = /^[A-Za-z0-9_]{1,128}$/;
 

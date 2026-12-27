@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 
 import { getProposalStatus, parseProposalId } from "@/lib/governance";
-import { getGovernanceProvider, providerGet } from "@/lib/governance/provider";
+import { getGovernanceProvider } from "@/lib/governance/provider";
 import { getProviderErrorStatus } from "@/lib/server/providerErrors";
 import { addressToNetwork } from "@/utils/multisigSDK";
 import { getRequiredSignerCount, getSiteUrl } from "./center";
@@ -45,12 +45,7 @@ export type BallotDeadlineFetchers = {
   ) => Promise<ProposalDeadlineDetails | null>;
 };
 
-/**
- * Blockfrost's `expiration` is the ledger's `expiresAfter`: the proposal is
- * votable through the whole of that epoch and is stamped expired at the
- * boundary into `expiration + 1`. So the voting deadline is the end of the
- * `expiration` epoch, derived from the latest epoch's end time.
- */
+/** Compute an epoch boundary from the current network's epoch end. */
 export function computeEpochEndMs(args: {
   latestEpoch: number;
   latestEndTimeSec: number;
@@ -108,22 +103,14 @@ function defaultFetchers(): BallotDeadlineFetchers {
     if (!providers.has(network)) {
       providers.set(network, getGovernanceProvider(network));
     }
-    return providers.get(network) ?? null;
+    return providers.get(network)!;
   };
   return {
     fetchLatestEpoch: (network) =>
-      providerGet<LatestEpoch>({
-        provider: providerFor(network),
-        network,
-        path: "/epochs/latest",
-      }),
+      providerFor(network).get<LatestEpoch>("/epochs/latest"),
     fetchProposal: async (network, txHash, certIndex) => {
       try {
-        return await providerGet<ProposalDeadlineDetails>({
-          provider: providerFor(network),
-          network,
-          path: `/governance/proposals/${txHash}/${certIndex}`,
-        });
+        return await providerFor(network).get<ProposalDeadlineDetails>(`/governance/proposals/${txHash}/${certIndex}`);
       } catch (error) {
         if (getProviderErrorStatus(error) === 404) return null;
         throw error;
@@ -303,14 +290,15 @@ export async function enqueueBallotDeadlineReminders(
       if (status !== "active") continue;
       if (
         typeof details.expiration !== "number" ||
-        details.expiration < latest.epoch
+        details.expiration <= latest.epoch
       ) {
         continue;
       }
       active.push({
         id: proposalId,
         title: titleFor(proposalId, index),
-        expirationEpoch: details.expiration,
+        // The public expiration is the first epoch in which voting is closed.
+        expirationEpoch: details.expiration - 1,
       });
     }
     if (active.length === 0) return null;

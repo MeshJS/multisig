@@ -122,7 +122,11 @@ export type BlockfrostDrepInfo = {
   hex: string;
   amount: string;
   active: boolean;
-  active_epoch: number;
+  /** Registration drives certificate decisions. Koios reports voting activity separately. */
+  is_active?: boolean;
+  drep_status?: "registered" | "not_registered" | "deregistered";
+  expires_epoch_no?: number | null;
+  active_epoch: number | null;
   has_script: boolean;
 };
 

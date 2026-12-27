@@ -1,3 +1,5 @@
+import { getGovernanceReader } from "@/lib/koios/governance";
+import { KoiosError } from "@/lib/koios/contracts";
 import type { NextApiRequest, NextApiResponse } from "next";
 import type { Ballot } from "@prisma/client";
 import { db } from "@/server/db";
@@ -64,7 +66,7 @@ const TX_HASH_RE = /^[0-9a-f]{64}$/i;
 
 /**
  * On-chain existence probe for a governance action. Returns false only on a
- * definitive 404; null when the provider can't answer (missing key, outage,
+ * definitive 404; null when the provider can't answer (outage,
  * rate limit) so callers can fail open — an indexer hiccup shouldn't block
  * advisory drafts.
  */
@@ -73,24 +75,11 @@ async function proposalExistsOnChain(
   txHash: string,
   certIndex: number,
 ): Promise<boolean | null> {
-  const key =
-    network === 0
-      ? process.env.BLOCKFROST_API_KEY_PREPROD || process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD
-      : process.env.BLOCKFROST_API_KEY_MAINNET || process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET;
-  if (!key?.trim()) return null;
-  const base =
-    network === 0
-      ? "https://cardano-preprod.blockfrost.io/api/v0"
-      : "https://cardano-mainnet.blockfrost.io/api/v0";
   try {
-    const res = await fetch(`${base}/governance/proposals/${txHash}/${certIndex}`, {
-      headers: { project_id: key, accept: "application/json" },
-    });
-    if (res.status === 404) return false;
-    if (!res.ok) return null;
+    await getGovernanceReader(network).get(`/governance/proposals/${txHash}/${certIndex}`);
     return true;
-  } catch {
-    return null;
+  } catch (error) {
+    return error instanceof KoiosError && error.status === 404 ? false : null;
   }
 }
 

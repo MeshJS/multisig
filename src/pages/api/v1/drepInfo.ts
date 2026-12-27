@@ -77,7 +77,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     // The same probe the transaction review pipeline runs before it lets a
     // draft vote (`src/lib/governance/drep-status.ts`); a never-registered
-    // DRep (Blockfrost 404) comes back inactive rather than as a failure.
+    // DRep comes back inactive rather than as a failure.
     const status = await fetchDrepStatus(getProvider(network), dRepId);
     return res.status(200).json({ active: status.active, dRepId });
   } catch (e) {

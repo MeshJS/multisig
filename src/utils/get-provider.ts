@@ -9,7 +9,7 @@ import {
   walletRequest,
   type WalletRequest,
 } from "@/lib/koios/wallet";
-import { getBlockfrostReader } from "./blockfrost-get";
+import { getGovernanceReader } from "@/lib/koios/governance";
 
 async function walletRead<T>(input: WalletRequest): Promise<T> {
   const request = walletRequest.parse(input);
@@ -42,6 +42,7 @@ export function walletAmounts(utxos: UTxO[]) {
 
 export function getProvider(id: number) {
   const network = networkId(id);
+  const governance = getGovernanceReader(network);
   const reader =
     typeof window === "undefined"
       ? createReader(network, async (r) =>
@@ -68,7 +69,7 @@ export function getProvider(id: number) {
   // named wallet operations cross the browser boundary.
   async function lookup(path: string): Promise<unknown> {
     if (/^\/(governance|epochs)\//.test(path))
-      return getBlockfrostReader(network).get(path);
+      return governance.get(path);
     const [pathname, search] = path.split("?");
     const args = new URLSearchParams(search);
     const page = Number(args.get("page") ?? 1),

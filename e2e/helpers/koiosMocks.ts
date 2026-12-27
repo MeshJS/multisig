@@ -8,7 +8,9 @@ import {
 import type { ReadRequest } from "../../src/lib/koios/contracts";
 import type { WalletRequest } from "../../src/lib/koios/wallet";
 
-type Read = ReadRequest | WalletRequest;
+import type { GovernanceRequest } from "../../src/lib/koios/governance";
+
+type Read = ReadRequest | WalletRequest | GovernanceRequest;
 
 // Different operations share one URL. Delegate unmatched requests to the
 // next Playwright handler so a spec can override a single address or hash.
@@ -16,13 +18,14 @@ export async function mockRead<K extends Read["operation"]>(
   page: Page,
   operation: K,
   answer: (request: Extract<Read, { operation: K }>) => unknown,
+  status = 200,
 ) {
   await page.route("**/api/koios", async (route) => {
     const request = route.request().postDataJSON() as Read;
     if (request.operation !== operation) return route.fallback();
     const json = await answer(request as Extract<Read, { operation: K }>);
     if (json === undefined) return route.fallback();
-    return route.fulfill({ json });
+    return route.fulfill({ json, status });
   });
 }
 

@@ -23,7 +23,7 @@ export type DRepVotingStatistics = {
   abstain: number;
 };
 
-/** Blockfrost `/governance/dreps/{id}/votes` row (only the fields we read). */
+/** Wallet vote history after mapping Koios rows to the existing fields. */
 export type BlockfrostDRepVote = {
   tx_hash: string;
   cert_index: number;

@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import SectionTitle from "@/components/ui/section-title";
 import Pagination from "@/components/common/overall-layout/pagination";
-import { getBlockfrostReader as getProvider } from "@/utils/blockfrost-get";
+import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
 import { type BlockfrostDrepInfo, type BlockfrostDrepMetadata } from "@/types/governance";
-import { fetchDrepProfile } from "@/lib/governance/drep-profile";
 import Link from "next/link";
 import usePublicNetwork from "@/hooks/usePublicNetwork";
 import DelegateButton from "./id/delegate-slot";
@@ -30,35 +29,13 @@ export default function DrepOverviewPage() {
     // Paging or a network switch starts a new load; responses for the old one
     // must not overwrite it when they arrive late.
     let stale = false;
-    // Set inside the try below: a missing Blockfrost key must end the spinner,
-    // not throw out of the effect.
-    let blockchainProvider: ReturnType<typeof getProvider>;
-
     async function loadDrepList() {
       setLoading(true);
       try {
-        blockchainProvider = getProvider(network);
-        const response = await blockchainProvider.get(
-          `/governance/dreps/?count=${pageSize}&page=${currentPage}&order=${order}`,
-        );
+        const profiles = await getProvider(network).profiles(currentPage, pageSize, order);
         if (stale) return;
-
-        if (Array.isArray(response)) {
-          setDrepList(
-            response.map((drep: BlockfrostDrepInfo) => ({
-              details: { ...drep },
-              metadata: null,
-            })),
-          );
-          // Rows render from the list straight away; each fills in its record
-          // and metadata as they arrive.
-          response.forEach((drep: BlockfrostDrepInfo) =>
-            void fetchDrepDetails(drep.drep_id),
-          );
-          setIsLastPage(response.length < pageSize);
-        } else {
-          console.error("Unexpected API response format:", response);
-        }
+        setDrepList(profiles.flatMap(({ details, metadata }) => details ? [{ details, metadata }] : []));
+        setIsLastPage(profiles.length < pageSize);
       } catch (error) {
         if (!stale) console.error("Error loading DREP list:", error);
       } finally {
@@ -66,27 +43,7 @@ export default function DrepOverviewPage() {
       }
     }
 
-    async function fetchDrepDetails(drepId: string) {
-      try {
-        const { details, metadata } = await fetchDrepProfile(
-          blockchainProvider,
-          drepId,
-        );
-        // No record: keep the list's own entry rather than blank the row.
-        if (stale || !details) return;
-        setDrepList((prevList) =>
-          prevList.map((drep) =>
-            drep.details.drep_id === drepId ? { details, metadata } : drep,
-          ),
-        );
-      } catch (error) {
-        if (!stale) {
-          console.error(`Failed to fetch details for DREP ${drepId}:`, error);
-        }
-      }
-    }
-
-    loadDrepList();
+    void loadDrepList();
     return () => {
       stale = true;
     };
@@ -96,7 +53,7 @@ export default function DrepOverviewPage() {
     let active = 0;
     let totalLovelace = 0;
     for (const { details } of drepList) {
-      if (details?.active) active += 1;
+      if (details?.is_active) active += 1;
       const amt = details?.amount ? parseInt(details.amount, 10) : 0;
       if (Number.isFinite(amt)) totalLovelace += amt;
     }
@@ -110,8 +67,8 @@ export default function DrepOverviewPage() {
 
   const visibleDreps = useMemo(() => {
     if (filter === "all") return drepList;
-    if (filter === "active") return drepList.filter((d) => d.details?.active);
-    return drepList.filter((d) => !d.details?.active);
+    if (filter === "active") return drepList.filter((d) => d.details?.is_active);
+    return drepList.filter((d) => !d.details?.is_active);
   }, [drepList, filter]);
 
   return (
@@ -188,7 +145,7 @@ export default function DrepOverviewPage() {
                   ? metadata.json_metadata.body.givenName["@value"] ||
                     "Unknown Name"
                   : metadata?.json_metadata?.body?.givenName || "Unknown Name";
-              const isActive = details?.active ?? false;
+              const isActive = details?.is_active ?? false;
               const imageUrl =
                 metadata?.json_metadata?.body?.image?.contentUrl || null;
               const adaAmount = details?.amount
@@ -247,8 +204,8 @@ export default function DrepOverviewPage() {
                       className="text-sm text-gray-400"
                     />
                     <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-500">
-                      {details?.active_epoch != null && (
-                        <span>Active since epoch {details.active_epoch}</span>
+                      {details?.expires_epoch_no != null && (
+                        <span>Expires in epoch {details.expires_epoch_no}</span>
                       )}
                       {details?.hex && (
                         <span className="font-mono">hex: {details.hex.slice(0, 16)}…</span>

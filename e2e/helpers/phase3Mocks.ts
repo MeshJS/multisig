@@ -125,102 +125,48 @@ export async function mockPoolList(page: Page): Promise<void> {
 export const MOCK_PROPOSAL_TX_HASH = "4".repeat(64);
 export const MOCK_PROPOSAL_TITLE = "CI Mock Proposal";
 
-/**
- * Mocks the governance reads the governance page performs:
- *   - `/governance/proposals?...`         -> a single mock info action
- *   - `/governance/proposals/{tx}/{idx}`  -> minimal details
- *   - `.../metadata`                      -> metadata carrying MOCK_PROPOSAL_TITLE
- *   - `/governance/dreps/...`             -> 404, i.e. the wallet DRep is not
- *                                            registered (Register enabled,
- *                                            Update/Retire disabled)
- */
+/** One info action and an unregistered wallet DRep. */
 export async function mockGovernanceState(page: Page): Promise<void> {
-  await page.route(/\/governance\/(proposals|dreps)/, async (route) => {
-    const url = new URL(route.request().url());
-    const path = url.pathname;
-
-    if (path.includes("/governance/dreps")) {
-      await route.fulfill({
-        status: 404,
-        contentType: "application/json",
-        body: JSON.stringify({
-          status_code: 404,
-          error: "Not Found",
-          message: "",
-        }),
-      });
-      return;
-    }
-
-    if (path.endsWith("/metadata")) {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          tx_hash: MOCK_PROPOSAL_TX_HASH,
-          cert_index: 0,
-          governance_type: "info_action",
-          hash: "0".repeat(64),
-          url: "https://example.com/ci-mock-proposal.jsonld",
-          bytes: "",
-          json_metadata: {
-            body: {
-              title: MOCK_PROPOSAL_TITLE,
-              abstract:
-                "Mock proposal served by the Playwright governance spec.",
-              motivation: "",
-              rationale: "",
-              references: [],
-            },
-            authors: [],
-          },
-        }),
-      });
-      return;
-    }
-
-    // Details for a single proposal: /governance/proposals/{tx_hash}/{cert_index}
-    if (/\/governance\/proposals\/[^/]+\/\d+$/.test(path)) {
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          tx_hash: MOCK_PROPOSAL_TX_HASH,
-          cert_index: 0,
-          governance_type: "info_action",
-          governance_description: { tag: "InfoAction" },
-          deposit: "100000000",
-          return_address: "stake_test1mocked",
-          expiration: 999,
-          id: `gov_action1${"q".repeat(50)}`,
-        }),
-      });
-      return;
-    }
-
-    // Proposal list: page 1 has the mock proposal, later pages are empty.
-    const pageNumber = Number(url.searchParams.get("page") ?? "1");
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(
-        pageNumber === 1
-          ? [
-              {
-                tx_hash: MOCK_PROPOSAL_TX_HASH,
-                cert_index: 0,
-                governance_type: "info_action",
-                ratified_epoch: null,
-                enacted_epoch: null,
-                dropped_epoch: null,
-                expired_epoch: null,
-                expiration: 999,
-              },
-            ]
-          : [],
-      ),
-    });
-  });
+  const ref = {
+    tx_hash: MOCK_PROPOSAL_TX_HASH,
+    cert_index: 0,
+    governance_type: "info_action",
+  };
+  const proposal = {
+    ...ref,
+    id: `gov_action1${"q".repeat(50)}`,
+    governance_description: { tag: "InfoAction" },
+    deposit: "100000000",
+    return_address: "stake_test1mocked",
+    expiration: 999,
+    ratified_epoch: null,
+    enacted_epoch: null,
+    dropped_epoch: null,
+    expired_epoch: null,
+    metadata: {
+      ...ref,
+      hash: "0".repeat(64),
+      url: "https://example.com/ci-mock-proposal.jsonld",
+      bytes: "",
+      json_metadata: {
+        body: {
+          title: MOCK_PROPOSAL_TITLE,
+          abstract: "Mock proposal served by the Playwright governance spec.",
+          motivation: "",
+          rationale: "",
+          references: [],
+        },
+        authors: [],
+      },
+    },
+  };
+  await mockRead(page, "drep", () => ({ error: "Not found" }), 404);
+  await mockRead(page, "drepMetadata", () => null);
+  await mockRead(page, "drepVotes", () => []);
+  await mockRead(page, "proposals", ({ page }) =>
+    page === 1 ? [proposal] : [],
+  );
+  await mockRead(page, "proposal", () => proposal);
 }
 
 /**

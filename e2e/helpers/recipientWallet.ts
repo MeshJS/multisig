@@ -18,6 +18,7 @@ export async function mockChainReads(page: Page) {
   await mockParameters(page);
   await mockRead(page, "addressUTxOs", () => []);
   await mockRead(page, "history", () => []);
+  await mockRead(page, "drep", () => ({ error: "Not found" }), 404);
 }
 
 export async function setupWallet(page: Page) {

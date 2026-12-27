@@ -194,7 +194,7 @@ export default function WalletDataLoaderWrapper({
     } catch (err: any) {
       // DRep not found (404) is expected if DRep hasn't been registered yet
       // This is normal behavior - the DRep ID exists but isn't registered on-chain
-      const is404 = err?.response?.status === 404 || err?.data?.status_code === 404;
+      const is404 = err?.status === 404 || err?.response?.status === 404 || err?.data?.status_code === 404;
       if (!is404) {
         console.error(`Error fetching DRep info:`, err);
       }

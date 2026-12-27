@@ -29,6 +29,13 @@ type Read = {
     | "pool_metadata"
     | "tx_info"
     | "proposal_list"
+    | "proposal_votes"
+    | "drep_list"
+    | "drep_info"
+    | "drep_metadata"
+    | "drep_delegators"
+    | "drep_updates"
+    | "epoch_info"
     | "drep_votes"
     | "tip"
     | "epoch_params";
@@ -130,7 +137,7 @@ async function readPage<T>(
             // A missing endpoint must never turn into an empty wallet.
             if (
               response.status === 404 &&
-              !["drep_votes", "proposal_list"].includes(read.endpoint)
+              read.endpoint !== "drep_votes"
             ) {
               throw new InvalidResponse();
             }

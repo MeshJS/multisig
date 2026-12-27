@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import SectionTitle from "@/components/ui/section-title";
-import { getBlockfrostReader as getProvider } from "@/utils/blockfrost-get";
+import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
 import { type BlockfrostDrepInfo, type BlockfrostDrepMetadata } from "@/types/governance";
 import { fetchDrepProfile } from "@/lib/governance/drep-profile";
 import Metadata from "./metadata";
@@ -32,8 +32,6 @@ export default function DrepDetailPage() {
     // slower, older response could land last and show the wrong network's data.
     let stale = false;
     setLoading(true);
-    // Inside the chain, so a missing Blockfrost key ends in "unavailable"
-    // rather than throwing out of the effect and crashing the page.
     Promise.resolve()
       .then(() => fetchDrepProfile(getProvider(network), id))
       .then(({ details, metadata }) => {
@@ -70,7 +68,7 @@ export default function DrepDetailPage() {
   }
 
   // Extract Data with JSON-LD Parsing
-  const { drep_id, amount, active, has_script } = drepInfo;
+  const { drep_id, amount, is_active, has_script } = drepInfo;
   const givenName = extractJsonLdValue(
     drepMetadata?.json_metadata?.body?.givenName,
     "Unknown Name",
@@ -127,7 +125,7 @@ export default function DrepDetailPage() {
           <div className="flex flex-col space-y-2 min-w-0">
             {/* Name, Status, and Indicators */}
             <div className="flex flex-wrap items-center space-x-2">
-              <ActiveIndicator isActive={active} />
+              <ActiveIndicator isActive={!!is_active} />
               <span className="text-lg font-semibold text-foreground">{givenName}</span>
               {has_script && <ScriptIndicator hasScript={has_script} />}
             </div>

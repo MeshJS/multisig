@@ -227,7 +227,7 @@ describe("governanceActiveProposals API", () => {
     });
   });
 
-  it("returns an empty proposal list when Blockfrost has no governance proposals", async () => {
+  it("returns an empty proposal list when Koios has no governance proposals", async () => {
     providerGetMock.mockImplementation(async (path) => {
       if (path.startsWith("/governance/proposals?")) {
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
@@ -320,145 +320,60 @@ describe("governanceActiveProposals API", () => {
     expect(payload.activeCount).toBe(1);
   });
 
-  it("falls back to direct Blockfrost REST when provider list fetch fails without a status", async () => {
-    providerGetMock.mockImplementation(async (path) => {
-      if (path.startsWith("/governance/proposals?")) {
-        throw new Error("Internal Server Error");
-      }
-      if (path === "/governance/proposals/tx-active/0") {
-        return {
-          ratified_epoch: null,
-          enacted_epoch: null,
-          dropped_epoch: null,
-          expired_epoch: null,
-          expiration: 999,
-          deposit: "1000000",
-          return_address: "addr_test1...",
-        };
-      }
-      if (path === "/governance/proposals/tx-active/0/metadata") {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        throw { status: 404 };
-      }
-      return null;
+  it.each(["0", "1"])("maps a Koios page for a bot on network %s", async (network) => {
+    const { getGovernanceReader } = await import("@/lib/koios/governance");
+    getProviderMock.mockReturnValueOnce(getGovernanceReader(Number(network)));
+    const fetch = jest.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      expect(url.hostname).toBe(network === "0" ? "preprod.koios.rest" : "api.koios.rest");
+      if (url.pathname.endsWith("/tip")) return Response.json([{ epoch_no: 842 }]);
+      if (url.pathname.endsWith("/epoch_info")) return Response.json([{ epoch_no: 842, end_time: 123456 }]);
+      expect(url.searchParams.get("offset")).toBe("2");
+      return Response.json([{
+        proposal_tx_hash: "ab".repeat(32), proposal_index: 1, proposal_type: "ParameterChange",
+        proposal_id: "gov_action1example", proposed_epoch: 812, expiration: 843, expired_epoch: null,
+        ratified_epoch: null, enacted_epoch: null, dropped_epoch: null, deposit: "7", return_address: "stake_test",
+        param_proposal: { min_pool_cost: "123" }, meta_json: { body: { title: "Budget", abstract: "Example" } },
+      }]);
     });
-    const originalKey = process.env.BLOCKFROST_API_KEY_PREPROD;
-    process.env.BLOCKFROST_API_KEY_PREPROD = "preprod-key";
-    const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify([
-          {
-            tx_hash: "tx-active",
-            cert_index: 0,
-            governance_type: "info_action",
-            enacted_epoch: null,
-            dropped_epoch: null,
-            expired_epoch: null,
-            ratified_epoch: null,
-          },
-        ]),
-        { status: 200 },
-      ),
-    );
-
     try {
-      const req = {
-        method: "GET",
-        headers: { authorization: "Bearer token" },
-        query: { network: "0", count: "20", page: "1", order: "desc", details: "false" },
-      } as unknown as NextApiRequest;
       const res = createMockResponse();
-
-      await handler(req, res);
-
-      expect(fetchSpy).toHaveBeenCalledWith(
-        "https://cardano-preprod.blockfrost.io/api/v0/governance/proposals?count=20&page=1&order=desc",
-        expect.objectContaining({
-          headers: expect.objectContaining({ project_id: "preprod-key" }),
-        }),
-      );
-      expect(res.status).toHaveBeenCalledWith(200);
-      const payload = (res.json as unknown as jest.Mock).mock.calls[0]?.[0] as any;
-      expect(payload.proposals).toHaveLength(1);
-      expect(payload.activeCount).toBe(1);
+      await handler({
+        method: "GET", headers: { authorization: "Bearer token" },
+        query: { network, page: "2", count: "2", details: "true" },
+      } as unknown as NextApiRequest, res);
+      expect(res.statusCode).toBe(200);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+        currentEpoch: 842, sourceCount: 1, activeCount: 1, proposals: [expect.objectContaining({
+          proposalId: "ab".repeat(32) + "#1", title: "Budget", governanceType: "parameter_change",
+          details: expect.objectContaining({ expiration: 843, proposedEpoch: 812, parameters: { min_pool_cost: "123" } }),
+        })],
+      }));
+      expect(fetch).toHaveBeenCalledTimes(3);
     } finally {
-      if (originalKey === undefined) {
-        delete process.env.BLOCKFROST_API_KEY_PREPROD;
-      } else {
-        process.env.BLOCKFROST_API_KEY_PREPROD = originalKey;
-      }
-      fetchSpy.mockRestore();
+      fetch.mockRestore();
     }
   });
 
-  it("falls back to direct Blockfrost REST when provider construction fails", async () => {
-    getProviderMock.mockImplementation(() => {
-      throw new TypeError("Cannot read properties of undefined (reading 'slice')");
-    });
-    const originalKey = process.env.BLOCKFROST_API_KEY_PREPROD;
-    process.env.BLOCKFROST_API_KEY_PREPROD = "preprod-key";
-    const fetchSpy = jest.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- Inspect the exact string coercion of the fetch argument supplied by this test.
-      const urlString = String(url);
-      if (urlString.includes("/governance/proposals?")) {
-        return new Response(
-          JSON.stringify([
-            {
-              tx_hash: "tx-active",
-              cert_index: 0,
-              governance_type: "info_action",
-              enacted_epoch: null,
-              dropped_epoch: null,
-              expired_epoch: null,
-              ratified_epoch: null,
-            },
-          ]),
-          { status: 200 },
-        );
-      }
-      if (urlString.includes("/governance/proposals/tx-active/0/metadata")) {
-        return new Response(JSON.stringify({ error: "Not Found", status_code: 404 }), {
-          status: 404,
-        });
-      }
-      if (urlString.includes("/governance/proposals/tx-active/0")) {
-        return new Response(
-          JSON.stringify({
-            ratified_epoch: null,
-            enacted_epoch: null,
-            dropped_epoch: null,
-            expired_epoch: null,
-            expiration: 999,
-            deposit: "1000000",
-            return_address: "addr_test1...",
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(JSON.stringify({ error: "Unexpected path" }), { status: 500 });
-    });
-
+  it.each(["construction", "read"])("does not retry a failed provider %s against another backend", async (stage) => {
+    if (stage === "construction") {
+      getProviderMock.mockImplementationOnce(() => { throw new Error("Unavailable"); });
+    } else {
+      providerGetMock.mockRejectedValue(new Error("Unavailable"));
+    }
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected fallback"));
+    const log = jest.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const req = {
-        method: "GET",
-        headers: { authorization: "Bearer token" },
-        query: { network: "0", count: "20", page: "1", order: "desc", details: "false" },
+        method: "GET", headers: { authorization: "Bearer token" }, query: { network: "0" },
       } as unknown as NextApiRequest;
       const res = createMockResponse();
-
       await handler(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(200);
-      const payload = (res.json as unknown as jest.Mock).mock.calls[0]?.[0] as any;
-      expect(payload.proposals).toHaveLength(1);
-      expect(payload.activeCount).toBe(1);
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
-      if (originalKey === undefined) {
-        delete process.env.BLOCKFROST_API_KEY_PREPROD;
-      } else {
-        process.env.BLOCKFROST_API_KEY_PREPROD = originalKey;
-      }
       fetchSpy.mockRestore();
+      log.mockRestore();
     }
   });
 
@@ -531,7 +446,7 @@ describe("governanceActiveProposals API", () => {
   });
 
   describe("request scheduling", () => {
-    // Each Blockfrost path answers through a promise the test settles by hand,
+    // Each Koios path answers through a promise the test settles by hand,
     // so a test can observe which requests are already out while others hang.
     type Deferred = {
       promise: Promise<unknown>;

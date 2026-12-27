@@ -141,7 +141,16 @@ beforeAll(async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  global.fetch = jest.fn(async () => ({ ok: true, status: 200 })) as never;
+  global.fetch = jest.fn(async (url: RequestInfo | URL) => {
+    const params = new URL(url instanceof Request ? url.url : url).searchParams;
+    return Response.json([{
+      proposal_id: "gov_action1example", proposal_type: "InfoAction",
+      proposal_tx_hash: params.get("proposal_tx_hash")?.slice(3),
+      proposal_index: Number(params.get("proposal_index")?.slice(3)),
+      proposed_epoch: 599, expiration: 601, ratified_epoch: null, enacted_epoch: null,
+      expired_epoch: null, dropped_epoch: null, deposit: "1", return_address: "stake_test",
+    }]);
+  });
   applyRateLimitMock.mockReturnValue(true);
   applyBotRateLimitMock.mockReturnValue(true);
   applyAddressRateLimitMock.mockReturnValue(true);
@@ -259,7 +268,7 @@ describe("botBallotsUpsert API", () => {
   });
 
   it("rejects proposalIds that do not exist on-chain, listing them", async () => {
-    global.fetch = jest.fn(async () => ({ ok: false, status: 404 })) as never;
+    global.fetch = jest.fn(async () => Response.json([]));
     const req = {
       method: "POST",
       headers: { authorization: "Bearer token" },

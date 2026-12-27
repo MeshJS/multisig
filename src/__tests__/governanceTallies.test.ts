@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
 /**
  * The governance router's proposal tallies. Both procedures are public, and
- * refreshProposalTally turns its input into a Blockfrost request made with the
+ * refreshProposalTally turns its input into a Koios request made with the
  * server key plus a ProposalTally upsert — so the input shape is the only
  * thing standing between an anonymous caller and both of those.
  */
@@ -10,17 +10,16 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type AnyAsyncMock = jest.Mock<(...args: any[]) => any>;
 
-const providerGet = jest.fn() as AnyAsyncMock;
-const getProvider = jest.fn(() => ({ get: providerGet }));
+const proposalVotes = jest.fn() as AnyAsyncMock;
 const tallyFindMany = jest.fn() as AnyAsyncMock;
 const tallyFindUnique = jest.fn() as AnyAsyncMock;
 const tallyUpsert = jest.fn() as AnyAsyncMock;
 
 // ESM-mode mocking: the router pulls superjson (ESM-only), so this suite is
 // registered in ESM_TESTS and mocks with unstable_mockModule.
-jest.unstable_mockModule("@/utils/get-provider", () => ({
+jest.unstable_mockModule("@/lib/server/koios/votes", () => ({
   __esModule: true,
-  getProvider,
+  proposalVotes,
 }));
 
 const TX = "a".repeat(64);
@@ -56,18 +55,17 @@ beforeEach(async () => {
 
 describe("refreshProposalTally", () => {
   it("counts the latest vote per voter for a well-formed proposal id", async () => {
-    providerGet.mockResolvedValueOnce([
-      { voter: "drep1a", vote: "yes" },
-      { voter: "drep1b", vote: "no" },
-      { voter: "drep1a", vote: "abstain" },
+    proposalVotes.mockResolvedValueOnce([
+      { voter_role: "DRep", voter_id: "a", vote: "Yes" },
+      { voter_role: "DRep", voter_id: "b", vote: "No" },
+      { voter_role: "DRep", voter_id: "a", vote: "Abstain" },
+      { voter_role: "SPO", voter_id: "a", vote: "Yes" },
     ]);
 
     const out = await caller.refreshProposalTally({ network: 0, proposalId: ID });
 
-    expect(providerGet).toHaveBeenCalledWith(
-      `/governance/proposals/${TX}/0/votes?count=100&page=1&order=asc`,
-    );
-    expect(out).toMatchObject({ proposalId: ID, yes: 0, no: 1, abstain: 1, total: 2 });
+    expect(proposalVotes).toHaveBeenCalledWith(0, TX, 0);
+    expect(out).toMatchObject({ proposalId: ID, yes: 1, no: 1, abstain: 1, total: 3 });
   });
 
   it.each([
@@ -77,7 +75,7 @@ describe("refreshProposalTally", () => {
     ["a missing cert index", TX],
     ["a non-numeric cert index", `${TX}#x`],
     ["an absurd cert index", `${TX}#123456`],
-    // Aliases of a real id: Blockfrost resolves them to the same proposal, so
+    // Aliases of a real id: Koios resolves them to the same proposal, so
     // accepting them would let one proposal fan out into many cached rows.
     ["an upper-case tx hash", `${"A".repeat(64)}#0`],
     ["a mixed-case tx hash", `${"aB".repeat(32)}#0`],
@@ -85,12 +83,12 @@ describe("refreshProposalTally", () => {
     ["a padded non-zero cert index", `${TX}#007`],
     ["an extra segment", `${ID}#1`],
     ["a very long string", `${TX}#0${"a".repeat(10_000)}`],
-  ])("rejects %s without calling Blockfrost or writing a row", async (_label, proposalId) => {
+  ])("rejects %s without calling Koios or writing a row", async (_label, proposalId) => {
     await expect(
       caller.refreshProposalTally({ network: 0, proposalId }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
-    expect(getProvider).not.toHaveBeenCalled();
+    expect(proposalVotes).not.toHaveBeenCalled();
     expect(tallyFindUnique).not.toHaveBeenCalled();
     expect(tallyUpsert).not.toHaveBeenCalled();
   });
@@ -102,7 +100,7 @@ describe("refreshProposalTally", () => {
     expect(tallyUpsert).not.toHaveBeenCalled();
   });
 
-  it("still serves a fresh cached row without calling Blockfrost", async () => {
+  it("still serves a fresh cached row without calling Koios", async () => {
     tallyFindUnique.mockResolvedValueOnce({
       proposalId: ID, yes: 3, no: 0, abstain: 0, total: 3, capped: false,
       updatedAt: new Date(),
@@ -111,7 +109,7 @@ describe("refreshProposalTally", () => {
     const out = await caller.refreshProposalTally({ network: 1, proposalId: ID });
 
     expect(out).toMatchObject({ yes: 3, total: 3 });
-    expect(providerGet).not.toHaveBeenCalled();
+    expect(proposalVotes).not.toHaveBeenCalled();
   });
 });
 

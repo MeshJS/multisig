@@ -1,6 +1,6 @@
 # Migrate Mesh Multisig from Blockfrost to Koios
 
-Proposed 27 December 2026. Reviewed against [preprod at ff19cd4b](https://github.com/MeshJS/multisig/commit/ff19cd4b84cf6982af98dc58a297ca8420f32617) after [PR #492](https://github.com/MeshJS/multisig/pull/492) added parallel transaction risk lookups. Phases 1–3 route transaction building, evaluation, app-managed submission, wallet reads, staking and multisig discovery through Koios. Governance, scheduled jobs and test infrastructure still have Blockfrost dependencies.
+Proposed 27 December 2026. Reviewed against [preprod at ff19cd4b](https://github.com/MeshJS/multisig/commit/ff19cd4b84cf6982af98dc58a297ca8420f32617) after [PR #492](https://github.com/MeshJS/multisig/pull/492) added parallel transaction risk lookups. Phases 1–4 route transaction building, evaluation, app-managed submission, wallet reads, staking, multisig discovery, governance and ballot deadline checks through Koios. Test infrastructure, configuration and legacy cleanup remain in Phases 5–6.
 
 **Target Preprod by 29 December and Mainnet by 15 January.** [Blockfrost's shutdown notice](https://blog.blockfrost.io/blockfrost-is-shutting-down/) gives 30 December 2026 for Preprod and IPFS and 31 January 2027 for Mainnet. It gives no cutoff hour. [Demeter's instructions](https://demeter.run/docs/blockfrost) cover its own compatible service. Koios has different operations, request bodies and responses.
 
@@ -21,7 +21,7 @@ Work on one migration branch based on `preprod`. Each phase should leave the bra
 | [x] | 1. Transport and baseline | `feat(koios): add shared transport and chain data contracts` |
 | [x] | 2. Transaction building, evaluation and submission | `feat(koios): support transaction building, evaluation and submission` |
 | [x] | 3. Wallet and discovery | `feat(koios): migrate wallet data, staking and multisig discovery` |
-| [ ] | 4. Governance | `feat(koios): migrate governance queries and deadline jobs` |
+| [x] | 4. Governance | `feat(koios): migrate governance queries and deadline jobs` |
 | [ ] | 5. CI and configuration | `test(koios): migrate browser tests, CI and runtime configuration` |
 | [ ] | 6. Cleanup and verification | `chore(koios): remove Blockfrost integration and update runbooks` |
 
@@ -44,7 +44,7 @@ Use separate read-only comparisons against the previous release or saved fixture
 ## Findings and proof still needed
 
 - [get-provider.ts](../src/utils/get-provider.ts) uses the project adapter for wallet reads. Both Mesh Koios implementations inspected in the lockfile throw on `fetchCostModels()` and return an empty array on address lookup failures. Keep the adapter's explicit errors and complete pagination.
-- [completeTxWithFreshCostModels.ts](../src/lib/completeTxWithFreshCostModels.ts) uses the same snapshot as Mesh to recompute the script-data hash. UTXOS now uses the validated Koios operations. Remaining legacy reads include public governance pages, the governance fallback, v1 handlers and test tooling.
+- [completeTxWithFreshCostModels.ts](../src/lib/completeTxWithFreshCostModels.ts) uses the same snapshot as Mesh to recompute the script-data hash. UTXOS and governance now use validated Koios operations. The app no longer calls the legacy reader or proxy. Remove the still-addressable proxy and unused helpers in Phase 6.
 - [Koios governance helpers](../src/lib/governance/koios.ts), [drepVotes](../src/pages/api/governance/drepVotes.ts) and [txGovernance](../src/pages/api/governance/txGovernance.ts) now use the [shared transport](../src/lib/server/koios/transport.ts). Phase 1 replaced the silent 4,000-row cutoff with range checks and an explicit error if a read cannot finish within 20 pages.
 - Pinning uses `src/pages/api/pinata-storage/` and reads use [gateway fallback](../src/lib/ipfs.ts). No direct Blockfrost IPFS client was found. Check deployed gateway overrides, external jobs, pins and webhooks before Dec 30. Repin any Blockfrost-only content independently and verify existing CIDs, avatars and rationale anchors.
 
@@ -172,6 +172,21 @@ Verification used an isolated install from the lockfile. TypeScript and the prod
 - Move the remaining public readers off `blockfrost-get.ts`. Remove the temporary `/governance/` and `/epochs/` delegation in `getProvider(network)` and audit remaining raw `.get(path)` calls.
 
 **Phase 4 checkpoint.** Verify proposal status, latest-vote tallies, DRep profiles, ballot deadlines and bot responses on both networks. Dry-run scheduled jobs. Confirm the app makes no Blockfrost requests, including on upstream failure.
+
+### Phase 4 evidence, 27 December 2026
+
+The [governance reader](../src/lib/koios/governance.ts) translates existing lookups to validated operations. A proposal page supplies its own details and anchors. The [server adapter](../src/lib/server/koios/governance.ts) batches DRep profiles and preserves the registration meaning of v1 `active`. The explorer uses Koios activity and expiry separately. Read-only checks covered proposal pagination, DRep metadata, updates, delegators and voting history on Preprod and Mainnet. Both networks returned registered but inactive DReps.
+
+On each network the sampled action's public `expiration` matched `expired_epoch`. The reminder calculation matched Koios `epoch_info.end_time` for the preceding epoch. Tallies count one vote per voter role and ID, without weighting by voting power.
+
+| Network and action | Expiration | Last votable epoch | End time (Unix seconds) | Yes / No / Abstain |
+| --- | ---: | ---: | ---: | ---: |
+| Preprod `e63960c0253b73e60648f884e9ee8536666c8af90e49bae6857d5753ce90e199#0` | 334 | 333 | 1798329600 | 0 / 1 / 2 |
+| Mainnet `6b40978780eb15f44786329b39c947f5ff37162464ec4947dcffb55d9139adc7#0` | 675 | 674 | 1797803091 | 124 / 15 / 10 |
+
+The [adapter tests](../src/__tests__/koiosGovernance.test.ts) cover credential conversion, missing metadata, terminal epochs, pagination and same-block vote ordering. Bot handler tests used mocked responses for both networks and checked failures without a Blockfrost retry. The [reminder dry run](../src/__tests__/ballotDeadlines.test.ts) used mocked Koios responses and an in-memory outbox. Two scans reused each signer's key. No emails or transactions were sent.
+
+An isolated lockfile install passed TypeScript, the production build and the bundle budget. Jest passed 3,128 tests and skipped two opt-in database tests. The build used placeholders for the legacy public keys still required until Phase 5. Live authenticated bot and browser workflows remain for Phase 5.
 
 ## Phase 5 — CI, browser tests and configuration
 

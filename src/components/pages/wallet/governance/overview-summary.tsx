@@ -110,7 +110,7 @@ export default function GovernanceOverviewSummary({ appWallet }: { appWallet: Wa
     return { total, totalProposals, voted, lastUpdated };
   }, [ballots]);
 
-  const drepStatus = drepInfo?.active ? "Active" : drepInfo ? "Inactive" : "—";
+  const drepStatus = (drepInfo?.is_active ?? drepInfo?.active) ? "Active" : drepInfo ? "Inactive" : "—";
   const votingPowerAda = lovelaceToAda(drepInfo?.amount ?? null);
 
   const activeProposals = statusCounts.active;
