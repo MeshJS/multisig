@@ -1,9 +1,10 @@
 import { describe, expect, it, jest } from "@jest/globals";
+import { KoiosError } from "@/lib/koios/contracts";
 import {
-  BlockfrostThrottleOpenError,
-  createBlockfrostThrottle,
-  isRetryableBlockfrostError,
-} from "@/utils/blockfrost-throttle";
+  ChainThrottleOpenError,
+  createChainThrottle,
+  isRetryableChainError,
+} from "@/utils/chain-throttle";
 import { mapWithConcurrency } from "@/utils/concurrency";
 
 /** Virtual clock: sleep advances time instead of waiting. */
@@ -17,25 +18,25 @@ function fakeClock() {
   };
 }
 
-const RATE_LIMITED = JSON.stringify({ data: {}, headers: {}, status: 429 });
-const CORS_BLOCKED = JSON.stringify({ code: "ERR_NETWORK", message: "Network Error" });
-const NOT_FOUND = JSON.stringify({ data: {}, headers: {}, status: 404 });
+const RATE_LIMITED = new KoiosError(429);
+const NETWORK_FAILURE = new TypeError("NetworkError");
+const NOT_FOUND = new KoiosError(404);
 
-describe("isRetryableBlockfrostError", () => {
+describe("isRetryableChainError", () => {
   it("treats 429 and status-less network failures as rate limiting", () => {
-    expect(isRetryableBlockfrostError(RATE_LIMITED)).toBe(true);
-    expect(isRetryableBlockfrostError(CORS_BLOCKED)).toBe(true);
-    expect(isRetryableBlockfrostError(new TypeError("Failed to fetch"))).toBe(true);
-    expect(isRetryableBlockfrostError(NOT_FOUND)).toBe(false);
+    expect(isRetryableChainError(RATE_LIMITED)).toBe(true);
+    expect(isRetryableChainError(NETWORK_FAILURE)).toBe(true);
+    expect(isRetryableChainError(new TypeError("Failed to fetch"))).toBe(true);
+    expect(isRetryableChainError(NOT_FOUND)).toBe(false);
   });
 });
 
-describe("createBlockfrostThrottle", () => {
+describe("createChainThrottle", () => {
   it("spaces request starts by minIntervalMs even when called in parallel", async () => {
     jest.useFakeTimers({ now: 0 });
     try {
       const starts: number[] = [];
-      const throttle = createBlockfrostThrottle({ minIntervalMs: 200 });
+      const throttle = createChainThrottle({ minIntervalMs: 200 });
       const provider = {
         get: async (path: string) => {
           starts.push(Date.now());
@@ -53,15 +54,27 @@ describe("createBlockfrostThrottle", () => {
     }
   });
 
-  it("retries a CORS-blocked 429 and succeeds", async () => {
+  it("respects Retry-After on a throttled Koios read", async () => {
     const clock = fakeClock();
-    const throttle = createBlockfrostThrottle({ ...clock });
+    const throttle = createChainThrottle(clock);
+    const error = KoiosError.fromResponse(
+      new Response(null, { status: 429, headers: { "Retry-After": "2" } }),
+    );
+    const get = jest.fn<() => Promise<string>>()
+      .mockRejectedValueOnce(error)
+      .mockResolvedValueOnce("ok");
+    await expect(throttle.get({ get }, "/x")).resolves.toBe("ok");
+    expect(clock.now()).toBe(2000);
+  });
+
+  it("retries a network failure and succeeds", async () => {
+    const clock = fakeClock();
+    const throttle = createChainThrottle({ ...clock });
     let calls = 0;
     const provider = {
       get: async () => {
         calls++;
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        if (calls < 3) throw CORS_BLOCKED;
+        if (calls < 3) throw NETWORK_FAILURE;
         return "ok";
       },
     };
@@ -70,12 +83,11 @@ describe("createBlockfrostThrottle", () => {
   });
 
   it("does not retry a definite answer such as 404", async () => {
-    const throttle = createBlockfrostThrottle({ ...fakeClock() });
+    const throttle = createChainThrottle({ ...fakeClock() });
     let calls = 0;
     const provider = {
       get: async () => {
         calls++;
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
         throw NOT_FOUND;
       },
     };
@@ -84,7 +96,7 @@ describe("createBlockfrostThrottle", () => {
   });
 
   it("stops sending after repeated rate-limit failures", async () => {
-    const throttle = createBlockfrostThrottle({
+    const throttle = createChainThrottle({
       retryDelaysMs: [],
       maxConsecutiveFailures: 3,
       ...fakeClock(),
@@ -93,7 +105,6 @@ describe("createBlockfrostThrottle", () => {
     const provider = {
       get: async () => {
         calls++;
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
         throw RATE_LIMITED;
       },
     };
@@ -103,11 +114,11 @@ describe("createBlockfrostThrottle", () => {
       (i) => throttle.get(provider, `/t/${i}`).catch((e: unknown) => e),
     );
     expect(calls).toBe(3);
-    expect(results.slice(3).every((r) => r instanceof BlockfrostThrottleOpenError)).toBe(true);
+    expect(results.slice(3).every((r) => r instanceof ChainThrottleOpenError)).toBe(true);
   });
 
   it("a success resets the failure streak", async () => {
-    const throttle = createBlockfrostThrottle({
+    const throttle = createChainThrottle({
       retryDelaysMs: [],
       maxConsecutiveFailures: 2,
       ...fakeClock(),
@@ -116,8 +127,7 @@ describe("createBlockfrostThrottle", () => {
     const provider = {
       get: async () => {
         const next = answers.shift();
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        if (next !== "ok") throw next;
+        if (next instanceof KoiosError) throw next;
         return next;
       },
     };

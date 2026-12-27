@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { TxFlowData } from "@/types/blockfrost";
+import type { TxFlowData } from "@/types/chain";
 import {
   KoiosError,
   transactionHash,

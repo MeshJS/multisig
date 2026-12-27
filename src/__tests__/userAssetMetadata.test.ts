@@ -1,5 +1,6 @@
+import { KoiosError } from "@/lib/koios/contracts";
 import { describe, expect, it, jest } from "@jest/globals";
-import { createBlockfrostThrottle } from "@/utils/blockfrost-throttle";
+import { createChainThrottle } from "@/utils/chain-throttle";
 import {
   USER_ASSET_METADATA_INTERVAL_MS,
   fetchUserAssetMetadata,
@@ -9,14 +10,14 @@ import {
 
 /** A throttle that never waits, so the tests exercise ordering, not time. */
 const instantThrottle = () =>
-  createBlockfrostThrottle({
+  createChainThrottle({
     minIntervalMs: 0,
     retryDelaysMs: [],
     sleep: async () => { /* Intentionally inert test double. */ },
   });
 
-const NOT_FOUND = JSON.stringify({ data: {}, headers: {}, status: 404 });
-const RATE_LIMITED = JSON.stringify({ data: {}, headers: {}, status: 429 });
+const NOT_FOUND = new KoiosError(404);
+const RATE_LIMITED = new KoiosError(429);
 
 describe("unitsNeedingMetadata", () => {
   it("skips lovelace, duplicates and units the store already names", () => {
@@ -118,7 +119,6 @@ describe("fetchUserAssetMetadata", () => {
   it("leaves a failed lookup out so the token is retried next time", async () => {
     const provider = {
       get: async (path: string) => {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
         if (path === "/assets/bad") throw NOT_FOUND;
         return { metadata: { name: "Good", decimals: 2 } };
       },
@@ -245,12 +245,11 @@ describe("fetchUserAssetMetadata", () => {
     }
   });
 
-  it("stops sending once Blockfrost keeps rate-limiting the batch", async () => {
+  it("stops sending once Koios keeps rate-limiting the batch", async () => {
     let calls = 0;
     const provider = {
       get: async () => {
         calls++;
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
         throw RATE_LIMITED;
       },
     };

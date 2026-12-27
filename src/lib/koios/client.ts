@@ -35,7 +35,7 @@ export function getBrowserKoiosReader(network: number, order?: "desc") {
         request.operation === "addressUTxOs" ? { ...request, order } : request,
       ),
     });
-    if (!response.ok) throw new KoiosError(response.status);
+    if (!response.ok) throw KoiosError.fromResponse(response);
     const rows = outputs.safeParse(await response.json());
     if (!rows.success) throw new KoiosError(502, "Invalid chain response");
     return rows.data;

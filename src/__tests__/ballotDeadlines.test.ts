@@ -454,7 +454,7 @@ describe("enqueueBallotDeadlineReminders — ballots", () => {
         _txHash: string,
         _certIndex: number,
       ): Promise<ProposalDeadlineDetails | null> => {
-        throw new Error("blockfrost down");
+        throw new Error("koios down");
       },
     );
 
@@ -465,7 +465,7 @@ describe("enqueueBallotDeadlineReminders — ballots", () => {
     });
 
     expect(result.errors).toHaveLength(2);
-    expect(result.errors[0]).toContain("blockfrost down");
+    expect(result.errors[0]).toContain("koios down");
     expect(upsert).not.toHaveBeenCalled();
   });
 });

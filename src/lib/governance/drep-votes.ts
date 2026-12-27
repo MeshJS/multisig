@@ -24,7 +24,7 @@ export type DRepVotingStatistics = {
 };
 
 /** Wallet vote history after mapping Koios rows to the existing fields. */
-export type BlockfrostDRepVote = {
+export type DRepVoteRow = {
   tx_hash: string;
   cert_index: number;
   vote?: string | null;
@@ -46,7 +46,7 @@ export const EMPTY_DREP_VOTING_STATISTICS: DRepVotingStatistics = Object.freeze(
  * proposal replaces the earlier one in the map — and must replace it in the
  * totals too, or a DRep who changed their vote is counted twice.
  */
-export function summarizeDRepVotes(rows: readonly BlockfrostDRepVote[]): {
+export function summarizeDRepVotes(rows: readonly DRepVoteRow[]): {
   votes: Map<string, DRepVoteRecord>;
   statistics: DRepVotingStatistics;
 } {
@@ -91,15 +91,15 @@ export async function fetchDRepVoteRows(
   get: (path: string) => Promise<unknown>,
   cip105DrepId: string,
   isCurrent: () => boolean = () => true,
-): Promise<BlockfrostDRepVote[] | null> {
-  const rows: BlockfrostDRepVote[] = [];
+): Promise<DRepVoteRow[] | null> {
+  const rows: DRepVoteRow[] = [];
   for (let page = 1; page <= MAX_PAGES; page++) {
     if (!isCurrent()) return null;
     const data = await get(
       `/governance/dreps/${cip105DrepId}/votes?count=${PAGE_SIZE}&page=${page}&order=asc`,
     );
     if (!Array.isArray(data) || data.length === 0) break;
-    rows.push(...(data as BlockfrostDRepVote[]));
+    rows.push(...(data as DRepVoteRow[]));
     if (data.length < PAGE_SIZE) break;
     if (page === MAX_PAGES) {
       // Oldest first, so what the cap drops are the newest votes.

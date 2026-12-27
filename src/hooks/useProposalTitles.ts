@@ -23,7 +23,7 @@ const MAX_TITLE_FETCHES = 10;
  * into the pure token-flow adapters (the `labelAddress` pattern).
  *
  * Sources, in order: the wallet's ballots (titles are stored next to each
- * ballot item — zero network cost), then Blockfrost proposal metadata with
+ * ballot item — zero network cost), then Koios proposal metadata with
  * IPFS-gateway fallback, cached forever per network+id.
  */
 export default function useProposalTitles(

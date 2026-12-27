@@ -19,11 +19,6 @@ import handler from "@/pages/api/koios";
 import { createMockResponse, makeApiRequest } from "./apiTestUtils";
 import { address, ctx, transaction, output } from "./fixtures/tx-risk";
 
-jest.mock("@/utils/blockfrost-get", () => ({
-  getBlockfrostReader: () => {
-    throw new Error("Unexpected legacy read");
-  },
-}));
 const original = global.fetch;
 const mock = jest.fn<typeof fetch>();
 const hash = "aa".repeat(32),

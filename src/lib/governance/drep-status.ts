@@ -1,4 +1,4 @@
-import { isBlockfrostNotFound } from "@/utils/blockfrost-not-found";
+import { isKoiosNotFound } from "@/lib/koios/contracts";
 
 export type DrepStatus = {
   /** Registered as a DRep on chain right now (a registration not since retired). */
@@ -26,15 +26,7 @@ export async function fetchDrepStatus(
           : data?.active === true,
     };
   } catch (error) {
-    if (isNotFound(error)) return { active: false };
+    if (isKoiosNotFound(error)) return { active: false };
     throw error;
   }
-}
-
-function isNotFound(error: unknown): boolean {
-  // Accept Koios status codes and legacy provider error shapes.
-  return (
-    isBlockfrostNotFound(error) ||
-    (error instanceof Error && error.message.includes("404"))
-  );
 }

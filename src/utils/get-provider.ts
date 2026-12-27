@@ -1,5 +1,5 @@
 import type { UTxO } from "@meshsdk/core";
-import type { TxFlowData, BlockfrostTxUtxos } from "@/types/blockfrost";
+import type { TxFlowData, ChainTxUtxos } from "@/types/chain";
 import type { TxInfo } from "@/types/transaction";
 import { getBrowserKoiosReader } from "@/lib/koios/client";
 import { createReader, KoiosError } from "@/lib/koios/contracts";
@@ -24,7 +24,7 @@ async function walletRead<T>(input: WalletRequest): Promise<T> {
     cache: "no-store",
     redirect: "error",
   });
-  if (!response.ok) throw new KoiosError(response.status);
+  if (!response.ok) throw KoiosError.fromResponse(response);
   return (await response.json()) as T;
 }
 
@@ -57,7 +57,7 @@ export function getProvider(id: number) {
     count = 100,
     order: "asc" | "desc" = "desc",
   ) =>
-    walletRead<{ tx: TxInfo; utxos: BlockfrostTxUtxos }[]>({
+    walletRead<{ tx: TxInfo; utxos: ChainTxUtxos }[]>({
       network,
       operation: "history",
       address,

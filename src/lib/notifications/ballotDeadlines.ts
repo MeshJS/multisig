@@ -2,7 +2,7 @@ import type { PrismaClient } from "@prisma/client";
 
 import { getProposalStatus, parseProposalId } from "@/lib/governance";
 import { getGovernanceProvider } from "@/lib/governance/provider";
-import { getProviderErrorStatus } from "@/lib/server/providerErrors";
+import { isKoiosNotFound } from "@/lib/koios/contracts";
 import { addressToNetwork } from "@/utils/multisigSDK";
 import { getRequiredSignerCount, getSiteUrl } from "./center";
 import {
@@ -112,7 +112,7 @@ function defaultFetchers(): BallotDeadlineFetchers {
       try {
         return await providerFor(network).get<ProposalDeadlineDetails>(`/governance/proposals/${txHash}/${certIndex}`);
       } catch (error) {
-        if (getProviderErrorStatus(error) === 404) return null;
+        if (isKoiosNotFound(error)) return null;
         throw error;
       }
     },

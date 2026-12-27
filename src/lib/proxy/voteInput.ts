@@ -9,7 +9,7 @@ import type { ProxyVoteInput } from "@/lib/proxy/txBuilders";
  *
  * - a txHash that is not 32 bytes of hex cannot be encoded as a governance
  *   action id; it only fails inside `complete()`, after the handler has already
- *   resolved the wallet's UTxOs and collateral against Blockfrost, and surfaces
+ *   resolved the wallet's UTxOs and collateral against Koios, and surfaces
  *   as a 500 carrying a serializer message;
  * - two votes on the same action are worse: the ledger's voting procedures are
  *   a map keyed by (voter, action) and the proxy is a single DRep voter, so the

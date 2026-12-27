@@ -3,7 +3,7 @@ import { deserializeAddress } from "@meshsdk/core";
 import { getProvider } from "@/utils/get-provider";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit } from "@/lib/security/requestGuards";
-import { isProviderNotFoundError } from "@/lib/server/providerErrors";
+import { isKoiosNotFound } from "@/lib/koios/contracts";
 
 export type RegistrationScriptCandidate = {
   address: string;
@@ -138,7 +138,7 @@ export default async function handler(
           if (!scriptInfo?.json) return null; // Plutus or unavailable
           return { ...script, scriptJson: scriptInfo.json as unknown };
         } catch (error) {
-          if (isProviderNotFoundError(error)) return null;
+          if (isKoiosNotFound(error)) return null;
           throw error;
         }
       }),
@@ -160,7 +160,7 @@ export default async function handler(
     };
     res.status(200).json(response);
   } catch (error) {
-    if (isProviderNotFoundError(error)) {
+    if (isKoiosNotFound(error)) {
       res.setHeader(
         "Cache-Control",
         "public, max-age=60, stale-while-revalidate=120",

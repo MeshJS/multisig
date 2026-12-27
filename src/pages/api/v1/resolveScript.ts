@@ -3,7 +3,7 @@ import { deserializeAddress } from "@meshsdk/core";
 import { getProvider } from "@/utils/get-provider";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit } from "@/lib/security/requestGuards";
-import { isProviderNotFoundError } from "@/lib/server/providerErrors";
+import { isKoiosNotFound } from "@/lib/koios/contracts";
 import {
   collectNativeScriptSigHashes,
   providerScriptJsonToNativeScript,
@@ -136,7 +136,7 @@ export default async function handler(
     };
     return res.status(200).json(response);
   } catch (error) {
-    if (isProviderNotFoundError(error)) {
+    if (isKoiosNotFound(error)) {
       res.setHeader(
         "Cache-Control",
         "public, max-age=60, stale-while-revalidate=120",

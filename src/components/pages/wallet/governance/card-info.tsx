@@ -180,7 +180,7 @@ export default function CardInfo({ appWallet, manualUtxos }: { appWallet: Wallet
     return (
       <CardUI
         title={hasValidProxyData ? "Proxy DRep Information" : "DRep Information"}
-        description="Note: governance features are currently in alpha as Blockfrost and CIPs standards are work in progress."
+        description="Governance features are currently in alpha."
         headerDom={
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -233,14 +233,14 @@ export default function CardInfo({ appWallet, manualUtxos }: { appWallet: Wallet
     );
   }
   
-  // Check if DRep is actually registered (has info from Blockfrost)
+  // Check if DRep is actually registered (has info from Koios)
   const isDRepRegistered = displayDrepInfo?.active === true;
   const isDRepActive = displayDrepInfo?.is_active ?? isDRepRegistered;
 
   return (
     <CardUI
       title={hasValidProxyData ? "Proxy DRep Information" : "DRep Information"}
-      description="Note: governance features are currently in alpha as Blockfrost and CIPs standards are work in progress."
+      description="Governance features are currently in alpha."
       headerDom={
         <DropdownMenu>
           <DropdownMenuTrigger

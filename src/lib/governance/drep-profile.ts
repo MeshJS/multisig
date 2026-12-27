@@ -1,8 +1,8 @@
 import type {
-  BlockfrostDrepInfo,
-  BlockfrostDrepMetadata,
+  DrepInfo,
+  DrepMetadata,
 } from "@/types/governance";
-import { isBlockfrostNotFound } from "@/utils/blockfrost-not-found";
+import { isKoiosNotFound } from "@/lib/koios/contracts";
 
 type DrepReader = {
   get: (path: string) => Promise<unknown>;
@@ -10,9 +10,9 @@ type DrepReader = {
 
 export type DrepProfile = {
   /** Null when the provider has no record of this DRep (404). */
-  details: BlockfrostDrepInfo | null;
+  details: DrepInfo | null;
   /** Null when the DRep published no metadata, or it could not be read. */
-  metadata: BlockfrostDrepMetadata | null;
+  metadata: DrepMetadata | null;
 };
 
 /**
@@ -41,12 +41,12 @@ export async function fetchDrepProfile(
     reader.get(`/governance/dreps/${id}/metadata/`),
   ]);
 
-  if (details.status === "rejected" && !isBlockfrostNotFound(details.reason)) {
+  if (details.status === "rejected" && !isKoiosNotFound(details.reason)) {
     throw details.reason;
   }
   if (
     metadata.status === "rejected" &&
-    !isBlockfrostNotFound(metadata.reason)
+    !isKoiosNotFound(metadata.reason)
   ) {
     console.warn("Could not read metadata for DRep %s:", drepId, metadata.reason);
   }
@@ -54,15 +54,11 @@ export async function fetchDrepProfile(
   return {
     details:
       details.status === "fulfilled"
-        ? ((details.value as BlockfrostDrepInfo | null) ?? null)
+        ? ((details.value as DrepInfo | null) ?? null)
         : null,
     metadata:
       metadata.status === "fulfilled"
-        ? ((metadata.value as BlockfrostDrepMetadata | null) ?? null)
+        ? ((metadata.value as DrepMetadata | null) ?? null)
         : null,
   };
 }
-
-// Lives in a shared util so the registration probes use the same check;
-// re-exported for existing importers of this module.
-export { isBlockfrostNotFound };

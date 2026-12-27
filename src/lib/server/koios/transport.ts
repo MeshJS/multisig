@@ -88,13 +88,6 @@ class ReadLimit {
 
 const limits = [new ReadLimit(), new ReadLimit()] as const;
 
-function retryDelay(header: string | null | undefined) {
-  if (!header) return undefined;
-  if (/^\d+$/.test(header)) return Number(header) * 1000;
-  const date = Date.parse(header);
-  return Number.isFinite(date) ? Math.max(0, date - Date.now()) : undefined;
-}
-
 class InvalidResponse extends KoiosError {
   constructor() {
     super(502, "Invalid Koios response");
@@ -112,7 +105,7 @@ async function readPage<T>(
   params.set("limit", String(limit));
   params.set("offset", String(offset));
   const url = `${bases[network]}/${read.endpoint}?${params}`;
-  const headers = authHeaders(network);
+  const headers = authHeaders();
   headers.Prefer = "count=exact";
   if (read.body) headers["Content-Type"] = "application/json";
 
@@ -141,11 +134,7 @@ async function readPage<T>(
             ) {
               throw new InvalidResponse();
             }
-            throw new KoiosError(
-              response.status,
-              undefined,
-              retryDelay(response.headers?.get("retry-after")),
-            );
+            throw KoiosError.fromResponse(response);
           }
           const rows: unknown = await response.json();
           if (!Array.isArray(rows) || rows.length > PAGE_SIZE)
@@ -277,12 +266,8 @@ export async function txInfoRows<T extends { tx_hash: string }>(
   return { rows, missing };
 }
 
-function authHeaders(network: Network) {
-  const token = (
-    network === 0
-      ? process.env.KOIOS_TOKEN_PREPROD
-      : process.env.KOIOS_TOKEN_MAINNET
-  )?.trim();
+function authHeaders() {
+  const token = process.env.KOIOS_TOKEN?.trim();
   const headers: Record<string, string> = { Accept: "application/json" };
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
@@ -298,7 +283,7 @@ export async function transactionRequest(
 ) {
   if (typeof window !== "undefined" || !koiosBase(network))
     throw new KoiosError(400);
-  const headers = authHeaders(network);
+  const headers = authHeaders();
   const body =
     request.endpoint === "submittx"
       ? Buffer.from(request.cbor, "hex")

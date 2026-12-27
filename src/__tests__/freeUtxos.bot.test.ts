@@ -1,3 +1,4 @@
+import { KoiosError } from "@/lib/koios/contracts";
 import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { BOT_TEST_ADDRESS, createMockResponse, makeBearerAuth, makeBotJwtPayload } from "./apiTestUtils";
@@ -211,9 +212,7 @@ describe("freeUtxos bot API", () => {
   });
 
   it("returns an empty array when the provider has no UTxOs for the script address", async () => {
-    (cachedFetchAddressUTxOsMock as any).mockRejectedValue({
-      response: { data: { status_code: 404 } },
-    });
+    (cachedFetchAddressUTxOsMock as any).mockRejectedValue(new KoiosError(404));
     const req = {
       method: "GET",
       headers: makeBearerAuth(),

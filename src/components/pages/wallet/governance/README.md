@@ -261,7 +261,7 @@ governance/
 
 ### Blockchain Integration
 - **Cardano Network**: Direct integration with Cardano governance
-- **Blockfrost API**: Proposal and DRep data fetching
+- **Koios API**: Proposal and DRep data fetching
 - **Mesh SDK**: Transaction building and signing
 
 ### External Services

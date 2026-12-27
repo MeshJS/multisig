@@ -68,7 +68,7 @@ sign in the app. The design is built around the human seeing exactly what gets c
    inline card view, which draws it from `structuredContent.summary`; `"image"` also
    attaches it as a PNG `image` content block, for a user who wants a picture or a
    client that shows images but not inline views. Nothing is stored. The tool is annotated read-only. Staking certificates are checked
-   against the account's on-chain registration state (the same Blockfrost probe the
+   against the account's on-chain registration state (the same Koios probe the
    builder canvas uses): a `DelegateStake` for an unregistered credential gets a
    `RegisterStake` added ahead of it (2 ADA deposit, reported as a warning and shown on
    the card), and the token is minted from that completed spec. A `RegisterStake` for an

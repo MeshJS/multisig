@@ -28,7 +28,7 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/multisig
       DIRECT_URL: postgresql://postgres:postgres@postgres:5432/multisig
       JWT_SECRET: ${CI_JWT_SECRET}
-      KOIOS_TOKEN_PREPROD: ${KOIOS_TOKEN_PREPROD:-}
+      KOIOS_TOKEN: ${KOIOS_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -69,7 +69,7 @@ services:
       CI_MNEMONIC_1: ${CI_MNEMONIC_1:-}
       CI_MNEMONIC_2: ${CI_MNEMONIC_2:-}
       CI_MNEMONIC_3: ${CI_MNEMONIC_3:-}
-      KOIOS_TOKEN_PREPROD: ${KOIOS_TOKEN_PREPROD:-}
+      KOIOS_TOKEN: ${KOIOS_TOKEN:-}
       CI_WALLET_TYPES: ${CI_WALLET_TYPES:-legacy,hierarchical,sdk}
       CI_SIGN_WALLET_TYPE: ${CI_SIGN_WALLET_TYPE:-legacy}
       SIGN_BROADCAST: ${SIGN_BROADCAST:-true}

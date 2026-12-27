@@ -19,7 +19,6 @@ against the app container.
 |---|---|
 | Docker + Docker Compose | Manages Postgres, app, bootstrap runner, and Playwright runner |
 | Three funded preprod mnemonics | Each wallet should hold at least 5 ADA for fees |
-| Blockfrost preprod API key | From https://blockfrost.io |
 | JWT secret | At least 32 characters; used as `JWT_SECRET` in the app |
 
 ## 1. Create `.env.playwright`
@@ -31,7 +30,7 @@ CI_JWT_SECRET=your-jwt-secret-min-32-chars
 CI_MNEMONIC_1="word1 word2 word3 ... word24"
 CI_MNEMONIC_2="word1 word2 word3 ... word24"
 CI_MNEMONIC_3="word1 word2 word3 ... word24"
-CI_BLOCKFROST_PREPROD_API_KEY=preprodXXXXXXXXXXXXXXXXXX
+# KOIOS_TOKEN=  # Optional server-side runtime token
 CI_NETWORK_ID=0
 CI_NUM_REQUIRED_SIGNERS=2
 CI_WALLET_TYPES=legacy,hierarchical,sdk
@@ -244,7 +243,7 @@ docker compose -f docker-compose.playwright.yml --env-file .env.playwright down 
 | `CI_MNEMONIC_1` | Yes | 24-word mnemonic for signer 0, the proposer. |
 | `CI_MNEMONIC_2` | Yes | 24-word mnemonic for signer 1. |
 | `CI_MNEMONIC_3` | Yes | 24-word mnemonic for signer 2. |
-| `CI_BLOCKFROST_PREPROD_API_KEY` | Yes | Blockfrost preprod API key, usually starting with `preprod`. |
+| `KOIOS_TOKEN` | No | Raw token for Preprod Koios requests at runtime. Leave unset for anonymous access. |
 | `CI_CONTEXT_PATH` | Yes in containers | Path where bootstrap writes and tests read `ci-wallet-context.json`; provided by Docker Compose. |
 | `APP_URL` | No | Base URL of the running app; provided by Docker Compose for the runner. |
 | `CI_TRANSFER_LOVELACE` | No | Lovelace sent per ring-transfer leg. Defaults to `2000000` (2 ADA). |
@@ -308,11 +307,11 @@ first clean run.
 a previous run. Tear down with `down -v --remove-orphans`, then repeat the first clean
 run.
 
-**`utxo-selector[data-loaded="true"]` timeout** - the app could not fetch UTxOs from
-Blockfrost. Confirm `CI_BLOCKFROST_PREPROD_API_KEY` is a valid preprod key and the
-wallets have UTxOs. If the key changed, rebuild and restart the `app` service because
-`next build` bakes `NEXT_PUBLIC_*` vars into the client bundle at image build time
-(they are passed as Docker build args from `.env.playwright`).
+**`utxo-selector[data-loaded="true"]` timeout** - check the `/api/koios` response and app logs.
+Confirm Preprod is reachable and the test wallets have spendable UTxOs. The app
+maps upstream authentication failures to a generic 502. If Koios rejects the
+credentials, check `KOIOS_TOKEN` in `.env.playwright` and recreate the
+affected services with the updated environment. The image can be reused.
 
 **Blank black page / no `Connect Wallet` button** - the browser bundle likely built
 without required public env vars. Rebuild and restart `app`:

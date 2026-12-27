@@ -527,7 +527,7 @@ This API uses **Bearer Token** authentication (JWT).
             403: { description: "Forbidden" },
             404: { description: "Wallet or proxy not found" },
             409: { description: "Stored proxy metadata mismatch" },
-            500: { description: "Blockfrost or server error" },
+            500: { description: "Koios or server error" },
           },
         },
       },

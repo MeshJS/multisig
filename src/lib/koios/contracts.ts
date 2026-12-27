@@ -82,6 +82,18 @@ export type ReadRequest = z.infer<typeof readRequest>;
 export type ReadOperation = (request: ReadRequest) => Promise<UTxO[]>;
 
 export class KoiosError extends Error {
+  static fromResponse(response: Response) {
+    const header = response.headers?.get("retry-after");
+    let delay: number | undefined;
+    if (header) {
+      const ms = /^\d+$/.test(header)
+        ? Number(header) * 1000
+        : Date.parse(header) - Date.now();
+      if (Number.isFinite(ms)) delay = Math.max(0, ms);
+    }
+    return new KoiosError(response.status, undefined, delay);
+  }
+
   constructor(
     public readonly status: number,
     message = `Koios responded ${status}`,
@@ -90,6 +102,10 @@ export class KoiosError extends Error {
     super(message);
     this.name = "KoiosError";
   }
+}
+
+export function isKoiosNotFound(error: unknown): boolean {
+  return error instanceof KoiosError && error.status === 404;
 }
 
 export function createReader(

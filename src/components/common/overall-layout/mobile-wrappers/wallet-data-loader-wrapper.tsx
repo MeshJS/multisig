@@ -9,19 +9,30 @@ import { type OnChainTransaction } from "@/types/transaction";
 import { useSiteStore } from "@/lib/zustand/site";
 import { type Asset } from "@meshsdk/core";
 import { getDRepIds } from "@meshsdk/core-cst";
-import { type BlockfrostDrepInfo } from "@/types/governance";
+import { type DrepInfo } from "@/types/governance";
 import { Button } from "@/components/ui/button";
 import { useProxyActions } from "@/lib/zustand/proxy";
 // WalletAuthModal is now handled in layout.tsx to avoid duplicate prompts
 import { useUserStore } from "@/lib/zustand/user";
 import { mapWithConcurrency } from "@/utils/concurrency";
-import { createBlockfrostThrottle } from "@/utils/blockfrost-throttle";
+import { createChainThrottle } from "@/utils/chain-throttle";
 import {
   type RefreshContext,
   walletRefreshCoordinator,
 } from "@/lib/wallet-refresh";
 
-type BlockfrostThrottle = ReturnType<typeof createBlockfrostThrottle>;
+type ChainThrottle = ReturnType<typeof createChainThrottle>;
+type WalletAssetInfo = {
+  metadata?: {
+    name?: string;
+    decimals?: number;
+    logo?: string;
+    ticker?: string;
+  } | null;
+  onchain_metadata?: { name?: string; image?: string } | null;
+  policyId?: string;
+  policy_id?: string;
+};
 
 const HISTORY_PAGE_SIZE = 100;
 const ASSET_CONCURRENCY = 4;
@@ -102,7 +113,7 @@ export default function WalletDataLoaderWrapper({
   }
 
   async function getWalletAssets(
-    throttle: BlockfrostThrottle,
+    throttle: ChainThrottle,
     refresh: RefreshContext,
   ) {
     try {
@@ -128,7 +139,7 @@ export default function WalletDataLoaderWrapper({
             refresh.isStale()
               ? Promise.resolve(null)
               : throttle
-                  .get(blockchainProvider, `/assets/${asset.unit}`)
+                  .get<WalletAssetInfo>(blockchainProvider, `/assets/${asset.unit}`)
                   .catch(() => null),
         );
         // `walletAssets` is not keyed by wallet: written now, it would show
@@ -184,7 +195,7 @@ export default function WalletDataLoaderWrapper({
       }
 
       const blockchainProvider = getProvider(network);
-      const drepInfo: BlockfrostDrepInfo = await blockchainProvider.get(
+      const drepInfo: DrepInfo = await blockchainProvider.get(
         `/governance/dreps/${drepids.cip105}`,
       );
       if (!drepInfo) throw new Error(`No dRep for ID ${drepids.cip105} found.`);
@@ -234,7 +245,7 @@ export default function WalletDataLoaderWrapper({
   async function loadWallet(refresh: RefreshContext) {
     // Load independent sources in parallel.
     // Preserve the existing per-refresh asset metadata request budget.
-    const throttle = createBlockfrostThrottle({ minIntervalMs: 200 });
+    const throttle = createChainThrottle({ minIntervalMs: 200 });
     await Promise.allSettled([
       getTransactionsOnChain(refresh),
       getWalletAssets(throttle, refresh),

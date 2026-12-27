@@ -19,7 +19,7 @@ Specs live in the vault, not this repo. The maintainer keeps a document-driven d
 ## Build and test
 
 - **Install**: `npm install`
-- **Env**: Copy `.env.example` to `.env`; set `DATABASE_URL`, `JWT_SECRET`, Blockfrost keys, etc. For local DB: `docker compose -f docker-compose.dev.yml up -d postgres`
+- **Env**: Copy `.env.example` to `.env`; set `DATABASE_URL`, `JWT_SECRET` and `PINATA_JWT`. Set the optional `KOIOS_TOKEN` at server runtime for both Preprod and Mainnet. For local DB: `docker compose -f docker-compose.dev.yml up -d postgres`
 - **DB**: `npm run db:update` (format + push schema + generate client). Prisma Studio: `npm run db:studio`
 - **Dev**: `npm run dev` → http://localhost:3000
 - **Lint**: `npm run lint`

@@ -45,7 +45,7 @@ jobs:
       CI_MNEMONIC_1: ${{ secrets.CI_MNEMONIC_1 }}
       CI_MNEMONIC_2: ${{ secrets.CI_MNEMONIC_2 }}
       CI_MNEMONIC_3: ${{ secrets.CI_MNEMONIC_3 }}
-      KOIOS_TOKEN_PREPROD: ${{ secrets.KOIOS_TOKEN_PREPROD }}
+      KOIOS_TOKEN: ${{ secrets.KOIOS_TOKEN }}
       CI_NETWORK_ID: "0"
       CI_NUM_REQUIRED_SIGNERS: ${{ github.event_name == 'workflow_dispatch' && inputs.required_signers || '2' }}
       CI_WALLET_TYPES: "legacy,hierarchical,sdk"

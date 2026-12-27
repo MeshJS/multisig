@@ -35,7 +35,7 @@ services:
       JWT_SECRET: ${CI_JWT_SECRET}
       CORS_ORIGINS: http://webapp:3000,http://localhost:3000
       NEXT_PUBLIC_NETWORK_ID: ${CI_NETWORK_ID:-0}
-      KOIOS_TOKEN_PREPROD: ${KOIOS_TOKEN_PREPROD:-}
+      KOIOS_TOKEN: ${KOIOS_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -86,7 +86,7 @@ services:
       CI_MNEMONIC_1: ${CI_MNEMONIC_1:-}
       CI_MNEMONIC_2: ${CI_MNEMONIC_2:-}
       CI_MNEMONIC_3: ${CI_MNEMONIC_3:-}
-      KOIOS_TOKEN_PREPROD: ${KOIOS_TOKEN_PREPROD:-}
+      KOIOS_TOKEN: ${KOIOS_TOKEN:-}
       CI_WALLET_TYPES: ${CI_WALLET_TYPES:-legacy,hierarchical,sdk}
       CI_STAKE_POOL_ID_HEX: ${CI_STAKE_POOL_ID_HEX:-}
       CI_CONTEXT_PATH: /artifacts/ci-wallet-context.json
@@ -116,7 +116,7 @@ services:
       CI_MNEMONIC_1: ${CI_MNEMONIC_1:-}
       CI_MNEMONIC_2: ${CI_MNEMONIC_2:-}
       CI_MNEMONIC_3: ${CI_MNEMONIC_3:-}
-      KOIOS_TOKEN_PREPROD: ${KOIOS_TOKEN_PREPROD:-}
+      KOIOS_TOKEN: ${KOIOS_TOKEN:-}
       CI_TRANSFER_LOVELACE: ${CI_TRANSFER_LOVELACE:-2000000}
       # Fallback for specs when the bootstrap context predates stakePoolIdHex.
       CI_STAKE_POOL_ID_HEX: ${CI_STAKE_POOL_ID_HEX:-}

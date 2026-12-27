@@ -264,8 +264,7 @@ PostgreSQL runs in Docker. The app runs locally for better debugging and IDE sup
    - `DATABASE_URL` - Use `postgresql://postgres:postgres@localhost:5433/multisig` (localhost, port 5433)
    - `JWT_SECRET` - Generate with: `openssl rand -base64 32`
    - `PINATA_JWT` - Get from [Pinata Cloud](https://app.pinata.cloud/)
-   - `NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET` - Get from [Blockfrost](https://blockfrost.io/)
-   - `NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD` - Get from [Blockfrost](https://blockfrost.io/)
+   - `KOIOS_TOKEN` is optional and works across Preprod and Mainnet. Set the shared raw token without the `Bearer` prefix in the server runtime environment. Leave it unset for anonymous access. Keep the token out of browser variables and build arguments.
    - `GITHUB_TOKEN` - (Optional) Create at [GitHub Settings](https://github.com/settings/tokens) for GitHub issue creation
 
 4. **Start PostgreSQL database**

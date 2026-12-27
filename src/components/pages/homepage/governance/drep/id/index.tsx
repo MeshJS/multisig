@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import SectionTitle from "@/components/ui/section-title";
 import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
-import { type BlockfrostDrepInfo, type BlockfrostDrepMetadata } from "@/types/governance";
+import { type DrepInfo, type DrepMetadata } from "@/types/governance";
 import { fetchDrepProfile } from "@/lib/governance/drep-profile";
 import Metadata from "./metadata";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -19,9 +19,9 @@ import VoteHistory from "./voteHistory";
 export default function DrepDetailPage() {
   const router = useRouter();
   const { id } = router.query;
-  const [drepInfo, setDrepInfo] = useState<BlockfrostDrepInfo | null>(null);
+  const [drepInfo, setDrepInfo] = useState<DrepInfo | null>(null);
   const [drepMetadata, setDrepMetadata] =
-    useState<BlockfrostDrepMetadata | null>(null);
+    useState<DrepMetadata | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   // Mainnet for anonymous visitors, the wallet's network once connected.
   const network = usePublicNetwork();

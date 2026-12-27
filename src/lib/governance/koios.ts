@@ -1,6 +1,6 @@
 import { koiosRows } from "../server/koios/transport";
 
-/** Koios reports PascalCase types; the UI chips key on Blockfrost snake_case. */
+/** Koios reports PascalCase types; the UI chips use snake_case. */
 export function normalizeProposalType(type: string | null | undefined): string | null {
   if (!type) return null;
   return type.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();

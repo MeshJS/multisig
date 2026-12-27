@@ -122,7 +122,7 @@ async function read<T>(input: GovernanceRequest): Promise<T> {
     cache: "no-store",
     redirect: "error",
   });
-  if (!response.ok) throw new KoiosError(response.status);
+  if (!response.ok) throw KoiosError.fromResponse(response);
   return (await response.json()) as T;
 }
 

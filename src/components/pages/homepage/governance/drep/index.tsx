@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import SectionTitle from "@/components/ui/section-title";
 import Pagination from "@/components/common/overall-layout/pagination";
 import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
-import { type BlockfrostDrepInfo, type BlockfrostDrepMetadata } from "@/types/governance";
+import { type DrepInfo, type DrepMetadata } from "@/types/governance";
 import Link from "next/link";
 import usePublicNetwork from "@/hooks/usePublicNetwork";
 import DelegateButton from "./id/delegate-slot";
@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 
 export default function DrepOverviewPage() {
   const [drepList, setDrepList] = useState<
-    Array<{ details: BlockfrostDrepInfo; metadata: BlockfrostDrepMetadata | null }>
+    Array<{ details: DrepInfo; metadata: DrepMetadata | null }>
   >([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [currentPage, setCurrentPage] = useState<number>(1);

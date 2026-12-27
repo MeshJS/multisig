@@ -155,7 +155,7 @@ describe("extractMissingScriptHashFromError", () => {
     expect(extractMissingScriptHashFromError(error)).toBe(hashA);
   });
 
-  it("reads nested Blockfrost-style response messages and lowercases the hash", () => {
+  it("reads nested provider response messages and lowercases the hash", () => {
     const upper = hashA.toUpperCase();
     const error = {
       response: {

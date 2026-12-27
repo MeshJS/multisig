@@ -187,8 +187,7 @@ export default async function handler(
         (await fetchVoteDelegation(getProvider(network), rewardAddress)) !==
         null;
     } catch (e) {
-      // Mesh rejects with the raw Blockfrost response (body and headers) as a
-      // string; log it, but do not hand provider internals to the caller.
+      // Keep upstream error details out of the response.
       console.error("botStakeCertificate DRep delegation lookup failed:", e);
       return res.status(502).json({
         error:

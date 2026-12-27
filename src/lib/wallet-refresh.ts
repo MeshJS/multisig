@@ -7,7 +7,7 @@
  * fresh on every open. Each instance kept its own "last wallet" ref and
  * in-flight flag, so opening the menu started a second full refresh of the
  * wallet the desktop instance had just loaded: up to four pages of
- * transactions plus one Blockfrost lookup per transaction and per asset,
+ * transactions plus one Koios lookup per transaction and per asset,
  * each instance on its own throttle, at twice the rate the throttle exists to
  * hold.
  *

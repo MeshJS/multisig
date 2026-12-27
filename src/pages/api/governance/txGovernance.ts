@@ -15,15 +15,8 @@ import type {
 /**
  * Governance activity (votes + governance certificates) per transaction,
  * from Koios `tx_info`. The token-flow timeline joins this against its tx
- * hashes to badge governance actions: Blockfrost exposes no per-tx endpoint
- * for votes or DRep certificates, and looking activity up by a KNOWN DRep
- * id misses per-run DReps (the CI test wallet registers, votes with, and
- * retires a fresh DRep every run). Koios has no CORS headers, so this
- * proxies server-side like /api/governance/drepVotes.
- *
- * Stake/pool certificates are deliberately excluded: the client already
- * badges those from Blockfrost's per-tx detail (`blockfrostCertBadges`),
- * and returning them here would double-badge.
+ * hashes, including votes from credentials that have since retired.
+ * The timeline already displays stake and pool certificates separately.
  */
 
 const TX_HASH_RE = /^[0-9a-f]{64}$/i;

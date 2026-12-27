@@ -336,7 +336,7 @@ export default function PageBuild() {
   });
 
   // The funding source. Anything but the multisig is a plain key-based
-  // wallet: its UTxOs come straight from Blockfrost (no pending-tx locks),
+  // wallet: its UTxOs come straight from Koios (no pending-tx locks),
   // and only once the source address itself validates.
   const isMultisigSource = draft.source.kind === "multisig";
   const connectedAddress = userAddress || undefined;

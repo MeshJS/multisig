@@ -5,7 +5,7 @@ import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit, applyBotRateLimit, applyAddressRateLimit } from "@/lib/security/requestGuards";
 import { parseScope, scopeIncludes } from "@/lib/auth/botKey";
 import { getProposalStatus } from "@/lib/governance";
-import { getProviderErrorStatus } from "@/lib/server/providerErrors";
+import { KoiosError } from "@/lib/koios/contracts";
 import {
   fetchProposalMetadataWithFallback,
   type ProposalMetadataProvider,
@@ -39,7 +39,8 @@ type ChainProposalDetailsItem = {
   expired_epoch?: number | null;
 };
 
-const getErrorStatus = getProviderErrorStatus;
+const getErrorStatus = (error: unknown) =>
+  error instanceof KoiosError ? error.status : undefined;
 
 /** Strict integer query param: undefined → fallback, anything else must be an in-range integer. */
 const parseIntParam = (

@@ -1,6 +1,6 @@
 # Migrate Mesh Multisig from Blockfrost to Koios
 
-Proposed 27 December 2026. Reviewed against [preprod at ff19cd4b](https://github.com/MeshJS/multisig/commit/ff19cd4b84cf6982af98dc58a297ca8420f32617) after [PR #492](https://github.com/MeshJS/multisig/pull/492) added parallel transaction risk lookups. Phases 1–5 route app, scheduled job and test infrastructure chain requests through Koios. Phase 6 removes the unused integration and verifies the combined branch.
+Proposed 27 December 2026. Reviewed against [preprod at ff19cd4b](https://github.com/MeshJS/multisig/commit/ff19cd4b84cf6982af98dc58a297ca8420f32617) after [PR #492](https://github.com/MeshJS/multisig/pull/492) added parallel transaction risk lookups. All six phases are implemented locally. The [PR description and release checks](#single-pr-and-release-checks) separate local evidence from live Preprod and deployment checks.
 
 **Target Preprod by 29 December and Mainnet by 15 January.** [Blockfrost's shutdown notice](https://blog.blockfrost.io/blockfrost-is-shutting-down/) gives 30 December 2026 for Preprod and IPFS and 31 January 2027 for Mainnet. It gives no cutoff hour. [Demeter's instructions](https://demeter.run/docs/blockfrost) cover its own compatible service. Koios has different operations, request bodies and responses.
 
@@ -23,7 +23,7 @@ Work on one migration branch based on `preprod`. Each phase should leave the bra
 | [x] | 3. Wallet and discovery | `feat(koios): migrate wallet data, staking and multisig discovery` |
 | [x] | 4. Governance | `feat(koios): migrate governance queries and deadline jobs` |
 | [x] | 5. CI and configuration | `test(koios): migrate browser tests, CI and runtime configuration` |
-| [ ] | 6. Cleanup and verification | `chore(koios): remove Blockfrost integration and update runbooks` |
+| [x] | 6. Cleanup and verification | `chore(koios): remove Blockfrost integration and update runbooks` |
 
 Open **one PR into `preprod` after Phase 6**. Review the commits in order and run the release checks on the combined change. The main risk is discovering a cross-feature failure too late for the Preprod cutoff. Test the transaction path early and allow time for the two live workflows, which share test wallets and run serially.
 
@@ -44,7 +44,7 @@ Use separate read-only comparisons against the previous release or saved fixture
 ## Findings and proof still needed
 
 - [get-provider.ts](../src/utils/get-provider.ts) uses the project adapter for wallet reads. Both Mesh Koios implementations inspected in the lockfile throw on `fetchCostModels()` and return an empty array on address lookup failures. Keep the adapter's explicit errors and complete pagination.
-- [completeTxWithFreshCostModels.ts](../src/lib/completeTxWithFreshCostModels.ts) uses the same snapshot as Mesh to recompute the script-data hash. UTXOS and governance now use validated Koios operations. The app no longer calls the legacy reader or proxy. Remove the still-addressable proxy and unused helpers in Phase 6.
+- [completeTxWithFreshCostModels.ts](../src/lib/completeTxWithFreshCostModels.ts) uses the same snapshot as Mesh to recompute the script-data hash. UTXOS and governance now use validated Koios operations. Phase 6 removed the legacy reader, proxy and key configuration.
 - [Koios governance helpers](../src/lib/governance/koios.ts), [drepVotes](../src/pages/api/governance/drepVotes.ts) and [txGovernance](../src/pages/api/governance/txGovernance.ts) now use the [shared transport](../src/lib/server/koios/transport.ts). Phase 1 replaced the silent 4,000-row cutoff with range checks and an explicit error if a read cannot finish within 20 pages.
 - Pinning uses `src/pages/api/pinata-storage/` and reads use [gateway fallback](../src/lib/ipfs.ts). No direct Blockfrost IPFS client was found. Check deployed gateway overrides, external jobs, pins and webhooks before Dec 30. Repin any Blockfrost-only content independently and verify existing CIDs, avatars and rationale anchors.
 
@@ -65,7 +65,7 @@ Capture redacted examples of the same historical transactions, wallet outputs, r
 1. Extract the transport from `src/lib/governance/koios.ts` into a server-only module usable by Next.js and Node scripts. Allow only network 0 → `https://preprod.koios.rest/api/v1` and 1 → `https://api.koios.rest/api/v1`. Reject unknown IDs and mismatched addresses. Remove the opposite-network retry in `stats/run-snapshots-batch.ts`. Isolate caches and in-flight requests by network.
 2. Define typed operations for the Mesh fetcher, evaluator and submitter. Build the Koios adapter alongside the current factory. Implement address UTxOs and historical transaction outputs first so Phase 2 can use real inputs. Leave `getProvider(network)` unchanged until its callers have migrated.
 3. Add validated same-origin browser operations and a lightweight client that avoids Mesh/WASM on public pages. Server handlers and scripts call the underlying service directly. Preserve method restrictions, CORS, validation, per-IP limits and bounded request bodies. Never forward arbitrary paths, filters or JSON-RPC methods.
-4. Configure optional server-only `KOIOS_TOKEN_PREPROD` and `KOIOS_TOKEN_MAINNET` as bearer credentials. Keep them out of client bundles, build arguments, logs and errors. Restrict authenticated requests to the configured Koios origin. Only retry idempotent reads, including read-only POSTs, within a timeout and attempt budget. Respect `Retry-After` when present. Split oversized read batches on 413, never signed CBOR or evaluation requests.
+4. Configure one optional server-only `KOIOS_TOKEN` for Preprod and Mainnet. Keep it out of client bundles, build arguments, logs and errors. Restrict authenticated requests to the configured Koios origin. Only retry idempotent reads, including read-only POSTs, within a timeout and attempt budget. Respect `Retry-After` when present. Split oversized read batches on 413, never signed CBOR or evaluation requests.
 5. Translate page/count/order to stable ordering with limit/offset or a cursor for GET and POST reads. Check `Content-Range` where available. Test ties, exact boundaries, duplicate rows, smaller upstream page limits and a failed second page. Match batched results by ID, never array position. Report missing rows and truncation explicitly. Map genuine absence to each caller's empty, inactive or missing result. Surface transport, schema, authorization and rate errors separately. Preserve `fresh=true` and bypass caches for spend checks. Keep amounts as decimal strings or bigint throughout.
 6. Account for [transaction risk review](../src/lib/tx-risk/transaction.ts) when sizing the transport. The resolver already runs up to `RISK_LOOKUP_CONCURRENCY` (currently 8) lookups per review. Apply the shared Koios request limit across reviews and paginated reads. Keep the resolver's single shared retry for a failed address lookup and avoid multiplying attempts with automatic transport retries. Evict rejected promises so the retry makes a fresh request.
 
@@ -200,7 +200,7 @@ An isolated lockfile install passed TypeScript, the production build and the bun
 
 ### Phase 5 evidence, 27 December 2026
 
-The CI scenarios and Playwright bridge now use the [Node reader](../src/lib/server/koios/reader.ts) and the app's [transaction builder](../src/utils/get-tx-builder.ts). Both workflows keep the `ci-preprod-wallets` concurrency group and existing wallet, JWT and scenario checks. The optional `KOIOS_TOKEN_PREPROD` secret goes to containers at runtime. The legacy key variables are optional until the unused proxy and reader are deleted in Phase 6.
+The CI scenarios and Playwright bridge now use the [Node reader](../src/lib/server/koios/reader.ts) and the app's [transaction builder](../src/utils/get-tx-builder.ts). Both workflows keep the `ci-preprod-wallets` concurrency group and existing wallet, JWT and scenario checks. The optional `KOIOS_TOKEN` secret goes to containers at runtime. At this checkpoint the unused proxy and reader could still read optional legacy key variables. Phase 6 removed them.
 
 The [confirmation reader](../src/lib/server/koios/history.ts) requires positive validity evidence and excludes reference and collateral inputs. Read-only Preprod replay of all five [saved cases](evidence/plutus-acceptance-2026-10-27.json) verified funding references, amounts, datums, ordinary spending inputs, recovered payments, blocks, fees and validity. The [evidence script](../scripts/plutus-acceptance-evidence.mjs) independently looks up the original collateral reference in the owner's live UTxOs. Run it with `node --experimental-wasm-modules scripts/plutus-acceptance-evidence.mjs <persistent-state-dir> <report.json>`.
 
@@ -224,13 +224,46 @@ git grep -nE 'page\.(route|unroute)\(|epochs/latest|utils/txs|consumed_by_tx|val
 
 **Phase 6 checkpoint.** Run the local checks below on the combined branch. Report any unresolved references or skipped checks to André before his final commit. Include the phase summaries, test evidence, rollout steps and rollback procedure in the single PR description.
 
+### Phase 6 audit, 27 December 2026
+
+The legacy proxy, key reader, provider error parser and old cache namespace have been removed. The [chain throttle](../src/utils/chain-throttle.ts) preserves background pacing, backoff and the failure limit. It honours `Retry-After` on throttled reads. Registration and script lookups recognize a missing record only from a typed 404. The [wallet adapter](../src/utils/get-provider.ts) and [governance adapter](../src/lib/koios/governance.ts) still accept local lookup paths to preserve caller behaviour. The adapters translate them to validated operations before any network request.
+
+The remaining executable Blockfrost references are in [the Playwright guard](../e2e/helpers/koiosMocks.ts) and [the recipient test](../e2e/tests/recipients.spec.ts), which passes unexpected calls to that guard. Historical notes and the migration plan retain provider names. `NEXT_PUBLIC_UTXOS_PROJECT_ID` belongs to the separate wallet integration. Deployed secrets, external services and credentials were left untouched.
+
 ## Single PR and release checks
+
+### PR description for André
+
+**Migrate Multisig chain requests from Blockfrost to Koios**
+
+Merge `refactor/migrate-blockfrost-to-koios` into `preprod`. Preserve existing wallet, bot and MCP behaviour, signing rules and pending transaction storage. No database migration is required.
+
+1. Add a shared Koios transport with network validation, bounded pagination and same-origin browser reads.
+2. Use Koios parameters, evaluation and submission. Stop on uncertain submission results and retain the transaction hash for reconciliation.
+3. Move wallet balances, history, discovery, staking and script recovery to the new adapter.
+4. Migrate governance, ballot reminders and remaining governance API reads. Use the shared reader for balance snapshots.
+5. Switch CI, Playwright and evidence tools to Koios. Use one optional server-side `KOIOS_TOKEN` for both networks. Keep separate endpoints and rate limits.
+6. Remove the legacy proxy, credentials from app configuration and obsolete mocks. Update setup, API and test instructions.
+
+**Local checks on 27 December 2026**
+
+- A clean `npm ci` in an isolated checkout installed `@utxos/sdk` 0.1.5. TypeScript, the production build with two workers and the public bundle budget passed.
+- `npm run test:ci` passed 3,092 tests across both Jest configurations. Two opt-in bot database tests were skipped. The separate bot unit command passed all 391 tests. These totals overlap. Scheduled-job checks used mocked data for balance snapshots and ballot reminders.
+- All four mocked recipient tests passed in Chromium against the local production build. The browser and Node guards recorded no attempted Blockfrost calls during the local checks. No live transactions were signed or submitted.
+- The production build exposed `/api/koios` and `/api/koios-transaction`. It contained no legacy proxy. The initial scan of all 177 static assets found no test token values. The browser environment schema contained only the variable names. No browser JavaScript referenced Blockfrost.
+- `npm run lint` failed with seven errors on lines unchanged from `ff19cd4b`. Four are in `publicPageA11y.test.ts`, with one each in `resolveRegistrationScript.test.ts`, `trpc/botClaim.test.ts` and `useInviteUrl.ts`. These unrelated issues remain open.
+
+**Shared token follow-up** — After switching to one `KOIOS_TOKEN`, all 57 focused tests, typechecking, targeted lint, the production build and the bundle budget passed. The test token value was absent from all 177 browser assets. Both Compose setups resolved with and without the token. A mocked load check reached eight simultaneous requests on each network independently. The full CI and browser results above precede this change.
+
+**Release** — Run the Preprod API smoke workflow, normal Playwright suite and separate `plutus_matrix=true` run serially on the final commit. Verify signing, confirmation and collateral. Check both networks before deploying a shared build. Monitor read parity, rate limits, confirmations and scheduled jobs. Keep old credentials until the observation window passes.
+
+**Rollback** — Pause affected writes and jobs. Restore a verified release that still works on the same network. If none is available, keep the affected operations disabled. Reconcile uncertain submissions by transaction hash before retrying.
 
 ### Before opening the PR
 
-- [ ] Run a clean lockfile install. The inspected local UTXOS SDK was 0.0.78 while the lockfile specifies 0.1.5. Run `npm run typecheck`, `npm run lint`, `npm run test:ci`, `npm run test:bot:unit`, `npm run build` and the public bundle budget check.
-- [ ] Extend existing Jest suites for provider errors, proxy request guards, cost models, script recovery, registration, governance and balances. Include empty, multi-page and multi-asset wallets, spent outputs, partial pages, malformed bodies, 401/403/413/429/5xx, timeouts and epoch changes. Simulate ambiguous submission and verify the provider and witness recovery stop without a second broadcast. Check existing pending and free-input behaviour against the baseline.
-- [ ] Run the browser, Node and scheduled-job checks with outbound Blockfrost hosts denied. Inspect attempted calls, including SDK defaults. Check the built client for provider credentials.
+- [x] Run the clean lockfile install, typecheck, lint, CI suite, bot tests, build and bundle budget check. See the seven outstanding lint errors above.
+- [x] Extend existing Jest suites for provider errors, proxy request guards, cost models, script recovery, registration, governance and balances. Include empty, multi-page and multi-asset wallets, spent outputs, partial pages, malformed bodies, 401/403/413/429/5xx, timeouts and epoch changes. Simulate ambiguous submission and verify the provider and witness recovery stop without a second broadcast. Check existing pending and free-input behaviour against the baseline.
+- [x] Run the local browser, Node and scheduled-job checks with outbound Blockfrost hosts denied. Inspect attempted calls, including SDK defaults. Check the built client for provider credentials.
 
 ### Before merging the PR
 

@@ -21,7 +21,7 @@ const MAX_POOL_LOOKUPS = 5;
 const MAX_TITLE_LOOKUPS = 10;
 const GOV_BALLOT_TYPE = 1;
 
-type BlockfrostAsset = {
+type AssetRecord = {
   asset_name?: string | null;
   policy_id?: string;
   metadata?: { ticker?: string | null; name?: string | null; decimals?: number | null } | null;
@@ -77,7 +77,7 @@ export async function resolveAssetMetadata(
   await Promise.all(
     targets.map(async (unit) => {
       const info = await withBudget(
-        cachedGetAssetMetadata(provider, unit, network) as Promise<BlockfrostAsset | null>,
+        cachedGetAssetMetadata(provider, unit, network) as Promise<AssetRecord | null>,
         opts.budgetMs ?? 4000,
         null,
       );
@@ -126,7 +126,7 @@ export async function resolvePoolNames(
 
 /**
  * "txHash#index" → proposal title. The wallet's own ballots first (they
- * store titles next to each item, zero network cost), then Blockfrost with
+ * store titles next to each item, zero network cost), then Koios with
  * the IPFS gateway fallback under a shared budget.
  */
 export async function resolveProposalTitles(

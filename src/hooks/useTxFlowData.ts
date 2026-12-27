@@ -2,9 +2,9 @@ import { useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 
 import type {
-  BlockfrostTxUtxos,
+  ChainTxUtxos,
   TxFlowData,
-} from "@/types/blockfrost";
+} from "@/types/chain";
 import type { ResolvedInputMap } from "@/utils/token-flow";
 import { resolvedInputKey } from "@/utils/token-flow";
 import { getProvider } from "@/utils/get-provider";
@@ -64,7 +64,7 @@ export function useResolvedInputs(
     queries: uniqueHashes.map((hash) => ({
       queryKey: ["tx-utxos", network, hash],
       queryFn: async () =>
-        (await getProvider(network).get(`/txs/${hash}/utxos`)) as BlockfrostTxUtxos,
+        (await getProvider(network).get(`/txs/${hash}/utxos`)) as ChainTxUtxos,
       enabled: opts?.enabled ?? true,
       staleTime: Infinity,
       gcTime: Infinity,

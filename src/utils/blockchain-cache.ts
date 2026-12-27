@@ -7,7 +7,6 @@
 
 
 import { unstable_cache } from "next/cache";
-import type { IFetcher } from "@meshsdk/core";
 import type { getProvider } from "@/utils/get-provider";
 import type { KoiosReader } from "@/lib/koios/contracts";
 
@@ -53,7 +52,7 @@ export const CACHE_CONFIG = {
  * Generate a cache key for blockchain API calls
  */
 function getCacheKey(
-  provider: Pick<IFetcher, "fetchAddressUTxOs"> | KoiosReader,
+  provider: KoiosReader,
   network: number,
   endpoint: string,
   params?: Record<string, string | number>,
@@ -64,12 +63,10 @@ function getCacheKey(
         .map(([k, v]) => `${k}:${v}`)
         .join("_")}`
     : "";
-  if ("cacheNamespace" in provider && provider.network !== network) {
+  if (provider.network !== network) {
     throw new Error("Chain cache network mismatch");
   }
-  const namespace =
-    "cacheNamespace" in provider ? provider.cacheNamespace : "blockfrost-v1";
-  return `blockchain_${namespace}_${network}_${endpoint.replace(/\//g, "_")}${paramString}`;
+  return `blockchain_${provider.cacheNamespace}_${network}_${endpoint.replace(/\//g, "_")}${paramString}`;
 }
 
 /**
@@ -113,7 +110,7 @@ export async function cachedGet<T>(
  * @param network - Network ID (0 = preprod, 1 = mainnet)
  */
 export async function cachedFetchAddressUTxOs(
-  provider: Pick<IFetcher, "fetchAddressUTxOs"> | KoiosReader,
+  provider: KoiosReader,
   address: string,
   network: number,
 ) {

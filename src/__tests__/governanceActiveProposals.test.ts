@@ -1,3 +1,4 @@
+import { KoiosError } from "@/lib/koios/contracts";
 import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest, NextApiResponse } from "next";
 
@@ -190,15 +191,7 @@ describe("governanceActiveProposals API", () => {
         };
       }
       if (path === "/governance/proposals/tx-active/0/metadata") {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        throw JSON.stringify({
-          data: {
-            error: "Not Found",
-            message: "The requested component has not been found.",
-            status_code: 404,
-          },
-          status: 404,
-        });
+        throw new KoiosError(404);
       }
       return null;
     });
@@ -230,16 +223,7 @@ describe("governanceActiveProposals API", () => {
   it("returns an empty proposal list when Koios has no governance proposals", async () => {
     providerGetMock.mockImplementation(async (path) => {
       if (path.startsWith("/governance/proposals?")) {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        throw {
-          response: {
-            data: {
-              error: "Not Found",
-              message: "The requested component has not been found.",
-              status_code: 404,
-            },
-          },
-        };
+        throw new KoiosError(404);
       }
       return null;
     });
@@ -280,22 +264,10 @@ describe("governanceActiveProposals API", () => {
         ];
       }
       if (path === "/governance/proposals/tx-active/0") {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        throw {
-          response: {
-            status: 500,
-            data: { status_code: 500 },
-          },
-        };
+        throw new KoiosError(500);
       }
       if (path === "/governance/proposals/tx-active/0/metadata") {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        throw {
-          response: {
-            status: 500,
-            data: { status_code: 500 },
-          },
-        };
+        throw new KoiosError(500);
       }
       return null;
     });
@@ -503,8 +475,7 @@ describe("governanceActiveProposals API", () => {
 
     it("still answers with currentEpoch null when the epoch lookup fails", async () => {
       providerGetMock.mockImplementation(async (path) => {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        if (path === "/epochs/latest") throw { status: 503, data: {} };
+        if (path === "/epochs/latest") throw new KoiosError(503);
         if (path.startsWith("/governance/proposals?")) return [];
         return null;
       });
@@ -591,8 +562,7 @@ describe("governanceActiveProposals API", () => {
       const epoch = deferred();
       providerGetMock.mockImplementation(async (path) => {
         if (path === "/epochs/latest") return epoch.promise;
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        if (path.startsWith("/governance/proposals?")) throw { status: 429, data: {} };
+        if (path.startsWith("/governance/proposals?")) throw new KoiosError(429);
         return null;
       });
 
@@ -606,16 +576,14 @@ describe("governanceActiveProposals API", () => {
       });
       // The epoch lookup failing after the response is sent must be absorbed,
       // not surface as an unhandled rejection.
-      epoch.reject({ status: 500, data: {} });
+      epoch.reject(new KoiosError(500));
       await flush();
     });
 
     it("answers 500 when the list fails for another reason", async () => {
       providerGetMock.mockImplementation(async (path) => {
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        if (path === "/epochs/latest") throw { status: 500, data: {} };
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        if (path.startsWith("/governance/proposals?")) throw { status: 500, data: {} };
+        if (path === "/epochs/latest") throw new KoiosError(500);
+        if (path.startsWith("/governance/proposals?")) throw new KoiosError(500);
         return null;
       });
 

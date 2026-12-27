@@ -21,7 +21,7 @@ export type TokenFlowSource =
 /**
  * Fetches (lazily) and renders the token flow for one transaction. Mount
  * this only when the flow should actually be shown — mounting triggers the
- * Blockfrost fetches. `TokenFlowSection` below adds the collapsible chrome
+ * Koios fetches. `TokenFlowSection` below adds the collapsible chrome
  * used on cards; table rows with their own toggle render this directly.
  */
 export function TokenFlowContent({
@@ -191,7 +191,7 @@ export function FlowSection({
 
 /**
  * Collapsible "Token Flow" section for one transaction. Content (and its
- * Blockfrost fetches + the React Flow chunk) mounts only after the first
+ * Koios fetches + the React Flow chunk) mounts only after the first
  * expansion.
  */
 export default function TokenFlowSection({

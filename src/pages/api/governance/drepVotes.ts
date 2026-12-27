@@ -16,12 +16,7 @@ import type {
 /**
  * DRep vote history, joined with proposal titles/types.
  *
- * Sourced from Koios rather than Blockfrost because Blockfrost's
- * `/governance/dreps/{id}/votes` returns neither the proposal a vote was cast
- * on nor the rationale anchor (meta_url/meta_hash) — both of which this page
- * is about. Koios does not send CORS headers, so the browser can't call it
- * directly; this route proxies it server-side (shared helpers in
- * `@/lib/governance/koios`).
+ * Koios supplies the proposal link and rationale anchor for each vote.
  */
 
 /** bech32 payload charset — also guarantees the id is URL-safe to embed. */

@@ -64,15 +64,18 @@ unspent. Each case has five verified signing events: two funding signatures, one
 original-proposal signature and two replacement signatures. Original and replacement
 execution budgets match the offline values above. The independent read-only exporter
 rechecked all five confirmed transactions, exact script inputs, funding datums,
-recipient outputs and unspent collateral against Blockfrost before writing the report.
+recipient outputs and unspent collateral before writing the report.
 
-To reproduce that verification with the retained state and a preprod API key:
+To reproduce that verification with the retained state and Koios Preprod:
 
 ```powershell
-node scripts/plutus-acceptance-evidence.mjs <state-directory> <report.json>
+node --experimental-wasm-modules scripts/plutus-acceptance-evidence.mjs <state-directory> <report.json>
 ```
 
-The exporter reads `CI_BLOCKFROST_PREPROD_API_KEY`; it never signs or submits.
+The exporter uses the optional `KOIOS_TOKEN` runtime token. It checks
+transaction validity and ordinary inputs, using transaction CBOR when the
+validity flag is missing. It checks the exact collateral references separately
+against live UTxOs. It never signs or submits.
 Local raw recovery records remain in `ci-artifacts/phase5-matrix-state/`.
 Phase 6 local integration is complete. The maintainer removed human accessibility
 and deployment-specific checks from the completion scope on 2026-10-27; see the

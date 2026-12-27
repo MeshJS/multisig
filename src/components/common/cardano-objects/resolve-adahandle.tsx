@@ -1,9 +1,7 @@
 import { toast } from "@/hooks/use-toast";
 import { getProvider } from "@/utils/get-provider";
 
-// AdaHandle lookup is mainnet-only. Lazy-init the provider so the module
-// can be imported during SSR / page-data collection without requiring
-// NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET to be defined at module-load time.
+// Initialize the Mainnet handle reader on first use.
 let cachedProvider: ReturnType<typeof getProvider> | null = null;
 const getMainnetProvider = () => {
   if (!cachedProvider) cachedProvider = getProvider(1);

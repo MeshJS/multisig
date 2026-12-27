@@ -116,7 +116,7 @@ export async function auditPendingTxForProxyWallet(
     signerAddress: string;
     txCbor: string;
     context: string;
-    /** Test seam; defaults to the Blockfrost provider for the wallet's network. */
+    /** Test seam; defaults to the Koios provider for the wallet's network. */
     fetchProxyUtxos?: ProxyUtxoFetcher;
   },
 ): Promise<string | null> {

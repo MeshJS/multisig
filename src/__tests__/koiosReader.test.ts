@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, expect, it, jest } from "@jest/globals";
 import { bech32 } from "@scure/base";
-import type { BlockfrostProvider } from "@meshsdk/core";
 import { unstable_cache } from "next/cache";
 import { cachedFetchAddressUTxOs } from "@/utils/blockchain-cache";
 import { getKoiosReader } from "@/lib/server/koios/reader";
-import { koiosBase, koiosRows, txInfoRows } from "@/lib/server/koios/transport";
+import {
+  koiosBase,
+  koiosRows,
+  transactionRequest,
+  txInfoRows,
+} from "@/lib/server/koios/transport";
 import { getBrowserKoiosReader } from "@/lib/koios/client";
 import { createMockResponse, makeApiRequest } from "./apiTestUtils";
 import handler from "@/pages/api/koios";
@@ -55,8 +59,7 @@ beforeEach(() => {
   global.fetch = fetchMock.mockReset();
   process.env = {
     ...previousEnv,
-    KOIOS_TOKEN_PREPROD: "pp-test",
-    KOIOS_TOKEN_MAINNET: "main-test",
+    KOIOS_TOKEN: " shared-test ",
   };
 });
 afterEach(() => {
@@ -78,15 +81,15 @@ it("rejects bad networks, checksummed addresses on the wrong network and malform
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
-it("uses only network-specific bearer tokens and never redirects, caches or forwards a caller URL", async () => {
+it("uses a shared bearer token for reads on each network without redirects or caching", async () => {
   fetchMock
     .mockResolvedValueOnce(reply([], "*/0"))
     .mockResolvedValueOnce(reply([], "*/0"));
   await reader.fetchAddressUTxOs(address);
   await getKoiosReader(1).fetchAddressUTxOs(payment(1));
-  for (const [i, base, token] of [
-    [0, preprod, "pp-test"],
-    [1, main, "main-test"],
+  for (const [i, base] of [
+    [0, "https://preprod.koios.rest/api/v1"],
+    [1, "https://api.koios.rest/api/v1"],
   ] as const) {
     const [url, init] = fetchMock.mock.calls[i]!;
     expect(typeof url === "string" && url.split("?")[0]).toBe(
@@ -96,18 +99,30 @@ it("uses only network-specific bearer tokens and never redirects, caches or forw
       method: "POST",
       redirect: "error",
       cache: "no-store",
-      headers: { Authorization: "Bearer " + token },
+      headers: { Authorization: "Bearer shared-test" },
       body: JSON.stringify({ _addresses: [payment(i)], _extended: true }),
     });
   }
 });
 
-it("separates provider and network cache keys before reading cached balances", async () => {
-  const legacy = {
-    fetchAddressUTxOs: async () => [],
-  } as unknown as BlockfrostProvider;
+it("uses the same optional token for transaction requests on both networks", async () => {
+  fetchMock.mockImplementation(async () => reply({}));
+  for (const network of [0, 1] as const) {
+    await transactionRequest(network, { endpoint: "cli_protocol_params" });
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      koiosBase(network) + "/cli_protocol_params",
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: "Bearer shared-test" }),
+      }),
+    );
+  }
+  process.env.KOIOS_TOKEN = "  ";
+  await transactionRequest(1, { endpoint: "cli_protocol_params" });
+  expect(fetchMock.mock.calls[2]![1]?.headers).not.toHaveProperty("Authorization");
+});
+
+it("separates Koios network cache keys before reading cached balances", async () => {
   fetchMock.mockResolvedValueOnce(reply([])).mockResolvedValueOnce(reply([]));
-  await cachedFetchAddressUTxOs(legacy, address, 0);
   await cachedFetchAddressUTxOs(reader, address, 0);
   await cachedFetchAddressUTxOs(getKoiosReader(1), payment(1), 1);
   await expect(cachedFetchAddressUTxOs(reader, address, 1)).rejects.toThrow(
@@ -116,14 +131,13 @@ it("separates provider and network cache keys before reading cached balances", a
   expect(
     jest.mocked(unstable_cache).mock.calls.map((call) => call[1]?.[0]),
   ).toEqual([
-    expect.stringContaining("blockfrost-v1_0_"),
     expect.stringContaining("koios-v1_0_"),
     expect.stringContaining("koios-v1_1_"),
   ]);
 });
 
 it("preserves large token amounts, empty asset names and stable ties across capped pages", async () => {
-  delete process.env.KOIOS_TOKEN_PREPROD;
+  delete process.env.KOIOS_TOKEN;
   fetchMock
     .mockResolvedValueOnce(reply([row], "0-0/2"))
     .mockResolvedValueOnce(

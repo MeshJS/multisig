@@ -52,7 +52,7 @@ CI runs these stages in order:
   - `governance.ts`: deterministic governance proposal selection and ballot payload builder.
   - `runner.ts`: scenario/step execution engine.
   - `markdown.ts`: Markdown report rendering (run header, wallet balances table, scenario summary table, step detail sections with failure artifact blocks).
-  - `walletBalances.ts`: on-chain UTxO balance collection via Blockfrost (used by `walletBalanceSummary` in report).
+  - `walletBalances.ts`: on-chain UTxO balance collection via Koios (used by `walletBalanceSummary` in report).
   - `redact.ts`: recursive sensitive-value redaction for log-safe JSON serialisation.
 - `scenarios/`
   - `manifest.ts`: scenario registry and ordering only.
@@ -148,13 +148,13 @@ The first full-lifecycle steps for each eligible wallet type are ordered as:
 5. `v1.proxy.full.preflight.<walletType>`
 6. `v1.proxy.client-build-smoke.<walletType>` (non-critical)
 
-Step 6, `v1.proxy.client-build-smoke.<walletType>`, is a non-submitting step that calls `buildProxySetupTx` from `src/lib/proxy/txBuilders.ts` directly with a real `MeshTxBuilder` and Blockfrost-resolved UTxOs. It fetches UTxOs at the wallet script address and the bot payment address from Blockfrost, selects a param UTxO (≥ 20 ADA) and the branch's reserved ADA-only collateral, builds the setup transaction, and calls `txBuilder.complete()` to run the Aiken evaluator against preprod. It asserts that the result is a non-empty CBOR hex string and discards it without calling `addTransaction` or any signing step. This catches blueprint schema regressions (`plutus.json` validator index changes), `applyParamsToScript`/`resolveScriptHash` failures, Aiken evaluator errors, and `MeshTxBuilder` API changes that would not be caught by the mock-builder unit tests in `src/__tests__/proxyTxBuilders.test.ts`. Marked non-critical so a slow Blockfrost evaluator response does not block the lifecycle steps that follow.
+Step 6, `v1.proxy.client-build-smoke.<walletType>`, is a non-submitting step that calls `buildProxySetupTx` from `src/lib/proxy/txBuilders.ts` directly with a real `MeshTxBuilder` and Koios-resolved UTxOs. It fetches UTxOs at the wallet script address and the bot payment address from Koios, selects a param UTxO (≥ 20 ADA) and the branch's reserved ADA-only collateral, builds the setup transaction, and calls `txBuilder.complete()` to run the Aiken evaluator against preprod. It asserts that the result is a non-empty CBOR hex string and discards it without calling `addTransaction` or any signing step. This catches blueprint schema regressions (`plutus.json` validator index changes), `applyParamsToScript`/`resolveScriptHash` failures, Aiken evaluator errors, and `MeshTxBuilder` API changes that would not be caught by the mock-builder unit tests in `src/__tests__/proxyTxBuilders.test.ts`. Marked non-critical so a slow Koios evaluator response does not block the lifecycle steps that follow.
 
-Chain recovery is CI-only and evidence-based. It scans non-lovelace assets at the current bootstrap `walletAddress` (up to 25 asset candidates; excess are skipped), asks Blockfrost for each asset's mint transaction, tests the mint transaction inputs as candidate `paramUtxo` values with `deriveProxyScripts`, and only creates or reactivates a `Proxy` row when the derived `authTokenId` exactly matches the observed asset unit. The stored `proxyAddress` is taken from the mint transaction's own outputs (the one paying the proxy script hash) rather than re-derived with today's default stake credential, so proxies created before the proxy address switched to a self (script) stake credential are recovered at the address they actually use; orphan adoption likewise derives the stake credential from the adopted row's `proxyAddress`. This handles clean-database rebuilds where old proxy auth tokens and proxy DReps remain on-chain but the app has no `Proxy` rows. It cannot recover a proxy if the auth token is no longer discoverable at the current CI wallet address.
+Chain recovery is CI-only and evidence-based. It scans non-lovelace assets at the current bootstrap `walletAddress` (up to 25 asset candidates; excess are skipped), asks Koios for each asset's mint transaction, tests the mint transaction inputs as candidate `paramUtxo` values with `deriveProxyScripts`, and only creates or reactivates a `Proxy` row when the derived `authTokenId` exactly matches the observed asset unit. The stored `proxyAddress` is taken from the mint transaction's own outputs (the one paying the proxy script hash) rather than re-derived with today's default stake credential, so proxies created before the proxy address switched to a self (script) stake credential are recovered at the address they actually use; orphan adoption likewise derives the stake credential from the adopted row's `proxyAddress`. This handles clean-database rebuilds where old proxy auth tokens and proxy DReps remain on-chain but the app has no `Proxy` rows. It cannot recover a proxy if the auth token is no longer discoverable at the current CI wallet address.
 
 When preflight passes, each eligible wallet lifecycle creates its own proxy, finalizes the confirmed setup, exercises proxy spend, proxy DRep register/deregister, optional proxy voting when active governance proposals exist, then runs safe cleanup and asserts the proxy no longer appears in `GET /api/v1/proxies`. Proxy actions always use the branch's reserved bot payment-address collateral, which is distinct from both selected wallet spend inputs and other parallel branches' collateral. DRep registration selects an auth-token input plus additional wallet inputs when needed to meet the registration budget. The proposer/collateral owner is signer index 0 (`CI_MNEMONIC_1`), and signer index 1 (`CI_MNEMONIC_2`) broadcasts for the default threshold-2 proxy actions. After each broadcasted proxy action, the route-chain waits for the selected wallet inputs to disappear from fresh `freeUtxos` before proposing the next action. Cleanup may require two submitted transactions: a sweep transaction that empties the proxy address while returning every auth token to the wallet, followed by a burn transaction and cleanup finalization. The server-side auth-token audit refuses to persist or witness the burn if the proxy address still holds UTxOs (for example a deposit that landed between sweep and burn), so a failing burn step means the proxy needs another sweep first, not that the burn builder is broken. Cleanup selects every auth-token UTxO plus plain ADA wallet inputs up to a 4 ADA budget, because token UTxOs can hold only min-ADA and the burn has no other inputs to pay its fee and change from. If the initial cleanup call already returns a burn transaction, the optional burn proposal is skipped after that transaction is signed. Because this scenario runs on every PR, the default CI legacy, hierarchical, and SDK wallets must stay funded; one-UTxO shape problems are repaired by the self-split step, while true budget failures still fail the route-chain rather than skipping proxy lifecycle coverage.
 
-Runtime expectation: `scenario.proxy-smoke` is the quick, non-mutating proxy subset. `scenario.proxy-full-lifecycle` is a real-chain scenario with multiple broadcasts per eligible wallet and can dominate default PR smoke duration during slow preprod/Blockfrost periods. The expensive per-wallet lifecycles run in parallel by default after the isolation step, but the GitHub Actions job timeout is still intentionally higher than the nominal happy path to leave room for confirmation polling.
+Runtime expectation: `scenario.proxy-smoke` is the quick, non-mutating proxy subset. `scenario.proxy-full-lifecycle` is a real-chain scenario with multiple broadcasts per eligible wallet and can dominate default PR smoke duration during slow preprod/Koios periods. The expensive per-wallet lifecycles run in parallel by default after the isolation step, but the GitHub Actions job timeout is still intentionally higher than the nominal happy path to leave room for confirmation polling.
 
 For each tested wallet type, the `nativeScript` step stores decoded script payloads in step artifacts (`artifacts.nativeScripts`) and the list of script entry types (`artifacts.scriptTypes`) inside `ci-route-chain-report.md`, so script structure is visible during CI triage.
 
@@ -200,7 +200,7 @@ Runs when both `legacy` and `sdk` wallets are in context. Requires `CI_DREP_ANCH
 
 For each wallet type the scenario runs a pre-hygiene step followed by two sequential phases — register then retire — leaving the wallet in its pre-test DRep state. The legacy and SDK wallet branches run in parallel because they spend from distinct multisig wallets, while each branch keeps its register-before-retire ordering:
 
-**Pre-hygiene step** — checks on-chain DRep state via `GET /api/v1/drepInfo`. If the DRep is already registered (e.g. from a previous incomplete run), it proposes a `retire` tx, signs with both signers, and waits for on-chain confirmation. If the broadcast is rejected with `DRepNotRegistered` or similar errors, the credential is treated as already clean (stale Blockfrost cache false-positive) and the step succeeds silently.
+**Pre-hygiene step** — checks on-chain DRep state via `GET /api/v1/drepInfo`. If the DRep is already registered (e.g. from a previous incomplete run), it proposes a `retire` tx, signs with both signers, and waits for on-chain confirmation. If the broadcast is rejected with `DRepNotRegistered` or similar errors, the credential is treated as already clean (stale Koios cache false-positive) and the step succeeds silently.
 
 **Main test phases:**
 
@@ -223,7 +223,7 @@ Runs when the `sdk` wallet is in context. Does not require `CI_DREP_ANCHOR_URL`.
 
 The scenario runs three phases:
 
-**Pre-hygiene step** — before the main test, checks on-chain state via `GET /api/v1/stakeAccountInfo`. If the stake credential is already registered (e.g. from a previous incomplete run), it proposes a `deregister` tx, signs with both signers, and waits for on-chain confirmation. If the broadcast is rejected with `StakeKeyNotRegisteredDELEG` or similar errors, the credential is treated as already clean (stale Blockfrost cache false-positive) and the step succeeds silently.
+**Pre-hygiene step** — before the main test, checks on-chain state via `GET /api/v1/stakeAccountInfo`. If the stake credential is already registered (e.g. from a previous incomplete run), it proposes a `deregister` tx, signs with both signers, and waits for on-chain confirmation. If the broadcast is rejected with `StakeKeyNotRegisteredDELEG` or similar errors, the credential is treated as already clean (stale Koios cache false-positive) and the step succeeds silently.
 
 **Main test: `register_and_delegate`** — uses `register_and_delegate` rather than bare `register` because production `stakingCertificates.ts` includes `.certificateScript()` on the register cert. In Conway era a bare register cert with a script witness causes `ExtraneousScriptWitnessesUTXOW`; `register_and_delegate` avoids this because the delegate cert legitimately requires the same staking script. Each phase follows 6 steps (propose → pending → sign1 → sign2+broadcast → cleared → on-chain confirmation poll).
 
@@ -243,7 +243,7 @@ Primary variables (in workflow/compose):
 
 - `CI_JWT_SECRET`
 - `CI_MNEMONIC_1`, `CI_MNEMONIC_2`, `CI_MNEMONIC_3`
-- `CI_BLOCKFROST_PREPROD_API_KEY`
+- `KOIOS_TOKEN` (optional raw token for the app and runner at runtime, omitted for anonymous access)
 - `CI_NETWORK_ID`
 - `CI_WALLET_TYPES`
 - `CI_NUM_REQUIRED_SIGNERS` (default `2`): minimum signature threshold written into each created wallet's native script. Passed as `requiredSigners` during bootstrap. Also used by the `nativeScript` step to assert that the decoded `atLeast` script's `required` count matches, and by `scenario.create-wallet` as the `numRequiredSigners` parameter.
@@ -256,7 +256,7 @@ Primary variables (in workflow/compose):
 - `CI_DREP_ANCHOR_JSON` (required by the default run for `scenario.drep-certificates`): the raw JSON content of the CIP-119 DRep metadata document. Parsed and sent as `anchorJson`; the API computes the anchor data hash server-side — no outbound fetch anywhere. Both vars are forwarded into the `ci-runner` container via `docker-compose.ci.yml`.
 - `CI_STAKE_POOL_ID_HEX` (**required** for `scenario.stake-certificates`): hex stake pool id stored in bootstrap context and used as `poolId` in the `register_and_delegate` certificate body.
 - `CI_HTTP_RETRIES` (default `6`), `CI_HTTP_RETRY_DELAY_MS` (default `1000`), `CI_HTTP_MAX_RETRY_DELAY_MS` (default `30000`): route-chain API retry controls for transient responses (`408`, `418`, `429`, `500`, `502`, `503`, `504`). Exponential backoff with `Retry-After` header support. Defaults are long enough to ride out the app's 60-second in-process rate-limit window without changing app behavior.
-- `CI_RUN_WALLET_STATUS` (default `false`): when running the composed `ci-runner` command, set to `true` to print the optional pre-route wallet balance check. The route-chain report always collects end-of-run wallet balances, so the default CI path skips this extra Blockfrost lookup.
+- `CI_RUN_WALLET_STATUS` (default `false`): when running the composed `ci-runner` command, set to `true` to print the optional pre-route wallet balance check. The route-chain report always collects end-of-run wallet balances, so the default CI path skips this extra Koios lookup.
 
 Compose forwarding note: `docker-compose.ci.yml` only forwards the variables declared in the `ci-runner` service's `environment` block from the host shell. `CI_TRANSFER_LOVELACE`, `CI_HTTP_RETRIES`, `CI_HTTP_RETRY_DELAY_MS`, `CI_HTTP_MAX_RETRY_DELAY_MS`, and `CI_PROXY_FULL_LIFECYCLE_PARALLEL` are **not** in that block — setting them in your shell has no effect on a compose run. They fall back to their in-code defaults unless you pass them explicitly on the `run` command, e.g. `docker compose -f docker-compose.ci.yml run --rm -e CI_TRANSFER_LOVELACE=3000000 ci-runner ...`.
 
@@ -380,7 +380,7 @@ $env:CI_JWT_SECRET="..."
 $env:CI_MNEMONIC_1="..."
 $env:CI_MNEMONIC_2="..."
 $env:CI_MNEMONIC_3="..."
-$env:CI_BLOCKFROST_PREPROD_API_KEY="..."
+# $env:KOIOS_TOKEN="..."  # Optional
 $env:CI_NETWORK_ID="0"
 $env:CI_WALLET_TYPES="legacy,hierarchical,sdk"
 $env:SIGN_BROADCAST="true"
@@ -439,7 +439,7 @@ docker compose -f docker-compose.ci.yml run --rm `
   ci-runner node .ci-dist/bootstrap.mjs
 ```
 
-Optional: confirm wallets are funded on-chain before running route-chain (uses `CI_CONTEXT_PATH` and `CI_BLOCKFROST_PREPROD_API_KEY`; same total-balance semantics as `walletBalanceSummary` in the route-chain report). Flags: `--json` (machine-readable summary only), `--strict` (exit with status 1 if balance collection fails). The composed `ci-runner` skips this by default; set `CI_RUN_WALLET_STATUS=true` if you want it included there.
+Optional: confirm wallets are funded on-chain before running route-chain (uses `CI_CONTEXT_PATH` and optionally `KOIOS_TOKEN`, same total-balance semantics as `walletBalanceSummary` in the route-chain report). Flags: `--json` (machine-readable summary only), `--strict` (exit with status 1 if balance collection fails). The composed `ci-runner` skips this by default; set `CI_RUN_WALLET_STATUS=true` if you want it included there.
 
 ```powershell
 docker compose -f docker-compose.ci.yml run --rm `
@@ -482,7 +482,7 @@ export CI_JWT_SECRET="..."
 export CI_MNEMONIC_1="..."
 export CI_MNEMONIC_2="..."
 export CI_MNEMONIC_3="..."
-export CI_BLOCKFROST_PREPROD_API_KEY="..."
+# export KOIOS_TOKEN="..."  # Optional
 export CI_NETWORK_ID="0"
 export CI_WALLET_TYPES="legacy,hierarchical,sdk"
 export SIGN_BROADCAST="true"
@@ -542,7 +542,7 @@ docker compose -f docker-compose.ci.yml run --rm \
   ci-runner node .ci-dist/bootstrap.mjs
 ```
 
-Optional: confirm wallets are funded on-chain before running route-chain (uses `CI_CONTEXT_PATH` and `CI_BLOCKFROST_PREPROD_API_KEY`; same total-balance semantics as `walletBalanceSummary` in the route-chain report). Flags: `--json` (machine-readable summary only), `--strict` (exit with status 1 if balance collection fails). The composed `ci-runner` skips this by default; set `CI_RUN_WALLET_STATUS=true` if you want it included there.
+Optional: confirm wallets are funded on-chain before running route-chain (uses `CI_CONTEXT_PATH` and optionally `KOIOS_TOKEN`, same total-balance semantics as `walletBalanceSummary` in the route-chain report). Flags: `--json` (machine-readable summary only), `--strict` (exit with status 1 if balance collection fails). The composed `ci-runner` skips this by default; set `CI_RUN_WALLET_STATUS=true` if you want it included there.
 
 ```bash
 docker compose -f docker-compose.ci.yml run --rm \
