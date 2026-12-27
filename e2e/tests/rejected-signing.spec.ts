@@ -27,9 +27,7 @@ import type { Page } from "@playwright/test";
 
 const FAKE_UTXO_TX_HASH = "1".repeat(64);
 
-// Serve one fake 5 ADA UTxO for every address the page asks about. The specs
-// never broadcast, so the UTxO does not need to exist on-chain; page 2+ must
-// return [] so BlockfrostProvider's pagination loop terminates.
+// Serve one fake 5 ADA UTxO for every address the page asks about.
 async function mockAllUtxos(page: Page, walletAddress: string): Promise<void> {
   await mockParameters(page);
   await mockRead(page, "addressUTxOs", () => [

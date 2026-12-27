@@ -1,4 +1,4 @@
-import { mockRead, meshOutput } from "../helpers/koiosMocks";
+import { registerMockedChain, expectReads, mockRead, meshOutput } from "../helpers/koiosMocks";
 import { resolvePlutusScriptAddress } from "@meshsdk/core";
 import { csl } from "@meshsdk/core-csl";
 import superjson from "superjson";
@@ -8,9 +8,7 @@ import { mockTxFlowReads, mockWalletUtxos } from "../helpers/phase3Mocks";
 import { createThrowawayWallet } from "../helpers/apiHelpers";
 import { plutusCases, datumHash } from "../helpers/plutusAcceptance";
 
-test.afterEach(async ({ page }) => {
-  await page.unrouteAll({ behavior: "ignoreErrors" });
-});
+registerMockedChain();
 
 test("configure and revalidate an explicit Plutus input while incomplete builds stay disabled", async ({
   page,
@@ -37,6 +35,7 @@ test("configure and revalidate an explicit Plutus input while incomplete builds 
   };
   let spent = false;
   await authenticateAs(page, 0);
+  expectReads(page, "addressUTxOs", "txOutputs");
   await mockWalletUtxos(page);
   await mockRead(page, "txOutputs", (r) =>
     r.hash === hash ? [meshOutput(output)] : undefined,
@@ -155,6 +154,7 @@ for (const scenario of plutusCases) {
       ),
     ).to_hex();
     await authenticateAs(page, 0);
+    expectReads(page, "addressUTxOs", "txOutputs");
     await mockWalletUtxos(page);
     await mockTxFlowReads(page, wallet.walletAddress, {
       lovelace: "600000000",

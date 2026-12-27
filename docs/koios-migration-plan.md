@@ -1,6 +1,6 @@
 # Migrate Mesh Multisig from Blockfrost to Koios
 
-Proposed 27 December 2026. Reviewed against [preprod at ff19cd4b](https://github.com/MeshJS/multisig/commit/ff19cd4b84cf6982af98dc58a297ca8420f32617) after [PR #492](https://github.com/MeshJS/multisig/pull/492) added parallel transaction risk lookups. Phases 1–4 route transaction building, evaluation, app-managed submission, wallet reads, staking, multisig discovery, governance and ballot deadline checks through Koios. Test infrastructure, configuration and legacy cleanup remain in Phases 5–6.
+Proposed 27 December 2026. Reviewed against [preprod at ff19cd4b](https://github.com/MeshJS/multisig/commit/ff19cd4b84cf6982af98dc58a297ca8420f32617) after [PR #492](https://github.com/MeshJS/multisig/pull/492) added parallel transaction risk lookups. Phases 1–5 route app, scheduled job and test infrastructure chain requests through Koios. Phase 6 removes the unused integration and verifies the combined branch.
 
 **Target Preprod by 29 December and Mainnet by 15 January.** [Blockfrost's shutdown notice](https://blog.blockfrost.io/blockfrost-is-shutting-down/) gives 30 December 2026 for Preprod and IPFS and 31 January 2027 for Mainnet. It gives no cutoff hour. [Demeter's instructions](https://demeter.run/docs/blockfrost) cover its own compatible service. Koios has different operations, request bodies and responses.
 
@@ -22,7 +22,7 @@ Work on one migration branch based on `preprod`. Each phase should leave the bra
 | [x] | 2. Transaction building, evaluation and submission | `feat(koios): support transaction building, evaluation and submission` |
 | [x] | 3. Wallet and discovery | `feat(koios): migrate wallet data, staking and multisig discovery` |
 | [x] | 4. Governance | `feat(koios): migrate governance queries and deadline jobs` |
-| [ ] | 5. CI and configuration | `test(koios): migrate browser tests, CI and runtime configuration` |
+| [x] | 5. CI and configuration | `test(koios): migrate browser tests, CI and runtime configuration` |
 | [ ] | 6. Cleanup and verification | `chore(koios): remove Blockfrost integration and update runbooks` |
 
 Open **one PR into `preprod` after Phase 6**. Review the commits in order and run the release checks on the combined change. The main risk is discovering a cross-feature failure too late for the Preprod cutoff. Test the transaction path early and allow time for the two live workflows, which share test wallets and run serially.
@@ -197,6 +197,18 @@ An isolated lockfile install passed TypeScript, the production build and the bun
 - Update `src/env.js`, `.env.example`, Jest setup, `Dockerfile.ci`, both CI and Playwright Compose files, and the `pr-multisig-v1-smoke` and `pr-playwright-browser` workflows. Remove mandatory public keys and old secret-based skip conditions. Inject any Koios credentials at runtime only. Keep unrelated wallet and JWT secret checks. A skipped live job provides no cutover evidence.
 
 **Phase 5 checkpoint.** Build the app and both test environments without Blockfrost keys. Run the bot unit suite and use `npm run test:e2e` with a filter for the mocked Playwright flows. Verify both workflows still select their intended live scenarios and preserve the shared wallet concurrency group.
+
+### Phase 5 evidence, 27 December 2026
+
+The CI scenarios and Playwright bridge now use the [Node reader](../src/lib/server/koios/reader.ts) and the app's [transaction builder](../src/utils/get-tx-builder.ts). Both workflows keep the `ci-preprod-wallets` concurrency group and existing wallet, JWT and scenario checks. The optional `KOIOS_TOKEN_PREPROD` secret goes to containers at runtime. The legacy key variables are optional until the unused proxy and reader are deleted in Phase 6.
+
+The [confirmation reader](../src/lib/server/koios/history.ts) requires positive validity evidence and excludes reference and collateral inputs. Read-only Preprod replay of all five [saved cases](evidence/plutus-acceptance-2026-10-27.json) verified funding references, amounts, datums, ordinary spending inputs, recovered payments, blocks, fees and validity. The [evidence script](../scripts/plutus-acceptance-evidence.mjs) independently looks up the original collateral reference in the owner's live UTxOs. Run it with `node --experimental-wasm-modules scripts/plutus-acceptance-evidence.mjs <persistent-state-dir> <report.json>`.
+
+The local production build without Blockfrost keys, TypeScript, bundle budget, 391 bot unit tests, 49 focused tests and four mocked recipient browser tests passed. Playwright discovered 148 tests, including all three ring legs and the five opt-in Plutus cases. ESLint found 16 errors on unchanged lines in the browser fixtures, specs and proxy CI script.
+
+Both Compose environments built without Blockfrost keys. Docker disconnected during the first app build with 31 Next.js workers. The isolated retry used `CIRCLE_NODE_TOTAL=3 npm run build` for two workers. The checked-in Dockerfile retains its existing worker settings.
+
+Historical replay and discovery do not verify fresh signing, submission, current collateral or deployed CI. Run those workflows under the shared wallet lease before rollout. No transactions were signed or broadcast during these checks.
 
 ## Phase 6 — Remove the old integration and verify the branch
 

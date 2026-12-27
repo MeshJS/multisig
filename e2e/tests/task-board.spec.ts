@@ -10,7 +10,7 @@
 //     ticking the card narrows the payout to it, and the dialog lists it checked;
 //     the preview is requested from the server, which builds against the
 //     wallet's spendable UTxOs. A throwaway wallet has none and the preview
-//     runs server-side (browser Blockfrost mocks do not reach it), so the spec
+//     runs server-side (browser Koios mocks do not reach it), so the spec
 //     asserts the graceful error path rather than a created transaction. The
 //     preview → confirm pipeline is covered by unit and tRPC tests.
 //   - delete the task

@@ -1,3 +1,4 @@
+import { registerMockedChain, expectReads } from "../helpers/koiosMocks";
 // Phase 3 item 7: DRep and governance UI.
 //
 // Proves governance actions can be initiated from the browser without
@@ -21,12 +22,13 @@
 // which is why staking-ui covers propose-to-pending and this spec does not.
 // DRep certificate building/broadcast stays in route-chain coverage
 // (scripts/ci drep-certificates).
-
 import { test, expect } from "../fixtures/authFixture";
 import type { Page } from "@playwright/test";
 import { loadContext } from "../helpers/contextLoader";
 import { createThrowawayWallet, trpcMutate } from "../helpers/apiHelpers";
 import { mockWalletUtxos, mockGovernanceState, MOCK_PROPOSAL_TITLE } from "../helpers/phase3Mocks";
+
+registerMockedChain();
 
 // DRepForm textareas in DOM order; the fields have no placeholders or testids.
 const TEXTAREA_INDEX = { bio: 0, objectives: 1, motivations: 2, qualifications: 3 };
@@ -113,6 +115,7 @@ test.describe("governance and DRep UI", () => {
     );
     await mockWalletUtxos(page);
     await mockGovernanceState(page);
+    expectReads(page, "drep", "proposals");
 
     await page.goto(`/wallets/${wallet.walletId}/governance`);
 

@@ -45,7 +45,7 @@ jobs:
       CI_MNEMONIC_1: ${{ secrets.CI_MNEMONIC_1 }}
       CI_MNEMONIC_2: ${{ secrets.CI_MNEMONIC_2 }}
       CI_MNEMONIC_3: ${{ secrets.CI_MNEMONIC_3 }}
-      CI_BLOCKFROST_PREPROD_API_KEY: ${{ secrets.CI_BLOCKFROST_PREPROD_API_KEY }}
+      KOIOS_TOKEN_PREPROD: ${{ secrets.KOIOS_TOKEN_PREPROD }}
       CI_NETWORK_ID: "0"
       CI_NUM_REQUIRED_SIGNERS: ${{ github.event_name == 'workflow_dispatch' && inputs.required_signers || '2' }}
       CI_WALLET_TYPES: "legacy,hierarchical,sdk"
@@ -69,7 +69,7 @@ jobs:
         id: check-secrets
         shell: bash
         run: |
-          if [[ -z "$CI_JWT_SECRET" && -z "$CI_MNEMONIC_1" && -z "$CI_MNEMONIC_2" && -z "$CI_MNEMONIC_3" && -z "$CI_BLOCKFROST_PREPROD_API_KEY" ]]; then
+          if [[ -z "$CI_JWT_SECRET" && -z "$CI_MNEMONIC_1" && -z "$CI_MNEMONIC_2" && -z "$CI_MNEMONIC_3" ]]; then
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "Multisig v1 smoke skipped: CI_* secrets not available to this run (e.g. dependabot-triggered)."
           else
@@ -85,7 +85,6 @@ jobs:
           [[ -n "$CI_MNEMONIC_1" ]] || missing+=("CI_MNEMONIC_1")
           [[ -n "$CI_MNEMONIC_2" ]] || missing+=("CI_MNEMONIC_2")
           [[ -n "$CI_MNEMONIC_3" ]] || missing+=("CI_MNEMONIC_3")
-          [[ -n "$CI_BLOCKFROST_PREPROD_API_KEY" ]] || missing+=("CI_BLOCKFROST_PREPROD_API_KEY")
 
           route_scenarios=",${CI_ROUTE_SCENARIOS//[[:space:]]/},"
           default_route_chain=false

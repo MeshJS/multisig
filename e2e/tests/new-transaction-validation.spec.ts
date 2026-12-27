@@ -1,7 +1,9 @@
-import { mockRead, meshOutput } from "../helpers/koiosMocks";
+import { registerMockedChain, expectReads, mockRead, meshOutput } from "../helpers/koiosMocks";
 import { test, expect } from "../fixtures/authFixture";
 import { getWallet, loadContext } from "../helpers/contextLoader";
 import type { Page } from "@playwright/test";
+
+registerMockedChain();
 
 const SMALL_UTXO = {
   tx_hash: "1".repeat(64),
@@ -13,6 +15,7 @@ const SMALL_UTXO = {
 };
 
 async function mockUtxos(page: Page, address: string): Promise<void> {
+  expectReads(page, "addressUTxOs");
   await mockRead(page, "addressUTxOs", (r) =>
     r.address === address
       ? [meshOutput({ ...SMALL_UTXO, address })]

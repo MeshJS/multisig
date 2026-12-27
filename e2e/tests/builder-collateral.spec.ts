@@ -1,8 +1,10 @@
-import { mockRead, meshOutput } from "../helpers/koiosMocks";
+import { registerMockedChain, expectReads, mockRead, meshOutput } from "../helpers/koiosMocks";
 import { csl } from "@meshsdk/core-csl";
 import { test, expect } from "../fixtures/authFixture";
 import { getWallet, loadContext } from "../helpers/contextLoader";
 import { mockWalletUtxos } from "../helpers/phase3Mocks";
+
+registerMockedChain();
 
 test("select existing wallet collateral, keep exposure visible, and reject spent selections", async ({
   page,
@@ -19,6 +21,7 @@ test("select existing wallet collateral, keep exposure visible, and reject spent
   );
   const cbor = csl.TransactionUnspentOutput.new(input, output).to_hex();
   await authenticateAs(page, 0);
+  expectReads(page, "addressUTxOs");
   await mockWalletUtxos(page);
   let spent = false;
   await mockRead(page, "addressUTxOs", (r) =>

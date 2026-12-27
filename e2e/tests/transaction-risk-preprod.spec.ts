@@ -1,3 +1,4 @@
+import { confirmedPreprodTransaction } from "../../src/lib/server/koios/history";
 import fs from "node:fs";
 import type { Page } from "@playwright/test";
 import { resolveTxHash } from "@meshsdk/core-cst";
@@ -39,8 +40,6 @@ test("controlled preprod funding, replacement and independent co-signing", async
   test.setTimeout(25 * 60_000);
   page.setDefaultTimeout(60_000);
   const context = loadContext();
-  const key = process.env.CI_BLOCKFROST_PREPROD_API_KEY;
-  expect(key?.startsWith("preprod")).toBe(true);
   expect(context.networkId).toBe(0);
   expect(Number(process.env.CI_NUM_REQUIRED_SIGNERS ?? "2")).toBe(2);
   const wallet = getWallet(context, "legacy");
@@ -160,13 +159,9 @@ test("controlled preprod funding, replacement and independent co-signing", async
     await expect
       .poll(
         async () => {
-          const response = await page.request.get(
-            `https://cardano-preprod.blockfrost.io/api/v0/txs/${hash}/utxos`,
-            { headers: { project_id: key! } },
-          );
-          if (response.status() === 404) return false;
-          expect(response.ok()).toBe(true);
-          outputs = (await response.json()).outputs;
+          const tx = await confirmedPreprodTransaction(hash);
+          if (!tx) return false;
+          outputs = tx.outputs;
           return true;
         },
         { timeout: 180_000, intervals: [5_000, 10_000] },

@@ -36,7 +36,7 @@ jobs:
       CI_MNEMONIC_1: ${{ secrets.CI_MNEMONIC_1 }}
       CI_MNEMONIC_2: ${{ secrets.CI_MNEMONIC_2 }}
       CI_MNEMONIC_3: ${{ secrets.CI_MNEMONIC_3 }}
-      CI_BLOCKFROST_PREPROD_API_KEY: ${{ secrets.CI_BLOCKFROST_PREPROD_API_KEY }}
+      KOIOS_TOKEN_PREPROD: ${{ secrets.KOIOS_TOKEN_PREPROD }}
       CI_NETWORK_ID: "0"
       CI_WALLET_TYPES: "legacy,hierarchical,sdk"
       CI_NUM_REQUIRED_SIGNERS: "2"
@@ -57,7 +57,6 @@ jobs:
           [[ -n "$CI_MNEMONIC_1" ]] || missing+=("CI_MNEMONIC_1")
           [[ -n "$CI_MNEMONIC_2" ]] || missing+=("CI_MNEMONIC_2")
           [[ -n "$CI_MNEMONIC_3" ]] || missing+=("CI_MNEMONIC_3")
-          [[ -n "$CI_BLOCKFROST_PREPROD_API_KEY" ]] || missing+=("CI_BLOCKFROST_PREPROD_API_KEY")
           [[ -n "$CI_DREP_ANCHOR_JSON" ]] || missing+=("CI_DREP_ANCHOR_JSON")
           [[ -n "$CI_STAKE_POOL_ID_HEX" ]] || missing+=("CI_STAKE_POOL_ID_HEX")
           if [[ "${#missing[@]}" -gt 0 ]]; then

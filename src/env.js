@@ -92,8 +92,8 @@ export const env = createEnv({
    * `NEXT_PUBLIC_`.
    */
   client: {
-    NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET: z.string(),
-    NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD: z.string(),
+    NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET: z.string().optional(),
+    NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD: z.string().optional(),
     NEXT_PUBLIC_UTXOS_PROJECT_ID: z.string().optional(),
     NEXT_PUBLIC_NETWORK_ID: z.string().default("0"),
     /**

@@ -8,6 +8,9 @@ import {
   resetLabel1854Cache,
 } from "@/lib/server/label1854Index";
 import { assetHistory } from "@/lib/server/koios/wallet";
+import { confirmedPreprodTransaction } from "@/lib/server/koios/history";
+import { collectWalletBalanceSummary } from "../../scripts/ci/framework/walletBalances";
+import type { CIBootstrapContext } from "../../scripts/ci/framework/types";
 import { resolveTransactionRisks } from "@/lib/tx-risk/transaction";
 import { onChainTxToTokenFlow } from "@/utils/token-flow/from-onchain";
 import { fetchVoteDelegation } from "@/lib/staking/vote-delegation";
@@ -206,6 +209,60 @@ it("keeps summaries for a failed detail batch and still loads later batches", as
   await expect(provider.get(`/txs/${hash}/utxos`)).rejects.toMatchObject({
     status: 404,
   });
+});
+
+it("keeps CI balance totals exact and reports provider failures separately", async () => {
+  const context: CIBootstrapContext = {
+    schemaVersion: 3,
+    createdAt: new Date().toISOString(),
+    apiBaseUrl: "http://localhost",
+    networkId: 0,
+    walletTypes: ["legacy"],
+    wallets: [
+      { type: "legacy", walletId: "test", walletAddress: own, signerAddresses: [] },
+    ],
+    bots: [],
+    signerAddresses: [],
+    signerStakeAddresses: [],
+  };
+  mock
+    .mockResolvedValueOnce(Response.json([
+      { ...live, value: "9007199254740993" },
+      { ...live, tx_index: 1, value: "10" },
+    ]))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  const summary = await collectWalletBalanceSummary(context);
+  expect(summary.byWalletId.test).toMatchObject({
+    lovelace: "9007199254741003",
+    utxoCount: 2,
+  });
+  const failed = await collectWalletBalanceSummary(context);
+  expect(failed.error).toBeTruthy();
+  expect(failed.byWalletId).toEqual({});
+});
+
+it("only accepts confirmed valid ordinary inputs as Plutus spend evidence", async () => {
+  const confirmed = {
+    ...tx,
+    block_hash: second,
+    valid_contract: true,
+    collateral_inputs: [{ ...row, tx_index: 1 }],
+    reference_inputs: [{ ...row, tx_index: 2 }],
+  };
+  mock
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([confirmed]))
+    .mockResolvedValueOnce(Response.json([{ ...confirmed, valid_contract: false }]))
+    .mockResolvedValueOnce(Response.json([{ ...confirmed, valid_contract: null }]))
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await expect(confirmedPreprodTransaction(hash)).resolves.toBeUndefined();
+  const result = await confirmedPreprodTransaction(hash);
+  expect(result?.inputs.map((input) => input.output_index)).toEqual([0]);
+  expect(result).toMatchObject({ block: second, fees: tx.fee, valid_contract: true });
+  await expect(confirmedPreprodTransaction(hash)).rejects.toThrow(/failed script/);
+  await expect(confirmedPreprodTransaction(hash)).rejects.toThrow(/Missing transaction validity/);
+  await expect(confirmedPreprodTransaction(hash)).rejects.toMatchObject({ status: 403 });
 });
 
 it("keeps script failures limited to consumed collateral and the return", async () => {

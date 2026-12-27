@@ -5,7 +5,7 @@ import {
   transactionHash,
   outputIndex,
 } from "../../koios/contracts";
-import { koiosRows, txInfoRows } from "./transport";
+import { koiosBase, koiosRows, txInfoRows } from "./transport";
 import { collateralOutput } from "./collateral";
 
 const index = z.number().int().nonnegative().safe();
@@ -90,9 +90,10 @@ export function txUtxos(t: Tx) {
   };
 }
 
-export async function scriptValidity(base: string, t: z.infer<typeof detail>) {
+export async function scriptValidity(base: string, t: z.infer<typeof detail>, requireEvidence = false) {
   if (typeof t.valid_contract === "boolean") return t.valid_contract;
   if (
+    !requireEvidence &&
     !t.plutus_contracts.length &&
     !t.collateral_inputs.length &&
     !t.collateral_output
@@ -123,6 +124,29 @@ export async function scriptValidity(base: string, t: z.infer<typeof detail>) {
   return valid;
 }
 const flags = { _inputs: true, _assets: true, _scripts: true, _bytecode: true };
+// Acceptance checks must prove validity even for a funding transaction with
+// no redeemers. An empty index result is the only reason to keep polling.
+export async function confirmedPreprodTransaction(hash: string) {
+  const base = koiosBase(0)!;
+  const { rows } = await txInfoRows(base, [transactionHash.parse(hash)], {
+    ...flags,
+    _withdrawals: true,
+    _certs: true,
+  });
+  if (!rows.length) return undefined;
+  const t = detail.extend({ block_hash: transactionHash }).parse(rows[0]);
+  if (!(await scriptValidity(base, t, true)))
+    throw new KoiosError(502, "Confirmed transaction failed script validation");
+  const { inputs, outputs } = txUtxos(t);
+  return {
+    block: t.block_hash,
+    fees: t.fee,
+    valid_contract: true,
+    inputs: inputs.filter((i) => !i.collateral && !i.reference),
+    outputs: outputs.filter((o) => !o.collateral),
+  };
+}
+
 export async function transactionData(
   base: string,
   hash: string,

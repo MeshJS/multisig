@@ -1,6 +1,6 @@
 import { csl } from "@meshsdk/core-csl";
 import { resolveScriptRef } from "@meshsdk/core-cst";
-import { getSignerUtxos } from "../../e2e/helpers/blockfrostUtils";
+import { getSignerUtxos } from "../../e2e/helpers/koiosUtils";
 import {
   collateral,
   TOKEN,
@@ -10,22 +10,17 @@ import {
 } from "./fixtures/tx-risk";
 
 const mockFetchAddressUTxOs = jest.fn();
-jest.mock("@meshsdk/core", () => ({
-  BlockfrostProvider: jest.fn().mockImplementation(() => ({
+jest.mock("@/lib/server/koios/reader", () => ({
+  getKoiosReader: jest.fn().mockImplementation(() => ({
     fetchAddressUTxOs: mockFetchAddressUTxOs,
   })),
 }));
 
-const previousKey = process.env.CI_BLOCKFROST_PREPROD_API_KEY;
 afterEach(() => {
-  if (previousKey === undefined)
-    delete process.env.CI_BLOCKFROST_PREPROD_API_KEY;
-  else process.env.CI_BLOCKFROST_PREPROD_API_KEY = previousKey;
   mockFetchAddressUTxOs.mockReset();
 });
 
 test("test wallet returns CIP-30 CBOR preserving output references, assets, datum and script", async () => {
-  process.env.CI_BLOCKFROST_PREPROD_API_KEY = "preprod-test-key";
   const scriptRef = resolveScriptRef({ type: "sig", keyHash: KEY_HASH });
   mockFetchAddressUTxOs.mockResolvedValue([
     {
@@ -69,7 +64,6 @@ test("test wallet returns CIP-30 CBOR preserving output references, assets, datu
 });
 
 test("provider failure is surfaced instead of claiming the wallet has no UTxOs", async () => {
-  process.env.CI_BLOCKFROST_PREPROD_API_KEY = "preprod-test-key";
   mockFetchAddressUTxOs.mockRejectedValue(new Error("Provider unavailable"));
   await expect(getSignerUtxos(collateral.output.address)).rejects.toThrow(
     "Provider unavailable",

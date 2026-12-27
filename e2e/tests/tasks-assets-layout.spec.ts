@@ -1,4 +1,4 @@
-import { mockRead, meshOutput } from "../helpers/koiosMocks";
+import { registerMockedChain, expectReads, mockRead, meshOutput } from "../helpers/koiosMocks";
 import { captureLayoutComparison } from "../helpers/layoutComparison";
 import { expect, type Locator, type Page } from "@playwright/test";
 import superjson from "superjson";
@@ -7,6 +7,7 @@ import { mockNavigationWallets } from "../helpers/navigationWallet";
 import { loadContext } from "../helpers/contextLoader";
 import { COLUMNS } from "../../src/components/pages/wallet/tasks/types";
 
+registerMockedChain();
 const longName = "TreasuryRelease".repeat(12);
 const unit = "a".repeat(56) + "546f6b656e";
 
@@ -154,6 +155,8 @@ for (const width of [375, 412, 768, 820, 1024, 1280, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       await authenticateAs(page, 0);
       const wallet = await setup(page, populated);
+      expectReads(page, "addressUTxOs");
+      if (populated) expectReads(page, "asset");
       await page.goto(`/wallets/${wallet.walletId}/assets`);
       const assets = page.getByTestId("assets-content");
       await expect(
@@ -352,6 +355,7 @@ test("Assets retains full card width while balances load", async ({
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
+  expectReads(page, "addressUTxOs", "asset");
   await mockRead(page, "addressUTxOs", async () => {
     await gate;
     return undefined;

@@ -1,4 +1,4 @@
-import { mockRead, meshOutput } from "../helpers/koiosMocks";
+import { registerMockedChain, expectReads, mockRead, meshOutput } from "../helpers/koiosMocks";
 // Phase 2 item 5: Responsive smoke tests.
 //
 // Catches layout regressions on common mobile viewports for the core screens:
@@ -10,13 +10,14 @@ import { mockRead, meshOutput } from "../helpers/koiosMocks";
 // These are pure-UI checks against the bootstrap legacy wallet — no signing,
 // no transaction creation, no chain writes. The new-transaction test mocks
 // the UTxO fetch so it stays deterministic and off-chain.
-
 import { test, expect } from "../fixtures/resourceFixture";
 import {
   mockNavigationWallets,
   WALLET_NAME,
 } from "../helpers/navigationWallet";
 import type { Page } from "@playwright/test";
+
+registerMockedChain();
 
 const VIEWPORTS = [
   { name: "iPhone SE (375x667)", width: 375, height: 667 },
@@ -33,6 +34,7 @@ const SMALL_UTXO = {
 };
 
 async function mockUtxos(page: Page): Promise<void> {
+  expectReads(page, "addressUTxOs");
   await mockRead(page, "addressUTxOs", ({ address }) => [
     meshOutput({ ...SMALL_UTXO, address }),
   ]);
@@ -75,6 +77,7 @@ for (const viewport of VIEWPORTS) {
     }) => {
       await authenticateAs(page, 0);
       const wallet = await mockNavigationWallets(page);
+      await mockRead(page, "addressUTxOs", () => []);
       await page.goto(`/wallets/${wallet.walletId}`);
       await expect(
         page.getByRole("heading", { name: WALLET_NAME, exact: true }),
@@ -88,6 +91,7 @@ for (const viewport of VIEWPORTS) {
     }) => {
       await authenticateAs(page, 0);
       const wallet = await mockNavigationWallets(page);
+      await mockRead(page, "addressUTxOs", () => []);
       await page.goto(`/wallets/${wallet.walletId}/transactions`);
       const depositButton = page
         .getByRole("button", { name: "Deposit Funds" })

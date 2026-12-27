@@ -1,4 +1,4 @@
-import { mockRead } from "../helpers/koiosMocks";
+import { registerMockedChain, expectReads, mockRead } from "../helpers/koiosMocks";
 import { MeshTxBuilder } from "@meshsdk/core";
 import { csl } from "@meshsdk/core-csl";
 import superjson from "superjson";
@@ -10,6 +10,8 @@ import {
   mockTxFlowReads,
   mockWalletUtxos,
 } from "../helpers/phase3Mocks";
+
+registerMockedChain();
 
 // Full application routes and real codecs. Pending rows and chain responses are
 // boundary fixtures: no proposal is persisted and no transaction is broadcast.
@@ -76,6 +78,7 @@ for (const entry of [
     const id = "phase2-imported";
     let spent = entry === "pending picker";
     await authenticateAs(page, 0);
+    expectReads(page, "addressUTxOs");
     await mockWalletUtxos(page);
     await mockTxFlowReads(page, address, { lovelace: "600000000" });
     // Exercise the unavailable -> retry transition in the real picker.
