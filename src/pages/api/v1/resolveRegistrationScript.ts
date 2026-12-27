@@ -15,7 +15,22 @@ export type RegistrationScriptCandidate = {
 export type ResolveRegistrationScriptResponse = {
   txHash: string;
   candidates: RegistrationScriptCandidate[];
+  /** True when the tx held more script addresses than were looked up. */
+  truncated: boolean;
 };
+
+/**
+ * Most distinct script hashes resolved per request. A registration this app
+ * creates touches one script address (the multisig paying itself), but the
+ * tx hash is caller-chosen and public: without a cap, one request for a tx
+ * with hundreds of script outputs became hundreds of provider calls on the
+ * deployment's key, made one after another until the function timed out.
+ * A registration built by this app has exactly one script address, so it is
+ * always within the cap. A foreign registration batched with payments to many
+ * other scripts can fall outside it; `truncated` tells the client so.
+ * Keep the number in src/utils/swagger.ts in step.
+ */
+export const MAX_SCRIPT_LOOKUPS = 8;
 
 /**
  * Resolves the native script(s) of a CIP-0146 registration transaction.
@@ -88,10 +103,12 @@ export default async function handler(
       ),
     );
 
+    // Distinct script addresses in tx order, stopping one past the cap so
+    // the response can say whether anything was left out.
+    const scripts: Omit<RegistrationScriptCandidate, "scriptJson">[] = [];
     const seenScriptHashes = new Set<string>();
-    const candidates: RegistrationScriptCandidate[] = [];
-
     for (const address of addresses) {
+      if (scripts.length > MAX_SCRIPT_LOOKUPS) break;
       let scriptHash: string | undefined;
       let stakeCredentialHash: string | null = null;
       try {
@@ -104,21 +121,32 @@ export default async function handler(
       }
       if (!scriptHash || seenScriptHashes.has(scriptHash)) continue;
       seenScriptHashes.add(scriptHash);
-
-      try {
-        const scriptInfo = await provider.get(`/scripts/${scriptHash}/json`);
-        if (!scriptInfo?.json) continue; // Plutus or unavailable
-        candidates.push({
-          address,
-          scriptHash,
-          stakeCredentialHash,
-          scriptJson: scriptInfo.json,
-        });
-      } catch (error) {
-        if (isProviderNotFoundError(error)) continue;
-        throw error;
-      }
+      scripts.push({ address, scriptHash, stakeCredentialHash });
     }
+    const truncated = scripts.length > MAX_SCRIPT_LOOKUPS;
+    const lookups = scripts.slice(0, MAX_SCRIPT_LOOKUPS);
+
+    // The lookups are independent: run them together so the response waits
+    // for the slowest one, not the sum of all of them. Promise.all keeps the
+    // tx order, so the answer is deterministic.
+    const resolved = await Promise.all(
+      lookups.map(async (script) => {
+        try {
+          const scriptInfo = await provider.get(
+            `/scripts/${script.scriptHash}/json`,
+          );
+          if (!scriptInfo?.json) return null; // Plutus or unavailable
+          return { ...script, scriptJson: scriptInfo.json as unknown };
+        } catch (error) {
+          if (isProviderNotFoundError(error)) return null;
+          throw error;
+        }
+      }),
+    );
+    const candidates = resolved.filter(
+      (candidate): candidate is RegistrationScriptCandidate =>
+        candidate !== null,
+    );
 
     // Script content is immutable per tx hash — cache aggressively.
     res.setHeader(
@@ -128,6 +156,7 @@ export default async function handler(
     const response: ResolveRegistrationScriptResponse = {
       txHash: normalizedTxHash,
       candidates,
+      truncated,
     };
     res.status(200).json(response);
   } catch (error) {
@@ -138,7 +167,7 @@ export default async function handler(
       );
       return res
         .status(200)
-        .json({ txHash: normalizedTxHash, candidates: [] });
+        .json({ txHash: normalizedTxHash, candidates: [], truncated: false });
     }
     console.error("resolveRegistrationScript error:", error);
     res.status(500).json({ error: "Internal Server Error" });
