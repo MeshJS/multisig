@@ -1,72 +1,12 @@
 import type { MeshTxBuilder } from "@meshsdk/core";
 import { csl } from "@meshsdk/core-csl";
-import { env } from "@/env";
+import { currentParameters, type transactionProvider } from "./koios/provider";
 
 type MeshTxBuilderWithBody = MeshTxBuilder & {
   meshTxBuilderBody?: unknown;
 };
 
 type PlutusLanguage = "V1" | "V2" | "V3";
-
-type BlockfrostProtocolParameters = {
-  cost_models?: unknown;
-  /** Arrays in ledger enumeration order (preferred for script integrity hash). */
-  cost_models_raw?: unknown;
-};
-
-const BLOCKFROST_BASE_URL_BY_NETWORK: Record<number, string> = {
-  0: "https://cardano-preprod.blockfrost.io/api/v0",
-  1: "https://cardano-mainnet.blockfrost.io/api/v0",
-};
-
-function getBlockfrostProjectId(network: number): string {
-  const projectId =
-    network === 0
-      ? process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim() ||
-        process.env.BLOCKFROST_API_KEY_PREPROD?.trim() ||
-        env.NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD?.trim()
-      : process.env.CI_BLOCKFROST_MAINNET_API_KEY?.trim() ||
-        process.env.BLOCKFROST_API_KEY_MAINNET?.trim() ||
-        env.NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET?.trim();
-  if (!projectId) {
-    throw new Error(`Missing Blockfrost project id for network ${network}`);
-  }
-  return projectId;
-}
-
-function getBlockfrostBaseUrl(network: number): string {
-  const baseUrl = BLOCKFROST_BASE_URL_BY_NETWORK[network];
-  if (!baseUrl) {
-    throw new Error(`Unsupported Cardano network id ${network}`);
-  }
-  return baseUrl;
-}
-
-async function fetchLatestCostModels(network: number): Promise<unknown> {
-  const response = await fetch(`${getBlockfrostBaseUrl(network)}/epochs/latest/parameters`, {
-    headers: {
-      project_id: getBlockfrostProjectId(network),
-    },
-  });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(
-      `Failed to fetch latest Blockfrost protocol parameters (${response.status}): ${body}`,
-    );
-  }
-
-  const parameters = (await response.json()) as BlockfrostProtocolParameters;
-  if (parameters.cost_models_raw && typeof parameters.cost_models_raw === "object") {
-    return parameters.cost_models_raw;
-  }
-  if (parameters.cost_models && typeof parameters.cost_models === "object") {
-    return parameters.cost_models;
-  }
-  throw new Error(
-    "Latest Blockfrost protocol parameters did not include cost_models_raw or cost_models",
-  );
-}
 
 function isNumericKeyRecord(record: Record<string, unknown>): boolean {
   const keys = Object.keys(record);
@@ -100,11 +40,9 @@ function normalizeCostModelValues(value: unknown): number[] {
     if (isNumericKeyRecord(record)) {
       return normalizeIndexedCostModel(record);
     }
-    throw new Error(
-      "Named Blockfrost cost_models are not in ledger order; use cost_models_raw from /epochs/latest/parameters",
-    );
+    throw new Error("Expected ordered cost model arrays");
   }
-  throw new Error("Invalid Blockfrost cost model shape");
+  throw new Error("Invalid cost model shape");
 }
 
 function toCostModel(value: unknown): csl.CostModel {
@@ -132,7 +70,9 @@ function findCostModel(
     if (costModels[alias]) return costModels[alias];
   }
 
-  throw new Error(`Latest Blockfrost protocol parameters did not include ${language} cost model`);
+  throw new Error(
+    `Latest Koios protocol parameters did not include ${language} cost model`,
+  );
 }
 
 function languageKindToVersion(kind: number): PlutusLanguage | undefined {
@@ -142,7 +82,9 @@ function languageKindToVersion(kind: number): PlutusLanguage | undefined {
   return undefined;
 }
 
-function collectPlutusLanguagesFromBuilder(builderBody: unknown): Set<PlutusLanguage> {
+function collectPlutusLanguagesFromBuilder(
+  builderBody: unknown,
+): Set<PlutusLanguage> {
   const languages = new Set<PlutusLanguage>();
 
   const visit = (value: unknown) => {
@@ -180,7 +122,9 @@ function collectPlutusLanguagesFromWitness(
   }
 
   for (let index = 0; index < scripts.len(); index++) {
-    const version = languageKindToVersion(scripts.get(index).language_version().kind());
+    const version = languageKindToVersion(
+      scripts.get(index).language_version().kind(),
+    );
     if (version) {
       languages.add(version);
     }
@@ -200,7 +144,9 @@ function collectPlutusLanguages(
 
   const redeemers = witnessSet.redeemers();
   if (languages.size === 0 && redeemers && redeemers.len() > 0) {
-    languages.add("V3");
+    throw new Error(
+      "Cannot determine the Plutus language for script-data hashing.",
+    );
   }
 
   return languages;
@@ -214,13 +160,22 @@ function toCostmdls(
   const costmdls = csl.Costmdls.new();
 
   if (languages.has("V1")) {
-    costmdls.insert(csl.Language.new_plutus_v1(), toCostModel(findCostModel(rawCostModels, "PlutusV1")));
+    costmdls.insert(
+      csl.Language.new_plutus_v1(),
+      toCostModel(findCostModel(rawCostModels, "PlutusV1")),
+    );
   }
   if (languages.has("V2")) {
-    costmdls.insert(csl.Language.new_plutus_v2(), toCostModel(findCostModel(rawCostModels, "PlutusV2")));
+    costmdls.insert(
+      csl.Language.new_plutus_v2(),
+      toCostModel(findCostModel(rawCostModels, "PlutusV2")),
+    );
   }
   if (languages.has("V3")) {
-    costmdls.insert(csl.Language.new_plutus_v3(), toCostModel(findCostModel(rawCostModels, "PlutusV3")));
+    costmdls.insert(
+      csl.Language.new_plutus_v3(),
+      toCostModel(findCostModel(rawCostModels, "PlutusV3")),
+    );
   }
 
   return costmdls;
@@ -262,6 +217,31 @@ export async function completeTxWithFreshCostModels(
   network: number,
 ): Promise<string> {
   const txHex = await txBuilder.complete();
-  const costModels = await fetchLatestCostModels(network);
-  return refreshScriptDataHash(txHex, costModels, txBuilder.meshTxBuilderBody);
+  if (checkedBuilders.has(txBuilder)) return txHex;
+  const { models } = await currentParameters(network);
+  return refreshScriptDataHash(txHex, models, txBuilder.meshTxBuilderBody);
+}
+
+const checkedBuilders = new WeakMap<MeshTxBuilder, () => Promise<unknown>>();
+
+export async function verifyBuildEpoch(builder: MeshTxBuilder) {
+  await checkedBuilders.get(builder)?.();
+}
+
+// Cover direct .complete() calls as well as the explicit helper. Mesh may
+// mutate its builder during balancing, so discard a stale build and require
+// the caller to rebuild from the original intent before collecting signatures.
+export function guardCompletion(
+  builder: MeshTxBuilder,
+  provider: Awaited<ReturnType<typeof transactionProvider>>,
+) {
+  const complete = builder.complete.bind(builder);
+  builder.complete = async (...args) => {
+    builder.setCostModels(await provider.fetcher.fetchCostModels());
+    const hex = await complete(...args);
+    const { models } = await provider.ensureCurrent();
+    return refreshScriptDataHash(hex, models, builder.meshTxBuilderBody);
+  };
+  checkedBuilders.set(builder, () => provider.ensureCurrent());
+  return builder;
 }

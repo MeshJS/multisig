@@ -107,10 +107,10 @@ jest.unstable_mockModule(
 const getProviderMock = jest.fn<(network: number) => unknown>();
 
 jest.unstable_mockModule(
-  '@/utils/get-provider',
+  '@/lib/server/koios/submission',
   () => ({
     __esModule: true,
-    getProvider: getProviderMock,
+    getKoiosSubmitter: getProviderMock,
   }),
 );
 

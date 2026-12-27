@@ -1,6 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from "next";
-import { addCorsCacheBustingHeaders } from "@/lib/cors";
-import { applyRateLimit, enforceBodySize } from "@/lib/security/requestGuards";
+import { allowKoiosRequest } from "@/lib/server/koios/guards";
 import { KoiosError, readRequest } from "@/lib/koios/contracts";
 import { readKoios } from "@/lib/server/koios/reader";
 
@@ -12,33 +11,9 @@ export default async function handler(
   req: NextApiRequest,
   res: NextApiResponse,
 ) {
-  addCorsCacheBustingHeaders(res);
-  // This internal route is same-origin even when the public API allows CORS.
-  const origin = req.headers.origin;
-  const site = req.headers["sec-fetch-site"];
-  if (
-    (site && site !== "same-origin" && site !== "none") ||
-    (origin &&
-      origin !== `https://${req.headers.host}` &&
-      origin !== `http://${req.headers.host}`)
-  ) {
-    return res.status(403).json({ error: "Origin not allowed" });
-  }
-  if (req.method === "OPTIONS") return res.status(200).end();
-  if (req.method !== "POST") {
-    res.setHeader("Allow", "POST, OPTIONS");
-    return res.status(405).json({ error: "Method not allowed" });
-  }
-  if (!applyRateLimit(req, res, { keySuffix: "koios-read", maxRequests: 300 }))
-    return;
-  if (
-    req.headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !==
-    "application/json"
-  ) {
-    return res.status(415).json({ error: "Expected application/json" });
-  }
-  if (!enforceBodySize(req, res, 2048)) return;
+  if (!allowKoiosRequest(req, res, "koios-read", 2048, 300)) return;
   const request = readRequest.safeParse(req.body);
+
   if (!request.success)
     return res.status(400).json({ error: "Invalid chain read" });
   try {

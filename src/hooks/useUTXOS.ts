@@ -2,6 +2,7 @@ import { useCallback, useEffect } from "react";
 import { useSiteStore } from "@/lib/zustand/site";
 import { useUTXOSStore } from "@/lib/zustand/utxos";
 import { env } from "@/env";
+import { getBrowserKoiosSubmitter } from "@/lib/koios/provider";
 import { BlockfrostProvider } from "@meshsdk/provider";
 // Type-only: the SDK embeds the Spark/FROST WASM as base64 (~8 MB raw), so it
 // is loaded with import() when a user actually picks the UTXOS wallet, never
@@ -126,7 +127,7 @@ export default function useUTXOS(): UseUTXOSReturn {
           networkId: network as 0 | 1, // 0: preprod, 1: mainnet
           projectId: projectId,
           fetcher: provider,
-          submitter: provider,
+          submitter: getBrowserKoiosSubmitter(network),
         };
 
         console.log("[useUTXOS] Enabling wallet...");

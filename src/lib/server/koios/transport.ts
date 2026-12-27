@@ -13,7 +13,13 @@ export function koiosBase(network: unknown) {
 }
 
 type Read = {
-  endpoint: "address_utxos" | "tx_info" | "proposal_list" | "drep_votes";
+  endpoint:
+    | "address_utxos"
+    | "tx_info"
+    | "proposal_list"
+    | "drep_votes"
+    | "tip"
+    | "epoch_params";
   query: Record<string, string>;
   body?: Record<string, unknown>;
   retry?: boolean;
@@ -85,16 +91,8 @@ async function readPage<T>(
   params.set("limit", String(PAGE_SIZE));
   params.set("offset", String(offset));
   const url = `${bases[network]}/${read.endpoint}?${params}`;
-  const token = (
-    network === 0
-      ? process.env.KOIOS_TOKEN_PREPROD
-      : process.env.KOIOS_TOKEN_MAINNET
-  )?.trim();
-  const headers: Record<string, string> = {
-    Accept: "application/json",
-    Prefer: "count=exact",
-  };
-  if (token) headers.Authorization = `Bearer ${token}`;
+  const headers = authHeaders(network);
+  headers.Prefer = "count=exact";
   if (read.body) headers["Content-Type"] = "application/json";
 
   for (let attempt = 0; ; attempt++) {
@@ -236,4 +234,57 @@ export async function txInfoRows<T extends { tx_hash: string }>(
     else missing.push(hash);
   }
   return { rows, missing };
+}
+
+function authHeaders(network: Network) {
+  const token = (
+    network === 0
+      ? process.env.KOIOS_TOKEN_PREPROD
+      : process.env.KOIOS_TOKEN_MAINNET
+  )?.trim();
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (token) headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+// Single requests only. Never paginate, split, redirect or retry a transaction.
+export async function transactionRequest(
+  network: Network,
+  request:
+    | { endpoint: "cli_protocol_params" }
+    | { endpoint: "ogmios"; json: string }
+    | { endpoint: "submittx"; cbor: string },
+) {
+  if (typeof window !== "undefined" || !koiosBase(network))
+    throw new KoiosError(400);
+  const headers = authHeaders(network);
+  const body =
+    request.endpoint === "submittx"
+      ? Buffer.from(request.cbor, "hex")
+      : request.endpoint === "ogmios"
+        ? request.json
+        : undefined;
+  if (body)
+    headers["Content-Type"] =
+      request.endpoint === "submittx" ? "application/cbor" : "application/json";
+  return limits[network].run(async () => {
+    const signal = AbortSignal.timeout(20000);
+    try {
+      const response = await fetch(`${bases[network]}/${request.endpoint}`, {
+        method: body ? "POST" : "GET",
+        headers,
+        body,
+        signal,
+        cache: "no-store",
+        redirect: "error",
+      });
+      const text = await response.text();
+      if (request.endpoint !== "submittx" && !response.ok)
+        throw new KoiosError(response.status);
+      return { status: response.status, text };
+    } catch (error) {
+      if (error instanceof KoiosError) throw error;
+      throw new KoiosError(signal.aborted ? 504 : 503);
+    }
+  });
 }

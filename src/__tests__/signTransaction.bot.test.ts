@@ -76,9 +76,9 @@ jest.mock("@/utils/txSignUtils", () => ({
   submitTxWithScriptRecovery: submitTxWithScriptRecoveryMock,
 }));
 
-jest.mock("@/utils/get-provider", () => ({
+jest.mock("@/lib/server/koios/submission", () => ({
   __esModule: true,
-  getProvider: () => ({ submitTx: jest.fn() }),
+  getKoiosSubmitter: () => ({ submitTx: jest.fn() }),
 }));
 
 jest.mock("@/utils/multisigSDK", () => ({

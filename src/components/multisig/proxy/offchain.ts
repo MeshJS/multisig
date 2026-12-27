@@ -1,3 +1,4 @@
+import { getProvider } from "@/utils/get-provider";
 import { mOutputReference } from "@meshsdk/common";
 import {
   resolveScriptHash,
@@ -406,7 +407,7 @@ export class MeshProxyContract extends MeshTxInitiator {
     }
 
     try {
-      const drepStatus = await this.mesh.fetcher.get(
+      const drepStatus = await getProvider(this.networkId).get(
         `/governance/dreps/${drepId}`,
       );
 
@@ -491,7 +492,7 @@ export class MeshProxyContract extends MeshTxInitiator {
     }
 
     try {
-      const delegators = await this.mesh.fetcher.get(
+      const delegators = await getProvider(this.networkId).get(
         `/governance/dreps/${drepId}/delegators?count=100&page=1&order=asc`,
       );
 

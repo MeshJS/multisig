@@ -5,7 +5,7 @@ import { verifyJwt, isBotJwt } from "@/lib/verifyJwt";
 import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
 import { markPayoutsPaid } from "@/lib/task-payout/sync";
-import { getProvider } from "@/utils/get-provider";
+import { getKoiosSubmitter } from "@/lib/server/koios/submission";
 import { addressToNetwork } from "@/utils/multisigSDK";
 import {
   addUniqueVkeyWitnessToTx,
@@ -433,7 +433,7 @@ export default async function handler(
     ) {
       try {
         const network = resolveNetworkId();
-        const provider = getProvider(network);
+        const provider = getKoiosSubmitter(network);
         const readiness = await transactionReadiness(
           txHexForUpdate,
           true,

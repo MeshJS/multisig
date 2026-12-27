@@ -1,3 +1,4 @@
+import { SubmissionUnknown } from "@/lib/koios/transactions";
 import type { NativeScript } from "@meshsdk/core";
 import {
   deserializeAddress,
@@ -469,6 +470,7 @@ async function retrySubmitWithCandidateScriptSets(
       );
       return { txHash, txHex: repairedTx, repaired: true };
     } catch (retryError) {
+      if (retryError instanceof SubmissionUnknown) throw retryError;
       lastRetryError = retryError;
     }
   }
@@ -540,8 +542,7 @@ export async function submitTxWithScriptRecovery({
     const txHash = await submitter.submitTx(txHex);
     return { txHash, txHex, repaired: false };
   } catch (submitError) {
-    // The 400 the browser just logged for this POST is expected here — the
-    // paths below repair the witness set and resubmit.
+    if (submitError instanceof SubmissionUnknown) throw submitError;
     console.warn(
       "[tx-submit-recovery] initial submit rejected — attempting repair",
       { error: extractErrorMessage(submitError) },
@@ -573,6 +574,7 @@ export async function submitTxWithScriptRecovery({
           );
           return { txHash, txHex: repairedTx, repaired: true };
         } catch (retryError) {
+          if (retryError instanceof SubmissionUnknown) throw retryError;
           throwIfUnrecoverableSubmitError(retryError);
         }
       }

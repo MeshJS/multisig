@@ -869,7 +869,7 @@ export default function PageBuild() {
         isCurrent: () => isBuildCurrent(revision),
         risk: { context: riskContext, provider: getProvider(network) },
         plutus: activeWallet
-          ? { wallet: activeWallet, network, provider: getProvider(network) }
+          ? { wallet: activeWallet, network, provider: txBuilder.chainReader }
           : undefined,
       },
     );

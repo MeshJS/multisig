@@ -1,3 +1,4 @@
+import { SubmissionUnknown } from "@/lib/koios/transactions";
 import { describe, expect, it, jest } from "@jest/globals";
 import { serializeNativeScript, type NativeScript } from "@meshsdk/core";
 import { csl } from "@meshsdk/core-csl";
@@ -397,6 +398,24 @@ describe("submitTxWithScriptRecovery", () => {
       }),
     ).rejects.toThrow(/cannot be repaired/);
     expect(submitter.submitTx).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1, 2])("stops on an ambiguous result at attempt %i", async (attempt) => {
+    const txHex = replaceNativeScriptWitness(buildMinimalTxHex(), scriptB.scriptCbor);
+    const unknown = new SubmissionUnknown(resolveTxHash(txHex));
+    const submitter = submitterOf(async () => {
+      if (submitter.submitTx.mock.calls.length === attempt) throw unknown;
+      throw new Error(`MissingScriptWitnessesUTXOW (fromList [ScriptHash "${hashA}"])`);
+    });
+    await expect(
+      submitTxWithScriptRecovery({
+        txHex,
+        submitter,
+        appWallet: recoveryWallet(),
+        network: 0,
+      }),
+    ).rejects.toBe(unknown);
+    expect(submitter.submitTx).toHaveBeenCalledTimes(attempt);
   });
 
   it("strips the vkey witnesses an InvalidWitnessesUTXOW rejection names and resubmits", async () => {

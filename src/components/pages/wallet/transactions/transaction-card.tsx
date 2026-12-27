@@ -83,6 +83,7 @@ import useProposalTitles from "@/hooks/useProposalTitles";
 import usePendingEditor from "@/hooks/usePendingEditor";
 import usePendingEditorContext from "@/hooks/usePendingEditorContext";
 import PayoutTasksBadge from "@/components/pages/wallet/tasks/payout-tasks-badge";
+import { getBrowserKoiosSubmitter } from "@/lib/koios/provider";
 import { getProvider } from "@/utils/get-provider";
 import { runPreSignProxyAudit } from "@/utils/preSignProxyAudit";
 import { useSiteStore } from "@/lib/zustand/site";
@@ -550,10 +551,11 @@ export default function TransactionCard({
       );
 
       let txHash = "";
+      const submitter = getBrowserKoiosSubmitter(network);
       const readiness = await transactionReadiness(
         signedTx,
         shouldSubmitMultisigTx(appWallet, signedAddresses.length),
-        blockchainProvider,
+        submitter,
         network,
       );
       const submitTx = readiness.ready;
@@ -562,7 +564,7 @@ export default function TransactionCard({
       if (submitTx) {
         const submitResult = await submitTxWithScriptRecovery({
           txHex: signedTx,
-          submitter: blockchainProvider,
+          submitter,
           appWallet,
           network,
         });

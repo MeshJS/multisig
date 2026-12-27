@@ -99,16 +99,10 @@ jest.mock(
   })
 );
 
-jest.mock(
-  "@/env",
-  () => ({
-    __esModule: true,
-    env: {
-      NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD: "preprod-key",
-      NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET: "mainnet-key",
-    },
-  })
-);
+const currentParameters = jest.fn(async (_network: number) => ({
+  models: { PlutusV3: [10, 20] },
+}));
+jest.mock("@/lib/koios/provider", () => ({ currentParameters }));
 
 describe("refreshScriptDataHash", () => {
   beforeEach(() => {
@@ -116,10 +110,6 @@ describe("refreshScriptDataHash", () => {
     costModelValues.length = 0;
     setScriptDataHashMock.mockClear();
     hashScriptDataMock.mockClear();
-    delete process.env.BLOCKFROST_API_KEY_PREPROD;
-    delete process.env.BLOCKFROST_API_KEY_MAINNET;
-    delete process.env.CI_BLOCKFROST_PREPROD_API_KEY;
-    delete process.env.CI_BLOCKFROST_MAINNET_API_KEY;
     MockTransaction.configure({ redeemerCount: 0 });
   });
 
@@ -131,7 +121,7 @@ describe("refreshScriptDataHash", () => {
     expect(setScriptDataHashMock).not.toHaveBeenCalled();
   });
 
-  it("recomputes script data hash with Plutus V3 cost_models_raw arrays", async () => {
+  it("recomputes script data hash with Plutus V3 ordered arrays", async () => {
     MockTransaction.configure({ redeemerCount: 1, updatedHex: "fresh-tx-hex" });
     const { refreshScriptDataHash } = await import("@/lib/completeTxWithFreshCostModels");
 
@@ -205,15 +195,10 @@ describe("refreshScriptDataHash", () => {
           ],
         },
       ),
-    ).toThrow(/cost_models_raw/);
+    ).toThrow(/ordered/);
   });
 
-  it("uses server-side Blockfrost env names when completing transactions", async () => {
-    process.env.BLOCKFROST_API_KEY_PREPROD = "server-preprod-key";
-    const fetchMock = jest.spyOn(globalThis, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ cost_models_raw: { PlutusV3: [10, 20] } }),
-    } as Response);
+  it("refreshes the Koios snapshot before final hashing", async () => {
     const { completeTxWithFreshCostModels } = await import(
       "@/lib/completeTxWithFreshCostModels"
     );
@@ -227,14 +212,6 @@ describe("refreshScriptDataHash", () => {
       ),
     ).resolves.toBe("unsigned-tx-hex");
 
-    expect(fetchMock).toHaveBeenCalledWith(
-      "https://cardano-preprod.blockfrost.io/api/v0/epochs/latest/parameters",
-      {
-        headers: {
-          project_id: "server-preprod-key",
-        },
-      },
-    );
-    fetchMock.mockRestore();
+    expect(currentParameters).toHaveBeenCalledWith(0);
   });
 });
