@@ -134,6 +134,8 @@ echo '{"name":"Me and Bot","signersAddresses":["addr1_your...","addr1_bot..."],"
 
 Optional fields: `description`, `signersDescriptions`, `signersStakeKeys`, `signersDRepKeys`, `numRequiredSigners`, `scriptType` (`atLeast`|`all`|`any`), `stakeCredentialHash`, `network` (0=testnet, 1=mainnet).
 
+New wallets sort payment key hashes lexicographically, including wallets without staking. An explicit `paymentNativeScript` keeps its original structure and order. Use the address returned by the API. To restore a previous wallet, import its original backup instead of recreating it from the signer list.
+
 ### 8. Stake certificate (SDK multisig)
 
 The bot must have **multisig:sign** and be a **cosigner** on the wallet. The server builds the same Mesh stake certificates as the UI (`register`, `deregister`, `delegate`, `register_and_delegate`). **Legacy and Summon wallets are rejected.**

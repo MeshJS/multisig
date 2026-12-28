@@ -153,17 +153,16 @@ describe("createWallet bot API", () => {
     expect(upsertWalletAccessMock).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ role: BotWalletRole.cosigner }),
     }));
-    expect(serializeNativeScriptMock).toHaveBeenCalled();
-    expect(getScriptMock).not.toHaveBeenCalled();
+    expect(getScriptMock).toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(201);
     expect(res.json).toHaveBeenCalledWith({
       walletId: "wallet-1",
-      address: "addr_explicit_script",
+      address: "addr_wallet_script",
       name: "Bot Wallet",
     });
   });
 
-  it("preserves signer input order for legacy payment script", async () => {
+  it("uses the sorted SDK script even for new payment-only wallets", async () => {
     resolvePaymentKeyHashMock
       .mockReturnValueOnce("hash-2")
       .mockReturnValueOnce("hash-1");
@@ -183,19 +182,13 @@ describe("createWallet bot API", () => {
 
     await handler(req, res);
 
-    expect(serializeNativeScriptMock).toHaveBeenCalledWith(
-      {
-        type: "atLeast",
-        required: 2,
-        scripts: [
-          { type: "sig", keyHash: "hash-2" },
-          { type: "sig", keyHash: "hash-1" },
-        ],
-      },
-      undefined,
-      1,
-      true,
-    );
+    expect(getScriptMock).toHaveBeenCalled();
+    expect(createWalletMock).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        scriptCbor: "script-cbor",
+        rawImportBodies: { paymentScriptMode: "sorted" },
+      }),
+    }));
     expect(res.status).toHaveBeenCalledWith(201);
   });
 

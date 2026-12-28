@@ -3,6 +3,7 @@ import usePendingTransactions from "@/hooks/usePendingTransactions";
 import TransactionCard from "./transaction-card";
 import TokenFlowTimelineSection from "./token-flow-timeline-section";
 import CardBalance from "./card-balance";
+import OriginalFunds from "../original-funds";
 import SectionTitle from "@/components/ui/section-title";
 import useAppWallet from "@/hooks/useAppWallet";
 import useAddressLabels from "@/hooks/useAddressLabels";
@@ -25,6 +26,7 @@ export default function PageTransactions() {
       value={directory}
     >
       <div className="flex flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6 lg:gap-8 lg:p-8">
+        <OriginalFunds wallet={appWallet} />
         <div className="w-full">
           <CardBalance appWallet={appWallet} />
         </div>

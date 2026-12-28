@@ -92,6 +92,10 @@ export const useWalletsStore = create<State>()(
     }),
     {
       name: "multisig-wallets",
+      // Older snapshots could contain the original address's spendable
+      // outputs under the same wallet ID. Refill chain data on first load.
+      version: 1,
+      migrate: () => ({}),
       storage: createJSONStorage(() => zustandStorage),
     },
   ),

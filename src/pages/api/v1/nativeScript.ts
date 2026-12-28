@@ -2,7 +2,7 @@ import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { TRPCError } from "@trpc/server";
 import { type NextApiRequest, type NextApiResponse } from "next";
 import { type Wallet as DbWallet } from "@prisma/client";
-import { buildMultisigWallet } from "@/utils/common";
+import { buildMultisigWallet, buildWallet } from "@/utils/common";
 import { verifyJwt } from "@/lib/verifyJwt";
 import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
@@ -103,7 +103,10 @@ export default async function handler(
     if (!walletFetch) {
       return res.status(404).json({ error: "Wallet not found" });
     }
-    const dbWallet = walletFetch as DbWalletWithLegacy;
+    const row = walletFetch as DbWalletWithLegacy;
+    const dbWallet = row.signersAddresses?.length
+      ? buildWallet(row, row.signersAddresses[0]?.includes("test") ? 0 : 1)
+      : row;
     const multisig = dbWallet.rawImportBodies?.multisig;
     const decodedScripts: Array<{ type: string; script: unknown }> = [];
     const addDecodedScript = (type: "payment" | "stake", scriptCbor?: string | null) => {
@@ -125,7 +128,7 @@ export default async function handler(
       // Imported wallets can carry payment script in raw import body.
       addDecodedScript("payment", multisig?.payment_script);
     }
-    addDecodedScript("stake", multisig?.stake_script);
+    addDecodedScript("stake", "stakeScriptCbor" in dbWallet ? dbWallet.stakeScriptCbor as string | undefined : multisig?.stake_script);
 
     if (decodedScripts.length > 0) {
       res.setHeader(

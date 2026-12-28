@@ -17,12 +17,6 @@ import { BotWalletRole } from "@prisma/client";
 
 const CREATE_SCOPE = "multisig:create";
 
-type PaymentNativeScriptNode =
-  | { type: "sig"; keyHash: string }
-  | { type: "all"; scripts: PaymentNativeScriptNode[] }
-  | { type: "any"; scripts: PaymentNativeScriptNode[] }
-  | { type: "atLeast"; required: number; scripts: PaymentNativeScriptNode[] };
-
 function isSupportedPaymentNativeScript(
   value: unknown,
 ): value is DecodedNativeScript {
@@ -54,30 +48,6 @@ function isSupportedPaymentNativeScript(
   }
 
   return false;
-}
-
-function buildLegacyPaymentNativeScriptInInputOrder(args: {
-  scriptType: "atLeast" | "all" | "any";
-  requiredSigners: number;
-  paymentKeyHashes: string[];
-}): PaymentNativeScriptNode {
-  const sigScripts = args.paymentKeyHashes.map((keyHash) => ({
-    type: "sig" as const,
-    keyHash,
-  }));
-
-  if (args.scriptType === "all" || args.scriptType === "any") {
-    return {
-      type: args.scriptType,
-      scripts: sigScripts,
-    };
-  }
-
-  return {
-    type: "atLeast",
-    required: args.requiredSigners,
-    scripts: sigScripts,
-  };
 }
 
 function isAllRootScript(
@@ -314,44 +284,21 @@ export default async function handler(
       scriptCbor = serialized.scriptCbor;
       address = serialized.address;
     } else {
-      const isLegacyWallet =
-        !signersStakeKeys.some(Boolean) &&
-        !signersDRepKeys.some(Boolean);
-
-      if (isLegacyWallet) {
-        const legacyScript = buildLegacyPaymentNativeScriptInInputOrder({
-          scriptType,
-          requiredSigners: numRequiredSigners,
-          paymentKeyHashes: signerPaymentKeyHashes,
-        });
-        const serialized = serializeNativeScript(
-          legacyScript,
-          stakeCredentialHash,
-          network,
-          true,
-        );
-        if (!serialized.scriptCbor) {
-          return res.status(400).json({ error: "Failed to build multisig script" });
-        }
-        scriptCbor = serialized.scriptCbor;
-        address = serialized.address;
-      } else {
-        const multisigWallet = new MultisigWallet(
-          name,
-          keys,
-          description,
-          numRequiredSigners,
-          network,
-          stakeCredentialHash,
-          scriptType,
-        );
-        const script = multisigWallet.getScript();
-        if (!script.scriptCbor) {
-          return res.status(400).json({ error: "Failed to build multisig script" });
-        }
-        scriptCbor = script.scriptCbor;
-        address = script.address;
+      const multisigWallet = new MultisigWallet(
+        name,
+        keys,
+        description,
+        numRequiredSigners,
+        network,
+        stakeCredentialHash,
+        scriptType,
+      );
+      const script = multisigWallet.getScript();
+      if (!script.scriptCbor) {
+        return res.status(400).json({ error: "Failed to build multisig script" });
       }
+      scriptCbor = script.scriptCbor;
+      address = script.address;
     }
   } catch (e) {
     console.error("createWallet script build error:", e);
@@ -374,6 +321,9 @@ export default async function handler(
         scriptCbor,
         stakeCredentialHash: stakeCredentialHash ?? null,
         type: effectiveScriptType,
+        rawImportBodies: paymentNativeScript
+          ? { paymentScriptMode: "stored", paymentOnly: true }
+          : { paymentScriptMode: "sorted" },
         ownerAddress: payload.address,
       },
     });

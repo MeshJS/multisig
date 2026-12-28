@@ -1672,7 +1672,7 @@ This API uses **Bearer Token** authentication (JWT).
           tags: ["V1", "Bot"],
           summary: "Create multisig wallet with bot JWT",
           description:
-            "Creates a multisig wallet from signer payment/stake/DRep inputs. Requires bot JWT and multisig:create scope.",
+            "Creates a multisig wallet from signer payment/stake/DRep inputs. Generated payment scripts sort key hashes lexicographically, including payment-only wallets. Explicit paymentNativeScript trees retain their supplied order. Requires bot JWT and multisig:create scope.",
           requestBody: {
             required: true,
             content: {

@@ -24,9 +24,9 @@ export const MONTHS = [
 ] as const;
 
 /** 1-based month number the plan has reached; the "today" rule sits at its right edge. */
-export const CURRENT_MONTH = 3; // July 2026
+export const CURRENT_MONTH = 8; // December 2026
 
-export type Status = "done" | "risk" | "planned";
+export type Status = "done" | "in-progress" | "risk" | "planned";
 
 export type RoadmapItem = {
   label: string;
@@ -219,6 +219,15 @@ export const TRACKS: Track[] = [
           "Ledger and Trezor. Their CIP-8 signData support is limited and Sign-Off approvals depend on it — scope that constraint during the Aug–Sep build, not after.",
       },
       {
+        label: "Addresses",
+        start: 8,
+        span: 1,
+        status: "in-progress",
+        owner: "A",
+        detail:
+          "New wallets sort payment keys consistently. Legacy and Summon imports keep their addresses. Signers can review alternate balances and approve staking upgrades.",
+      },
+      {
         label: "Invites",
         start: 10,
         span: 1,
@@ -342,6 +351,15 @@ export const TRACKS: Track[] = [
         owner: "Q",
         detail:
           "dApp connector — external dApps request multi-sig transactions — paired with improved authentication (#135), since they are the same problem surface.",
+      },
+      {
+        label: "Koios",
+        start: 8,
+        span: 1,
+        status: "in-progress",
+        owner: "A",
+        detail:
+          "Moved wallet data, transactions, governance, scheduled jobs and CI from Blockfrost to Koios. Live network checks are pending.",
       },
       {
         label: "Audit",

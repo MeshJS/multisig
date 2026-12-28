@@ -24,6 +24,7 @@ import {
 } from "@meshsdk/core";
 import { getDRepIds } from "@meshsdk/core-cst";
 import { normalizeStakeAddress } from "./addressCompatibility";
+import { addressFromPaymentCbor } from "./nativeScriptUtils";
 
 /**
  * Extracts the payment key hash from a Cardano address.
@@ -192,6 +193,8 @@ export class MultisigWallet {
     network?: number,
     stakeCredentialHash?: string,
     type: "all" | "any" | "atLeast" = "atLeast",
+    private readonly originalPaymentScript?: NativeScript,
+    private readonly storedPaymentCbor?: string,
   ) {
     this.name = name;
     // Filter out any keys that are not valid
@@ -246,6 +249,16 @@ export class MultisigWallet {
         "Cannot build multisig script: no valid payment keys provided.",
       );
     }
+    // Historical payment-only wallets used the signers' input order, not
+    // the SDK's sorted order. Keep that exact credential until approval.
+    if (this.storedPaymentCbor)
+      return {
+        scriptCbor: this.storedPaymentCbor,
+        address: addressFromPaymentCbor(this.storedPaymentCbor, this.network,
+          this.stakingEnabled() ? this.getStakeCredentialHash() : this.stakeCredentialHash),
+      };
+    if (this.originalPaymentScript)
+      return serializeNativeScript(paymentScript, this.stakeCredentialHash, this.network);
     const stakeCredentialHash = this.getStakeCredentialHash();
 
     return getScript(
@@ -258,6 +271,7 @@ export class MultisigWallet {
   }
 
   getPaymentScript(): string | undefined {
+    if (this.storedPaymentCbor) return this.storedPaymentCbor;
     const paymentScript = this.buildScript(0);
     if (!paymentScript) {
       console.warn("MultisigWallet keys:", this.keys);
@@ -354,6 +368,7 @@ export class MultisigWallet {
    * ```
    */
   buildScript(role: number): NativeScript | undefined {
+    if (role === 0 && this.originalPaymentScript) return this.originalPaymentScript;
     // Filter keys by the given role
     const filteredKeys = this.getKeysByRole(role);
     if (!filteredKeys) return undefined;
@@ -669,7 +684,7 @@ export class MultisigWallet {
  * @param type - Multisig script type: "all", "any", or "atLeast". Defaults to "atLeast".
  * @returns The multisig NativeScript.
  */
-function buildNativeScript(
+export function buildNativeScript(
   keys: MultisigKey[],
   requiredSigners: number,
   type: "all" | "any" | "atLeast" = "atLeast",

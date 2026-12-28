@@ -251,7 +251,7 @@ export default function PageNewWallet() {
       signersDRepKeys: signersDRepKeys,
       numRequiredSigners: numRequiredSigners,
       scriptCbor: scriptCborToUse,
-      rawImportBodies: inviteExtras.rawImportBodies ?? null,
+      rawImportBodies: inviteExtras.rawImportBodies ?? (importedPaymentCbor ? { paymentScriptMode: "stored" } : null),
       stakeCredentialHash: stakeKey.length > 0 ? stakeKey : undefined,
       type: nativeScriptType,
       ownerAddress: userAddress ?? undefined,

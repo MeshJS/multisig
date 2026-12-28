@@ -9,6 +9,10 @@ export type WalletTransferDefinition = {
   type: WalletTransferType;
   signersAddresses: string[];
   signersStakeKeys: string[];
+  paymentOnly?: boolean;
+  paymentScriptMode?: "sorted" | "stored";
+  upgradedFromPayment?: boolean;
+  multisig?: { address: string; payment_script: string; stake_script?: string };
   signersDRepKeys: string[];
   signersDescriptions: string[];
   numRequiredSigners: number | null;

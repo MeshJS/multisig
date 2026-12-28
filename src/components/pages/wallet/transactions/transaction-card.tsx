@@ -369,6 +369,8 @@ export default function TransactionCard({
         setLoading(false);
         void ctx.transaction.getPendingTransactions.invalidate();
         void ctx.transaction.getAllTransactions.invalidate();
+        if (appWallet?.capabilities?.originalAddress)
+          void ctx.transaction.originalFunds.invalidate({ walletId });
       },
       onError: (e) => {
         console.error(e);
@@ -387,6 +389,8 @@ export default function TransactionCard({
         setLoading(false);
         void ctx.transaction.getPendingTransactions.invalidate();
         void ctx.transaction.getAllTransactions.invalidate();
+        if (appWallet?.capabilities?.originalAddress)
+          void ctx.transaction.originalFunds.invalidate({ walletId });
       },
       onError: (e) => {
         console.error(e);

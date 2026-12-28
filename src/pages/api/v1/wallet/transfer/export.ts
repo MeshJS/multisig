@@ -1,5 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { db } from "@/server/db";
+import { transferMetadata } from "@/utils/walletAddressMode";
 import { verifyJwt } from "@/lib/verifyJwt";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit } from "@/lib/security/requestGuards";
@@ -95,6 +96,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       type,
       signersAddresses: wallet.signersAddresses ?? [],
       signersStakeKeys: wallet.signersStakeKeys ?? [],
+      ...transferMetadata(wallet),
       signersDRepKeys: wallet.signersDRepKeys ?? [],
       signersDescriptions: wallet.signersDescriptions ?? [],
       numRequiredSigners: wallet.numRequiredSigners ?? null,

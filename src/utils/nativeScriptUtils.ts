@@ -2,6 +2,17 @@ import type { NativeScript } from "@meshsdk/core";
 import { resolvePaymentKeyHash } from "@meshsdk/core";
 import type { csl } from "@meshsdk/core-csl";
 import { deserializeNativeScript } from "@meshsdk/core-csl";
+import { Address, HexBlob } from "@meshsdk/core-cst";
+
+/** Keep the original script bytes, including non-canonical CBOR list encodings. */
+export function addressFromPaymentCbor(scriptCbor: string, network: number, stakeScriptHash?: string) {
+  const hash = scriptHashFromCbor(scriptCbor);
+  if (!hash || (network !== 0 && network !== 1) ||
+      (stakeScriptHash && !/^[0-9a-f]{56}$/i.test(stakeScriptHash)))
+    throw new Error("Invalid payment script, stake credential or network");
+  // CIP-19 types 3 (script/script) and 7 (script only).
+  return Address.fromBytes(HexBlob((stakeScriptHash ? "3" : "7") + network + hash + (stakeScriptHash ?? ""))).toBech32();
+}
 
 // --- Decoded native script types ---
 

@@ -123,8 +123,9 @@ export default function useWalletBalances(
       }
 
       // Check cache first (5 minute cache duration)
+      const walletAddress = getCanonicalWalletAddress(wallet);
       const cachedData = getCachedBalance(wallet.id, 5 * 60 * 1000);
-      if (cachedData) {
+      if (cachedData?.address === walletAddress) {
         // Use cached balance
         setBalances((prev) => ({ ...prev, [wallet.id]: cachedData.balance }));
         setLoadingStates((prev) => ({ ...prev, [wallet.id]: "loaded" }));
@@ -134,7 +135,6 @@ export default function useWalletBalances(
 
       // Mark as loading
       setLoadingStates((prev) => ({ ...prev, [wallet.id]: "loading" }));
-      const walletAddress = getCanonicalWalletAddress(wallet);
 
       try {
         // Use a canonical address depending on wallet type.
@@ -246,7 +246,7 @@ export default function useWalletBalances(
     }
 
     // Create a stable reference to wallet IDs for comparison
-    const walletIds = wallets.map((w) => w.id).sort().join(",");
+    const walletIds = wallets.map((w) => w.id + ":" + getCanonicalWalletAddress(w)).sort().join(",");
 
     // Check if this is the first time wallets are loaded (lastWalletIdsRef is empty)
     const isFirstLoad = lastWalletIdsRef.current === "";
@@ -276,10 +276,12 @@ export default function useWalletBalances(
     const cached: Record<string, number | null> = {};
     wallets.forEach((wallet) => {
       const cachedData = getCachedBalance(wallet.id);
-      if (cachedData) {
+      if (cachedData?.address === getCanonicalWalletAddress(wallet)) {
         cached[wallet.id] = cachedData.balance;
         setLoadingStates((prev) => ({ ...prev, [wallet.id]: "loaded" }));
         fetchedWalletsRef.current.add(wallet.id);
+      } else {
+        fetchedWalletsRef.current.delete(wallet.id);
       }
     });
 
@@ -321,7 +323,7 @@ export default function useWalletBalances(
       });
     }
 
-  }, [wallets, processQueue]);
+  }, [wallets, processQueue, getCanonicalWalletAddress, getCachedBalance]);
 
   return {
     balances,

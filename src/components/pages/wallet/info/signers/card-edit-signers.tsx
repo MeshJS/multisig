@@ -79,7 +79,7 @@ export default function EditSigners({
         setShowEdit(false);
       },
       onError: (e) => {
-        console.error(e);
+        toast({ title: "Could not save signer details", description: e.message, variant: "destructive" });
         setLoading(false);
       },
     });

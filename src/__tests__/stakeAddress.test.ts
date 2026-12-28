@@ -9,7 +9,7 @@ const hex = "e0" + hash;
 const bech32 = "stake_test1uz46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cwudutw";
 
 describe("CIP-30 reward addresses", () => {
-  it("keeps staking enabled when a stored signer has a hex reward address", () => {
+  it("previews staking for stored hex keys without changing an existing address", () => {
     const wallet: DbWalletWithLegacy = {
       id: "test-wallet",
       name: "Test wallet",
@@ -35,11 +35,15 @@ describe("CIP-30 reward addresses", () => {
     const actual = buildWallet(wallet, 0);
     expect(actual.signersStakeKeys).toEqual([bech32]);
     expect(wallet.signersStakeKeys).toEqual([hex]);
-    expect(buildMultisigWallet(wallet)?.stakingEnabled()).toBe(true);
-    expect(actual.capabilities?.canStake).toBe(true);
-    expect(actual.capabilities?.stakeAddress).toMatch(/^stake_test1/);
-    expect(actual.capabilities?.stakeAddress).toBe(expected.capabilities?.stakeAddress);
-    expect(actual.address).toBe(expected.address);
+    expect(buildMultisigWallet(wallet)?.stakingEnabled()).toBe(false);
+    expect(buildMultisigWallet(actual)?.getScript().address).toBe(actual.address);
+    expect(actual.capabilities?.canStake).toBe(false);
+    expect(actual.capabilities?.stakeAddress).toBeUndefined();
+    expect(actual.capabilities?.alternateAddresses).toEqual([expected.address]);
+    expect(actual.address).toBe(buildWallet({...wallet, signersStakeKeys: []}, 0).address);
+    expect(actual.capabilities?.stakingUpgradeAddress).toBe(expected.address);
+    expect(expected.capabilities?.canStake).toBe(true);
+    expect(expected.capabilities?.stakeAddress).toMatch(/^stake_test1/);
   });
 
   it.each([hex, "E1" + hash.toUpperCase(), bech32])("resolves %s", (address) => {

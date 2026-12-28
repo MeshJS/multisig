@@ -413,7 +413,8 @@ export function useWalletFlowState(): WalletFlowState {
       const isLockedDraft = !!(
         (walletInvite as any)?.rawImportBodies as { lockedSigners?: boolean } | null
       )?.lockedSigners;
-      const incomingStakeKeys = isLockedDraft
+      const transferred = (walletInvite.rawImportBodies as RawImportBodies | null)?.source === "wallet-transfer";
+      const incomingStakeKeys = isLockedDraft || transferred
         ? (walletInvite.signersStakeKeys || [])
         : equal
           ? []
@@ -664,7 +665,7 @@ export function useWalletFlowState(): WalletFlowState {
         ? numRequiredSigners || signersAddressesToUse.length
         : numRequiredSigners,
       scriptCbor: scriptCborToUse,
-      rawImportBodies: inviteExtras.rawImportBodies ?? null,
+      rawImportBodies: inviteExtras.rawImportBodies ?? (importedPaymentCbor ? { paymentScriptMode: "stored" } : null),
       stakeCredentialHash: stakeCredentialHashToUse,
       type: nativeScriptType,
       ownerAddress: (walletInvite as { ownerAddress?: string } | null)?.ownerAddress,

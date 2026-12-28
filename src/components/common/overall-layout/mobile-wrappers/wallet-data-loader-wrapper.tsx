@@ -260,10 +260,12 @@ export default function WalletDataLoaderWrapper({
       // Shared across both mounted controls: a refresh already running for
       // this wallet is joined, not repeated (see src/lib/wallet-refresh.ts).
       // With no wallet open there is no chain data to load, only queries.
-      if (appWallet) {
-        await walletRefreshCoordinator.run(appWallet.id, loadWallet);
+      if (refreshKey) {
+        await walletRefreshCoordinator.run(refreshKey, loadWallet);
       }
       void ctx.transaction.getPendingTransactions.invalidate();
+      if (appWallet?.capabilities?.originalAddress)
+        void ctx.transaction.originalFunds.invalidate({ walletId: appWallet.id });
       void ctx.transaction.getAllTransactions.invalidate();
       // Also refresh proxy data
       void ctx.proxy.getProxiesByUserOrWallet.invalidate();
@@ -278,22 +280,21 @@ export default function WalletDataLoaderWrapper({
     }
   }
 
-  const appWalletId = appWallet?.id;
+  // A staking upgrade changes the receiving address on the same wallet.
+  const refreshKey = appWallet && appWallet.id + ":" + appWallet.address;
   useEffect(() => {
-    if (!appWalletId) return;
+    if (!refreshKey) return;
     // Load on a wallet switch, not on every mount: the mobile menu's copy of
     // this control mounts each time the menu opens. If a refresh is already
     // running, join it so this copy's spinner reflects it.
     if (
-      walletRefreshCoordinator.showWallet(appWalletId) ||
-      walletRefreshCoordinator.isRunning(appWalletId)
+      walletRefreshCoordinator.showWallet(refreshKey) ||
+      walletRefreshCoordinator.isRunning(refreshKey)
     ) {
       void refreshWallet();
     }
-    // Keyed on the id: appWallet is rebuilt whenever its UTxOs change, which
-    // the refresh itself does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appWalletId]);
+  }, [refreshKey]);
 
   // Session check and authorization modal are now handled in layout.tsx
   // This prevents duplicate authorization prompts
