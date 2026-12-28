@@ -31,7 +31,7 @@ export default function StakingInfoCard({ stakingInfo }: { stakingInfo: StakingI
         className="text-lg font-bold"
       />
       <RowLabelInfo
-        label="Rewards"
+        label="Withdrawable rewards"
         value={`₳ ${(Number(stakingInfo.rewards) / 1_000_000)}`}
         className="text-sm"
       />

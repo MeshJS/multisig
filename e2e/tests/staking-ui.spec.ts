@@ -14,6 +14,7 @@
 // deleted in cleanup so reruns and parallel workers stay clean.
 
 import { test, expect } from "../fixtures/authFixture";
+import { resolvePoolId } from "@meshsdk/core";
 import { loadContext } from "../helpers/contextLoader";
 import { createThrowawayWallet, trpcMutate } from "../helpers/apiHelpers";
 import {
@@ -85,13 +86,19 @@ test.describe("staking UI", () => {
     );
     await mockWalletUtxos(page);
     await mockPoolList(page);
-    await mockAccountState(page, { active: true, poolId: poolHex });
+    await mockAccountState(page, {
+      active: true, poolId: resolvePoolId(poolHex), rewards: "9000000", withdrawable: "3000000",
+    });
 
     await page.goto(`/wallets/${wallet.walletId}/staking`);
     await expect(page.getByRole("heading", { name: "Staking Info", exact: true })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText("Active", { exact: true })).toBeVisible();
+    await expect(page.getByText("₳ 3", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Withdrawal" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Delegate", exact: true })).toHaveCount(0);
 
     await page.getByPlaceholder("Enter pool ID").fill(poolHex);
+    await expect(page.getByText(/already delegated to this pool/)).toBeVisible();
 
     await expect(page.getByRole("heading", { name: "Staking Actions" })).toBeVisible();
     await expect(
@@ -162,7 +169,7 @@ test.describe("staking UI", () => {
     } finally {
       await trpcMutate(page, "transaction.deleteTransaction", {
         transactionId: pending.id,
-      }).catch(() => {});
+      }).catch(() => undefined);
     }
   });
 });

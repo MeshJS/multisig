@@ -433,6 +433,7 @@ export function buildWallet(
     signersStakeKeys,
     rawImportBodies: paymentOnly ? Object.assign(copyWalletMetadata(wallet), { paymentOnly: true }) : wallet.rawImportBodies,
     scriptCbor: scriptCbor ?? wallet.scriptCbor,
+    stakeScriptCbor: canStake ? mWallet.getStakingScript() : undefined,
     nativeScript,
     address,
     dRepId,

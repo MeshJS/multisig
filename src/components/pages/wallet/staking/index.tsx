@@ -1,4 +1,5 @@
-import { useEffect, useState, useMemo } from "react";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import StakingActionCard from "./StakingActions/stakingActionCard";
 import useMultisigWallet from "@/hooks/useMultisigWallet";
 import { useSiteStore } from "@/lib/zustand/site";
@@ -9,19 +10,24 @@ import useAppWallet from "@/hooks/useAppWallet";
 import { AUTO_ABSTAIN_DREP } from "@/lib/tx-draft/drep";
 import { NO_CONFIDENCE_DREP, isValidStakingDRep } from "@/utils/stakingCertificates";
 import { Input } from "@/components/ui/input";
+import { isCurrentPool } from "@/utils/normalizePoolId";
 
 type DRepMode = "abstain" | "noConfidence" | "custom";
+
+type StakeAccount = {
+  pool_id: string | null;
+  active: boolean;
+  controlled_amount: string;
+  withdrawable_amount: string;
+  withdrawals_sum: string;
+  drep_id: string | null;
+};
 
 export default function PageStaking() {
   const { multisigWallet } = useMultisigWallet();
   const { appWallet } = useAppWallet();
   const network = useSiteStore((state) => state.network);
 
-  const blockchainProvider = useMemo(() => {
-    return getProvider(network);
-  }, [network]);
-
-  const [stakingInfo, setStakingInfo] = useState<StakingInfo | null>(null);
   const [selectedPoolHex, setSelectedPoolHex] = useState<string | null>(null);
 
   const [dRepMode, setDRepMode] = useState<DRepMode>("abstain");
@@ -37,34 +43,28 @@ export default function PageStaking() {
           ? customDRep.trim()
           : undefined;
 
-  const address = multisigWallet?.getStakeAddress();
+  const address = appWallet?.capabilities?.stakeAddress;
 
-  useEffect(() => {
-    if (!address) return;
-    blockchainProvider
-      .get(`/accounts/${address}`)
-      .then((data) => {
-        setStakingInfo({
-          poolId: data.pool_id,
-          active: data.active,
-          balance: data.controlled_amount,
-          rewards: data.rewards_sum,
-          withdrawals: data.withdrawals_sum,
-          dRepId: data.drep_id ?? null,
-        });
-      })
-      .catch((err) => {
-        console.error("Failed to fetch staking info", err);
-        setStakingInfo({
-          poolId: "NA",
-          active: false,
-          balance: "NA",
-          rewards: "NA",
-          withdrawals: "NA",
-        });
-      });
-  }, [address, blockchainProvider]);
+  const { data: stakingInfo, isError } = useQuery({
+    queryKey: ["stakingInfo", network, address],
+    enabled: !!address,
+    queryFn: async (): Promise<StakingInfo> => {
+      const data = await getProvider(network).get<StakeAccount>(`/accounts/${address}`);
+      if (!/^\d+$/.test(data.withdrawable_amount)) {
+        throw new Error("Missing withdrawable rewards balance.");
+      }
+      return {
+        poolId: data.pool_id ?? "None",
+        active: data.active,
+        balance: data.controlled_amount,
+        rewards: data.withdrawable_amount,
+        withdrawals: data.withdrawals_sum,
+        dRepId: data.drep_id,
+      };
+    },
+  });
 
+  if (isError) return <p role="alert">Staking details are unavailable. Refresh to try again.</p>;
   if (!stakingInfo) return <p>Loading staking info...</p>;
 
   return (
@@ -80,7 +80,7 @@ export default function PageStaking() {
         <Input
           id="staking-pool-id"
           type="text"
-          value={selectedPoolHex || ""}
+          value={selectedPoolHex ?? ""}
           onChange={(e) => setSelectedPoolHex(e.target.value)}
           placeholder="Enter pool ID"
         />
@@ -91,6 +91,12 @@ export default function PageStaking() {
              <span className="font-semibold">Selected Pool ID:</span>{" "}
             <span className="break-all font-mono">{selectedPoolHex}</span>
           </p>
+          {stakingInfo.active && isCurrentPool(stakingInfo.poolId, selectedPoolHex) && (
+            <p role="status" className="mt-2 text-sm">
+              This multisig is already delegated to this pool. Your signing wallet may show its own delegation.
+              {!stakingInfo.dRepId && " Delegating again will also set the selected governance preference."}
+            </p>
+          )}
         </div>
       )}
       {!stakingInfo.dRepId && (
@@ -124,9 +130,9 @@ export default function PageStaking() {
       </div>
       )}
       <br/>
-      {stakingInfo && appWallet && multisigWallet && selectedPoolHex && (
+      {appWallet && multisigWallet && (selectedPoolHex || Number(stakingInfo.rewards) > 0) && (
         <div className="mt-4 p-4">
-          <StakingActionCard stakingInfo={stakingInfo} appWallet={appWallet} mWallet={multisigWallet} network={network} poolHex={selectedPoolHex} dRep={dRep}/>
+          <StakingActionCard stakingInfo={stakingInfo} appWallet={appWallet} mWallet={multisigWallet} network={network} poolHex={selectedPoolHex ?? ""} dRep={dRep}/>
         </div>
       )}
       <br/>

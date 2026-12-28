@@ -103,7 +103,7 @@ export async function mockTxFlowReads(
 
 export async function mockAccountState(
   page: Page,
-  options: { active: boolean; poolId?: string | null; rewards?: string },
+  options: { active: boolean; poolId?: string | null; rewards?: string; withdrawable?: string },
 ): Promise<void> {
   await mockRead(page, "account", ({ stake }) => ({
     stake_address: stake,
@@ -111,6 +111,7 @@ export async function mockAccountState(
     pool_id: options.poolId ?? null,
     controlled_amount: "600000000",
     rewards_sum: options.rewards ?? "0",
+    withdrawable_amount: options.withdrawable ?? "0",
     withdrawals_sum: "0",
     reserves_sum: "0",
     treasury_sum: "0",

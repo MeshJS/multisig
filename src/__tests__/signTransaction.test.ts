@@ -372,6 +372,9 @@ class MockTransaction {
 const calculateTxHashMock = jest.fn<(hex: string) => string>();
 const readinessMock = jest.fn<() => Promise<{ ready: boolean }>>();
 jest.unstable_mockModule('@meshsdk/core-cst', () => ({ resolveTxHash: calculateTxHashMock }));
+jest.unstable_mockModule('@/lib/server/walletScriptAddress', () => ({
+  resolveServerWallet: (wallet: object) => ({ ...wallet, stakeScriptCbor: 'sdk-stake-script' }),
+}));
 jest.unstable_mockModule('@/utils/transactionReadiness', () => ({ transactionReadiness: readinessMock }));
 
 const cslMock = {
@@ -987,6 +990,7 @@ describe('signTransaction API route', () => {
       type: 'atLeast',
       numRequiredSigners: 1,
       signersAddresses: [address],
+      signersStakeKeys: ['stake_test1recovery'],
     });
 
     const transactionRecord = {
@@ -1044,6 +1048,7 @@ describe('signTransaction API route', () => {
     expect(submitTxWithScriptRecoveryMock).toHaveBeenCalledWith(
       expect.objectContaining({
         txHex: 'updated-tx-hex',
+        appWallet: expect.objectContaining({ stakeScriptCbor: 'sdk-stake-script' }),
         submitter: expect.objectContaining({
           submitTx: expect.any(Function),
         }),

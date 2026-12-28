@@ -6,6 +6,8 @@ import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
 import { markPayoutsPaid } from "@/lib/task-payout/sync";
 import { getKoiosSubmitter } from "@/lib/server/koios/submission";
+import { resolveServerWallet } from "@/lib/server/walletScriptAddress";
+import type { DbWalletWithLegacy } from "@/types/wallet";
 import { addressToNetwork, stakeKeyHash } from "@/utils/multisigSDK";
 import {
   addUniqueVkeyWitnessToTx,
@@ -444,7 +446,9 @@ export default async function handler(
           const submitResult = await submitTxWithScriptRecovery({
             txHex: txHexForUpdate,
             submitter: provider,
-            appWallet: wallet,
+            appWallet: wallet.signersStakeKeys?.some(Boolean)
+              ? resolveServerWallet(wallet as DbWalletWithLegacy, address)
+              : wallet,
             network,
           });
           finalTxHash = submitResult.txHash;

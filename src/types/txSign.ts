@@ -10,6 +10,7 @@ export type ScriptRecoveryWallet = Pick<
   "type" | "numRequiredSigners" | "signersAddresses" | "scriptCbor"
 > & {
   rawImportBodies?: unknown;
+  stakeScriptCbor?: string;
   nativeScript?: NativeScript;
   address?: string;
 };

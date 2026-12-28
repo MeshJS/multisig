@@ -23,12 +23,11 @@ export default function StakingActionCard({
   dRep?: string;
 }) {
   const [selectedUtxos, setSelectedUtxos] = useState<UTxO[]>([]);
-  const [manualSelected, setManualSelected] = useState<boolean>(false);
 
   return (
     <CardUI title="Staking Actions">
       <div className="flex flex-wrap gap-2">
-        {!stakingInfo.active && (
+        {poolHex && !stakingInfo.active && (
           <StakeButton
             stakingInfo={stakingInfo}
             appWallet={appWallet}
@@ -40,7 +39,7 @@ export default function StakingActionCard({
             action="registerAndDelegate"
           />
         )}
-        {stakingInfo.active && (
+        {poolHex && stakingInfo.active && (
           <>
             <StakeButton
               stakingInfo={stakingInfo}
@@ -49,7 +48,7 @@ export default function StakingActionCard({
               utxos={selectedUtxos}
               network={network}
               poolHex={poolHex}
-            dRep={dRep}
+              dRep={dRep}
               action="delegate"
             />
             <StakeButton
@@ -59,7 +58,7 @@ export default function StakingActionCard({
               utxos={selectedUtxos}
               network={network}
               poolHex={poolHex}
-            dRep={dRep}
+              dRep={dRep}
               action="deregister"
             />
           </>
@@ -81,10 +80,7 @@ export default function StakingActionCard({
         <UTxOSelector
           appWallet={appWallet}
           network={network}
-          onSelectionChange={(utxos, manual) => {
-            setSelectedUtxos(utxos);
-            setManualSelected(manual);
-          }}
+          onSelectionChange={setSelectedUtxos}
         />
       </div>
     </CardUI>

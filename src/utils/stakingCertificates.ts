@@ -1,4 +1,4 @@
-import { type getTxBuilder } from "@/utils/get-tx-builder";
+import type { MeshTxBuilder } from "@meshsdk/core";
 import { AUTO_ABSTAIN_DREP, isValidDrepId } from "@/lib/tx-draft/drep";
 
 /** Draft value for the protocol Always-No-Confidence DRep. */
@@ -46,7 +46,7 @@ export function buildStakingCertificateActions({
   dRep,
   dRepAlreadyDelegated,
 }: {
-  txBuilder: Awaited<ReturnType<typeof getTxBuilder>>;
+  txBuilder: MeshTxBuilder;
   rewardAddress: string;
   stakingScript: string;
   poolHex: string;
@@ -115,7 +115,7 @@ export function buildStakingActionConfigs({
   dRep,
   dRepAlreadyDelegated,
 }: {
-  txBuilder: Awaited<ReturnType<typeof getTxBuilder>>;
+  txBuilder: MeshTxBuilder;
   rewardAddress: string;
   stakingScript: string;
   poolHex: string;
@@ -148,10 +148,15 @@ export function buildStakingActionConfigs({
       successMessage: "Your stake has been delegated.",
     },
     withdrawal: {
-      execute: () => txBuilder.withdrawal(rewardAddress, rewards),
+      execute: () => {
+        if (!/^\d+$/.test(rewards) || BigInt(rewards) === 0n) {
+          throw new Error("No rewards are available to withdraw.");
+        }
+        txBuilder.withdrawal(rewardAddress, rewards).withdrawalScript(stakingScript);
+      },
       description: "Withdraw rewards.",
-      successTitle: "Rewards Withdrawn",
-      successMessage: "Your staking rewards have been withdrawn.",
+      successTitle: "Reward withdrawal created",
+      successMessage: "Check Transactions for signatures and confirmation.",
     },
     registerAndDelegate: {
       ...base.register_and_delegate,
