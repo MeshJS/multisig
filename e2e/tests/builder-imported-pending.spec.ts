@@ -37,6 +37,7 @@ for (const entry of [
       type: "atLeast",
       numRequiredSigners: 2,
       scriptCbor,
+      rawImportBodies: { paymentScriptMode: "sorted" },
       signersAddresses: wallet.signerAddresses,
       signersDescriptions: [],
       signersStakeKeys: [],
@@ -116,7 +117,8 @@ for (const entry of [
       )
         return route.fallback();
       const response = await route.fetch();
-      const payload = await response.json();
+      const payload: unknown = await response.json();
+      if (!Array.isArray(payload)) throw new Error("Expected a tRPC batch response");
       procedures.forEach((name, i) => {
         if (name === "wallet.getWallet" || name === "wallet.getUserWallets")
           payload[i] = {

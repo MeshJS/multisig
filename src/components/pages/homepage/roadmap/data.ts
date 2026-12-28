@@ -225,7 +225,7 @@ export const TRACKS: Track[] = [
         status: "in-progress",
         owner: "A",
         detail:
-          "New wallets sort payment keys consistently. Legacy and Summon imports keep their addresses. Signers can review alternate balances and approve staking upgrades.",
+          "New wallets sort payment keys consistently. Legacy and Summon imports keep their addresses. Signers can review alternate balances and approve staking upgrades. Preprod CI checks imports, approvals and unsigned recovery transfers.",
       },
       {
         label: "Invites",

@@ -25,7 +25,7 @@ export type PendingTransaction = {
 
 export type ThrowawayWallet = {
   walletId: string;
-  /** Script (enterprise) address the app derives for this wallet. */
+  /** Receiving address the app derives for this wallet. */
   address: string;
 };
 
@@ -58,29 +58,26 @@ export async function trpcMutate<T = unknown>(
   return item?.result?.data?.json as T;
 }
 
-/**
- * Builds the same 2-of-3 atLeast native script buildWallet derives for a
- * legacy wallet (payment key hashes in signer order, no stake credential),
- * so the returned address matches what the app will display and query.
- */
+/** New wallets sort the hashes for each role independently of signer slots. */
 export async function buildTwoOfThreeScript(
   signerAddresses: string[],
+  stakeAddresses: string[] | null = null,
 ): Promise<{ scriptCbor: string; address: string }> {
-  const { deserializeAddress, serializeNativeScript } = await import(
-    "@meshsdk/core"
-  );
-  const nativeScript = {
+  const { resolvePaymentKeyHash, resolveStakeKeyHash, resolveNativeScriptHash, serializeNativeScript } =
+    await import("@meshsdk/core");
+  const script = (hashes: string[]) => ({
     type: "atLeast" as const,
     required: 2,
-    scripts: signerAddresses.map((address) => ({
-      type: "sig" as const,
-      keyHash: deserializeAddress(address).pubKeyHash,
-    })),
-  };
+    scripts: hashes.sort().map((keyHash) => ({ type: "sig" as const, keyHash })),
+  });
+  const stakeHash = stakeAddresses
+    ? resolveNativeScriptHash(script(stakeAddresses.map(address => resolveStakeKeyHash(address))))
+    : undefined;
   const { scriptCbor, address } = serializeNativeScript(
-    nativeScript,
-    undefined,
+    script(signerAddresses.map(address => resolvePaymentKeyHash(address))),
+    stakeHash,
     0,
+    !!stakeHash,
   );
   if (!scriptCbor) {
     throw new Error("serializeNativeScript returned no scriptCbor");
@@ -89,16 +86,12 @@ export async function buildTwoOfThreeScript(
 }
 
 /**
- * Creates an isolated legacy 2-of-3 wallet over the CI signer addresses via
+ * Creates an isolated 2-of-3 wallet over the CI signer addresses via
  * tRPC. The wallet needs no funding: specs that use it mock the UTxO fetch,
  * and nothing is ever broadcast (threshold is never reached).
  *
  * With `withStakeKeys` the wallet also registers the CI signers' stake
- * addresses, which classifies it as an SDK wallet in the app (role-2 keys):
- * the staking and governance pages can then derive a stake address and
- * staking script for it. The returned `address` is still the payment-only
- * enterprise address; SDK wallets render their canonical stakeable address
- * instead, so UTxO mocks for those specs must match any address.
+ * addresses and returns the corresponding stakeable address.
  */
 export async function createThrowawayWallet(
   page: Page,
@@ -120,8 +113,8 @@ export async function createThrowawayWallet(
     }
     signersStakeKeys = stakeAddresses;
   }
-  const { scriptCbor, address } = await buildTwoOfThreeScript(signers);
-  const wallet = await trpcMutate<{ id: string }>(page, "wallet.createWallet", {
+  const { scriptCbor, address } = await buildTwoOfThreeScript(signers, signersStakeKeys);
+  const wallet = await trpcMutate<{ id: string; scriptCbor: string }>(page, "wallet.createWallet", {
     name,
     description: "Throwaway wallet for Playwright failure-path coverage",
     signersAddresses: signers,
@@ -134,6 +127,9 @@ export async function createThrowawayWallet(
   });
   if (!wallet?.id) {
     throw new Error(`createWallet returned no wallet id: ${JSON.stringify(wallet)}`);
+  }
+  if (wallet.scriptCbor !== scriptCbor) {
+    throw new Error("Created wallet payment script differs from the Playwright fixture");
   }
   return { walletId: wallet.id, address };
 }
