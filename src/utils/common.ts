@@ -5,13 +5,13 @@ import {
   resolveNativeScriptHash,
   resolvePaymentKeyHash,
   resolveScriptHashDRepId,
-  resolveStakeKeyHash,
   serializeNativeScript,
   serializeRewardAddress,
   type UTxO,
 } from "@meshsdk/core";
 import { getDRepIds } from "@meshsdk/core-cst";
-import { type MultisigKey, MultisigWallet } from "@/utils/multisigSDK";
+import { type MultisigKey, MultisigWallet, stakeKeyHash } from "@/utils/multisigSDK";
+import { normalizeStakeAddress } from "@/utils/addressCompatibility";
 import {
   decodeNativeScriptFromCbor,
   buildPaymentSigScriptsFromAddresses,
@@ -36,7 +36,7 @@ function resolveWalletNetwork(wallet: DbWalletWithLegacy, network?: number): num
   if (wallet.signersStakeKeys && wallet.signersStakeKeys.length > 0) {
     const stakeAddr = wallet.signersStakeKeys.find((s) => !!s);
     if (stakeAddr) {
-      return addressToNetwork(stakeAddr);
+      return addressToNetwork(normalizeStakeAddress(stakeAddr));
     }
   }
 
@@ -189,9 +189,8 @@ export function buildMultisigWallet(
     wallet.signersStakeKeys.forEach((stakeKey, i) => {
       if (stakeKey) {
         try {
-          const stakeKeyHash = resolveStakeKeyHash(stakeKey);
           keys.push({
-            keyHash: stakeKeyHash,
+            keyHash: stakeKeyHash(stakeKey),
             role: 2,
             name: wallet.signersDescriptions[i] || "",
           });
@@ -381,7 +380,8 @@ export function buildWallet(
   }
 
   // Type 1 (SDK): Use MultisigWallet for all operations
-  const mWallet = buildMultisigWallet(wallet, network);
+  const signersStakeKeys = (wallet.signersStakeKeys ?? []).map(normalizeStakeAddress);
+  const mWallet = buildMultisigWallet({ ...wallet, signersStakeKeys }, network);
   if (!mWallet) {
     console.error("error when building Multisig Wallet!");
     throw new Error("Failed to build Multisig Wallet");
@@ -426,6 +426,7 @@ export function buildWallet(
 
   return {
     ...wallet,
+    signersStakeKeys,
     nativeScript,
     address,
     dRepId: dRepIdCip129,

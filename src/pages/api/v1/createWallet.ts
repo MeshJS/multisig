@@ -5,6 +5,7 @@ import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit, applyBotRateLimit, enforceBodySize } from "@/lib/security/requestGuards";
 import { parseScope, scopeIncludes } from "@/lib/auth/botKey";
 import { MultisigWallet, type MultisigKey } from "@/utils/multisigSDK";
+import { normalizeStakeAddress } from "@/utils/addressCompatibility";
 import {
   collectSigKeyHashes,
   computeRequiredSigners,
@@ -177,7 +178,7 @@ export default async function handler(
     : signersAddresses.map(() => "");
   const signersStakeKeys = signersAddresses.map((_, i) => {
     const v = signersStakeKeysRaw[i];
-    return v === null || v === undefined ? "" : String(v);
+    return normalizeStakeAddress(String(v ?? ""));
   });
 
   const signersDRepKeysRaw = Array.isArray(body.signersDRepKeys)

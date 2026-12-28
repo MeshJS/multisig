@@ -12,6 +12,7 @@ import { activeAddress, assertSessionAddress } from "../activeUser";
 import { Prisma } from "@prisma/client";
 import { audit } from "@/lib/observability/audit";
 import { paymentKeyHash, stakeKeyHash } from "@/utils/multisigSDK";
+import { normalizeStakeAddress } from "@/utils/addressCompatibility";
 import { recoverRoleKeySets } from "@/utils/cip146Discovery";
 
 import {
@@ -209,7 +210,7 @@ function walletDataFromPayload(
     name: payload.name,
     description: payload.description,
     signersAddresses: payload.signersAddresses,
-    signersStakeKeys: payload.signersStakeKeys,
+    signersStakeKeys: payload.signersStakeKeys.map(normalizeStakeAddress),
     signersDRepKeys: payload.signersDRepKeys,
     signersDescriptions: payload.signersDescriptions,
     numRequiredSigners: payload.numRequiredSigners as unknown as number,
@@ -330,7 +331,7 @@ export const walletRouter = createTRPCRouter({
             : input.numRequiredSigners;
 
         const signersStakeKeys = (input.signersStakeKeys || []).map((key) =>
-          key === null || key === undefined ? "" : key,
+          normalizeStakeAddress(key ?? ""),
         );
         const signersDRepKeys = (input.signersDRepKeys || []).map((key) =>
           key === null || key === undefined ? "" : key,
@@ -468,7 +469,7 @@ export const walletRouter = createTRPCRouter({
         },
         data: {
           signersDescriptions: input.signersDescriptions,
-          signersStakeKeys: input.signersStakeKeys,
+          signersStakeKeys: input.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: input.signersDRepKeys,
         },
       });
@@ -522,11 +523,12 @@ export const walletRouter = createTRPCRouter({
     .query(async ({ ctx, input }) => {
       const sessionAddress = requireSessionAddress(ctx);
       await assertNewWalletAccess(ctx, input.walletId, sessionAddress);
-      return ctx.db.newWallet.findUnique({
+      const wallet = await ctx.db.newWallet.findUnique({
         where: {
           id: input.walletId,
         },
       });
+      return wallet && { ...wallet, signersStakeKeys: wallet.signersStakeKeys.map(normalizeStakeAddress) };
     }),
 
   createNewWallet: protectedProcedure
@@ -571,7 +573,7 @@ export const walletRouter = createTRPCRouter({
           description: input.description,
           signersAddresses: input.signersAddresses,
           signersDescriptions: input.signersDescriptions,
-          signersStakeKeys: input.signersStakeKeys,
+          signersStakeKeys: input.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: input.signersDRepKeys,
           numRequiredSigners: numRequired as any,
           ownerAddress: input.ownerAddress,
@@ -636,7 +638,7 @@ export const walletRouter = createTRPCRouter({
           description: input.description,
           signersAddresses: input.signersAddresses,
           signersDescriptions: input.signersDescriptions,
-          signersStakeKeys: input.signersStakeKeys,
+          signersStakeKeys: input.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: input.signersDRepKeys,
           numRequiredSigners: numRequired as any,
           stakeCredentialHash: input.stakeCredentialHash,
@@ -666,7 +668,7 @@ export const walletRouter = createTRPCRouter({
         data: {
           signersAddresses: input.signersAddresses,
           signersDescriptions: input.signersDescriptions,
-          signersStakeKeys: input.signersStakeKeys,
+          signersStakeKeys: input.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: input.signersDRepKeys,
         },
       });
@@ -956,7 +958,7 @@ export const walletRouter = createTRPCRouter({
           if (
             participants.includes(stakeKeyHash(user.stakeAddress).toLowerCase())
           ) {
-            stakeContribution = user.stakeAddress;
+            stakeContribution = normalizeStakeAddress(user.stakeAddress);
           }
         } catch {
           // Malformed stored stake address — contribute nothing.
@@ -1414,7 +1416,7 @@ export const walletRouter = createTRPCRouter({
           name: input.name,
           description: input.description,
           signersAddresses: input.signersAddresses,
-          signersStakeKeys: input.signersStakeKeys,
+          signersStakeKeys: input.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: input.signersDRepKeys,
           signersDescriptions: input.signersDescriptions,
           numRequiredSigners:

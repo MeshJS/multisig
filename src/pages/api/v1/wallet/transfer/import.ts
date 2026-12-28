@@ -7,6 +7,7 @@ import { audit } from "@/lib/observability/audit";
 import {
   isCardanoBech32Address,
   normalizeAddressToBech32,
+  normalizeStakeAddress,
 } from "@/utils/addressCompatibility";
 import {
   WALLET_TRANSFER_FORMAT,
@@ -237,7 +238,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           name: def.name,
           description: def.description,
           signersAddresses: def.signersAddresses,
-          signersStakeKeys: def.signersStakeKeys,
+          signersStakeKeys: def.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: def.signersDRepKeys,
           signersDescriptions: def.signersDescriptions,
           numRequiredSigners: def.numRequiredSigners ?? null,

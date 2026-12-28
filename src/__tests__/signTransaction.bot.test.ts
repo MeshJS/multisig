@@ -84,6 +84,7 @@ jest.mock("@/lib/server/koios/submission", () => ({
 jest.mock("@/utils/multisigSDK", () => ({
   __esModule: true,
   addressToNetwork: () => 0,
+  stakeKeyHash: jest.fn(),
 }));
 
 jest.mock("@/server/db", () => ({

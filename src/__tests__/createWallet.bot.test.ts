@@ -99,6 +99,27 @@ beforeEach(() => {
 });
 
 describe("createWallet bot API", () => {
+  it("resolves and stores a CIP-30 reward address as Bech32", async () => {
+    const req = {
+      method: "POST",
+      headers: makeBearerAuth(),
+      body: {
+        name: "Wallet",
+        signersAddresses: ["addr_test1qpsigner0000000000000000000000000000000000"],
+        signersStakeKeys: ["e0" + "ab".repeat(28)],
+        network: 0,
+      },
+    } as unknown as NextApiRequest;
+    const res = createMockResponse();
+    await handler(req, res);
+    const reward = "stake_test1uz46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cwudutw";
+    expect(resolveStakeKeyHashMock).toHaveBeenCalledWith(reward);
+    expect(createWalletMock).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ signersStakeKeys: [reward] }),
+    }));
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+
   it("returns 400 for invalid signer address", async () => {
     resolvePaymentKeyHashMock.mockImplementation(() => {
       throw new Error("bad address");

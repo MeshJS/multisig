@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { createTRPCRouter, protectedProcedure, publicProcedure } from "@/server/api/trpc";
 import type { AuthCtx } from "@/server/api/trpc";
+import { normalizeStakeAddress } from "@/utils/addressCompatibility";
 
 const requireSessionAddress = (ctx: AuthCtx) => {
   const address = ctx.session?.user?.id ?? ctx.sessionAddress;
@@ -49,9 +50,10 @@ export const userRouter = createTRPCRouter({
     .input(z.object({ address: z.string().min(1, "address required") }))
     .query(async ({ ctx, input }) => {
       if (callerAddresses(ctx).has(input.address)) {
-        return ctx.db.user.findUnique({
+        const user = await ctx.db.user.findUnique({
           where: { address: input.address },
         });
+        return user && { ...user, stakeAddress: normalizeStakeAddress(user.stakeAddress) };
       }
 
       const user = await ctx.db.user.findUnique({
@@ -59,7 +61,7 @@ export const userRouter = createTRPCRouter({
         select: PUBLIC_USER_SELECT,
       });
       if (!user) return null;
-      return { ...user, discordId: "", nostrKey: null };
+      return { ...user, stakeAddress: normalizeStakeAddress(user.stakeAddress), discordId: "", nostrKey: null };
     }),
 
   // Onboarding upsert. Authenticated only — the session address must match
@@ -69,7 +71,7 @@ export const userRouter = createTRPCRouter({
     .input(
       z.object({
         address: z.string().min(1, "address required"),
-        stakeAddress: z.string().min(1, "stakeAddress required"),
+        stakeAddress: z.string().min(1, "stakeAddress required").transform(normalizeStakeAddress),
         // DRep key hash is optional (not all wallets / networks expose it)
         drepKeyHash: z.string().optional().default(""),
         // nostrKey is legacy — the chat system that used it was removed
@@ -147,7 +149,9 @@ export const userRouter = createTRPCRouter({
 
       const data: Record<string, string> = {};
       if (address && address !== user.address) data.address = address;
-      if (stakeAddress && stakeAddress !== user.stakeAddress) data.stakeAddress = stakeAddress;
+      if (stakeAddress && stakeAddress !== user.stakeAddress) {
+        data.stakeAddress = normalizeStakeAddress(stakeAddress);
+      }
       if (drepKeyHash && drepKeyHash !== user.drepKeyHash) data.drepKeyHash = drepKeyHash;
 
       if (Object.keys(data).length === 0) {

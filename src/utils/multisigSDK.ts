@@ -23,6 +23,7 @@ import {
   serializeRewardAddress,
 } from "@meshsdk/core";
 import { getDRepIds } from "@meshsdk/core-cst";
+import { normalizeStakeAddress } from "./addressCompatibility";
 
 /**
  * Extracts the payment key hash from a Cardano address.
@@ -57,7 +58,7 @@ export function paymentKeyHash(address: string): string {
  * ```
  */
 export function stakeKeyHash(stakeAddress: string): string {
-  return resolveStakeKeyHash(stakeAddress);
+  return resolveStakeKeyHash(normalizeStakeAddress(stakeAddress));
 }
 
 /**
@@ -791,7 +792,7 @@ export function checkValidAddress(address: string) {
  */
 export function checkValidStakeKey(stakeKey: string) {
   try {
-    resolveStakeKeyHash(stakeKey);
+    stakeKeyHash(stakeKey);
     return true;
   } catch (e) {
     return false;

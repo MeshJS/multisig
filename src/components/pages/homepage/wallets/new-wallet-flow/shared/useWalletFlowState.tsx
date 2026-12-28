@@ -6,9 +6,9 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useRouter } from "next/router";
-import { resolvePaymentKeyHash, resolveStakeKeyHash, resolveRewardAddress } from "@meshsdk/core";
+import { resolvePaymentKeyHash, resolveRewardAddress } from "@meshsdk/core";
 import type { MultisigKey } from "@/utils/multisigSDK";
-import { MultisigWallet } from "@/utils/multisigSDK";
+import { MultisigWallet, stakeKeyHash } from "@/utils/multisigSDK";
 import type { RawImportBodies } from "@/types/wallet";
 import {
   deriveStakeCredentialFromKeys,
@@ -179,9 +179,8 @@ export function useWalletFlowState(): WalletFlowState {
       signersStakeKeys.forEach((stakeKey, i) => {
         if (stakeKey) {
           try {
-            const stakeKeyHash = resolveStakeKeyHash(stakeKey);
             keys.push({
-              keyHash: stakeKeyHash,
+              keyHash: stakeKeyHash(stakeKey),
               role: 2,
               name: signersDescriptions[i] ?? "",
             });

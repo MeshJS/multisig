@@ -6,14 +6,14 @@ import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
 import { markPayoutsPaid } from "@/lib/task-payout/sync";
 import { getKoiosSubmitter } from "@/lib/server/koios/submission";
-import { addressToNetwork } from "@/utils/multisigSDK";
+import { addressToNetwork, stakeKeyHash } from "@/utils/multisigSDK";
 import {
   addUniqueVkeyWitnessToTx,
   createVkeyWitnessFromHex,
   shouldSubmitMultisigTx,
   submitTxWithScriptRecovery,
 } from "@/utils/txSignUtils";
-import { resolvePaymentKeyHash, resolveStakeKeyHash } from "@meshsdk/core";
+import { resolvePaymentKeyHash } from "@meshsdk/core";
 import { resolveTxHash as calculateTxHash } from "@meshsdk/core-cst";
 import { transactionReadiness } from "@/utils/transactionReadiness";
 import { applyRateLimit, applyBotRateLimit, enforceBodySize } from "@/lib/security/requestGuards";
@@ -315,7 +315,7 @@ export default async function handler(
       for (const stakeAddr of (walletStakeRow?.signersStakeKeys ?? [])) {
         if (typeof stakeAddr === "string" && stakeAddr.trim()) {
           try {
-            validStakeKeyHashes.add(resolveStakeKeyHash(stakeAddr).toLowerCase());
+            validStakeKeyHashes.add(stakeKeyHash(stakeAddr).toLowerCase());
           } catch {
             // skip malformed stake address
           }

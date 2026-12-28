@@ -329,7 +329,7 @@ export default function RootLayout({
         // Create or update user
         createUser({
           address: walletAddress,
-          stakeAddress,
+          stakeAddress: normalizeAddressToBech32(stakeAddress),
           drepKeyHash,
         });
       } catch (error) {
