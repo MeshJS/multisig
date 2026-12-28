@@ -64,6 +64,7 @@ jest.mock("@/lib/zustand/site", () => ({
     select({ network: 0, setLoading: jest.fn() }),
 }));
 jest.mock("@/lib/completeTxWithFreshCostModels", () => ({
+  verifyBuildEpoch: async () => undefined,
   completeTxWithFreshCostModels: (...args: unknown[]) => mockComplete(...args),
 }));
 jest.mock("@/utils/get-provider", () => ({ getProvider: jest.fn() }));

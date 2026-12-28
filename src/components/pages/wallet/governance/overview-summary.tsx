@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { fetchVoteDelegation } from "@/lib/staking/vote-delegation";
+import VoteDelegationStatus from "./vote-delegation-status";
 import CardUI from "@/components/ui/card-content";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -47,6 +50,14 @@ export default function GovernanceOverviewSummary({ appWallet }: { appWallet: Wa
   const network = useSiteStore((s) => s.network);
   const drepInfo = useWalletsStore((s) => s.drepInfo);
   const { ballots } = useBallot(appWallet?.id);
+  // The wallet's own DRep registration and its outgoing vote are independent.
+  const reward = appWallet.capabilities?.stakeAddress;
+  const delegation = useQuery({
+    queryKey: ["voteDelegation", network, reward],
+    enabled: !!reward,
+    queryFn: () => fetchVoteDelegation(getProvider(network), reward!),
+    retry: 1,
+  });
 
   const [statusCounts, setStatusCounts] = useState<StatusCounts>(EMPTY_COUNTS);
   const [statusLoading, setStatusLoading] = useState(true);
@@ -110,7 +121,7 @@ export default function GovernanceOverviewSummary({ appWallet }: { appWallet: Wa
     return { total, totalProposals, voted, lastUpdated };
   }, [ballots]);
 
-  const drepStatus = drepInfo?.active ? "Active" : drepInfo ? "Inactive" : "—";
+  const drepStatus = (drepInfo?.is_active ?? drepInfo?.active) ? "Active" : drepInfo ? "Inactive" : "—";
   const votingPowerAda = lovelaceToAda(drepInfo?.amount ?? null);
 
   const activeProposals = statusCounts.active;
@@ -136,7 +147,7 @@ export default function GovernanceOverviewSummary({ appWallet }: { appWallet: Wa
         />
         <Tile
           icon={<Trophy className="h-4 w-4" />}
-          label="Voting power"
+          label="DRep voting power"
           value={formatAda(votingPowerAda)}
           hint={`DRep ${drepStatus}`}
         />
@@ -169,6 +180,14 @@ export default function GovernanceOverviewSummary({ appWallet }: { appWallet: Wa
         />
       </div>
 
+      {reward && (
+        <VoteDelegationStatus
+          walletId={appWallet.id}
+          network={network}
+          dRepId={delegation.data}
+          unavailable={delegation.isError}
+        />
+      )}
       <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
         <span>Proposal mix:</span>
         <Badge variant="secondary">

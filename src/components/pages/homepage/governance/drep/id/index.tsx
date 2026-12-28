@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import SectionTitle from "@/components/ui/section-title";
-import { getBlockfrostReader as getProvider } from "@/utils/blockfrost-get";
-import { type BlockfrostDrepInfo, type BlockfrostDrepMetadata } from "@/types/governance";
+import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
+import { type DrepInfo, type DrepMetadata } from "@/types/governance";
 import { fetchDrepProfile } from "@/lib/governance/drep-profile";
 import Metadata from "./metadata";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -18,10 +18,12 @@ import VoteHistory from "./voteHistory";
 
 export default function DrepDetailPage() {
   const router = useRouter();
-  const { id } = router.query;
-  const [drepInfo, setDrepInfo] = useState<BlockfrostDrepInfo | null>(null);
+  const { id, wallet } = router.query;
+  const listPath = router.pathname.startsWith("/wallets/") && typeof wallet === "string"
+    ? `/wallets/${wallet}/governance/drep` : "/governance/drep";
+  const [drepInfo, setDrepInfo] = useState<DrepInfo | null>(null);
   const [drepMetadata, setDrepMetadata] =
-    useState<BlockfrostDrepMetadata | null>(null);
+    useState<DrepMetadata | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   // Mainnet for anonymous visitors, the wallet's network once connected.
   const network = usePublicNetwork();
@@ -32,8 +34,6 @@ export default function DrepDetailPage() {
     // slower, older response could land last and show the wrong network's data.
     let stale = false;
     setLoading(true);
-    // Inside the chain, so a missing Blockfrost key ends in "unavailable"
-    // rather than throwing out of the effect and crashing the page.
     Promise.resolve()
       .then(() => fetchDrepProfile(getProvider(network), id))
       .then(({ details, metadata }) => {
@@ -70,7 +70,7 @@ export default function DrepDetailPage() {
   }
 
   // Extract Data with JSON-LD Parsing
-  const { drep_id, amount, active, has_script } = drepInfo;
+  const { drep_id, amount, is_active, has_script } = drepInfo;
   const givenName = extractJsonLdValue(
     drepMetadata?.json_metadata?.body?.givenName,
     "Unknown Name",
@@ -90,7 +90,7 @@ export default function DrepDetailPage() {
         
         {/*  Top Action Buttons */}
         <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
-          <Button variant="ghost" onClick={() => router.push("/governance/drep")}>
+          <Button variant="ghost" onClick={() => router.push(listPath)}>
             ← Back to DRep List
           </Button>
           <DelegateButton drepid={drep_id} />
@@ -127,7 +127,7 @@ export default function DrepDetailPage() {
           <div className="flex flex-col space-y-2 min-w-0">
             {/* Name, Status, and Indicators */}
             <div className="flex flex-wrap items-center space-x-2">
-              <ActiveIndicator isActive={active} />
+              <ActiveIndicator isActive={!!is_active} />
               <span className="text-lg font-semibold text-foreground">{givenName}</span>
               {has_script && <ScriptIndicator hasScript={has_script} />}
             </div>

@@ -22,6 +22,8 @@ __tests__
 
 # Environment variables
 .env
+.env.*
+ci-artifacts
 
 # IDE
 .vscode

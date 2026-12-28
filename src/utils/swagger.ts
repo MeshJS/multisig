@@ -385,7 +385,7 @@ This API uses **Bearer Token** authentication (JWT).
             },
           },
           responses: {
-            201: { description: "Transaction created or submitted (same shape as addTransaction)" },
+            201: { description: "Unsigned stake transaction created. The proposer can sign through signTransaction." },
             400: { description: "Invalid input, wallet type, or staking not enabled" },
             401: { description: "Unauthorized" },
             403: { description: "Forbidden or insufficient bot scope" },
@@ -432,7 +432,7 @@ This API uses **Bearer Token** authentication (JWT).
             },
           },
           responses: {
-            201: { description: "Transaction created or submitted" },
+            201: { description: "Unsigned DRep transaction created. The proposer can sign through signTransaction." },
             400: { description: "Invalid input or unsupported wallet" },
             401: { description: "Unauthorized" },
             403: { description: "Forbidden or insufficient bot scope" },
@@ -527,7 +527,7 @@ This API uses **Bearer Token** authentication (JWT).
             403: { description: "Forbidden" },
             404: { description: "Wallet or proxy not found" },
             409: { description: "Stored proxy metadata mismatch" },
-            500: { description: "Blockfrost or server error" },
+            500: { description: "Koios or server error" },
           },
         },
       },
@@ -925,7 +925,7 @@ This API uses **Bearer Token** authentication (JWT).
           tags: ["V1"],
           summary: "Sign an existing transaction",
           description:
-            "Records a witness for an existing multisig transaction and optionally submits it if the signing threshold is met.",
+            "Records a witness and optionally submits when signer, script and collateral requirements are satisfied. A signer who already approved can repeat the payment credentials with a missing stake witness for the same pending transaction. This does not count as another approval.",
           requestBody: {
             required: true,
             content: {
@@ -938,6 +938,8 @@ This API uses **Bearer Token** authentication (JWT).
                     address: { type: "string" },
                     signature: { type: "string" },
                     key: { type: "string" },
+                    stakeKey: { type: "string", description: "Hex stake verification key. Include with stakeSignature." },
+                    stakeSignature: { type: "string", description: "Hex stake signature over the same transaction body hash." },
                     broadcast: { type: "boolean" },
                   },
                   required: [
@@ -983,6 +985,7 @@ This API uses **Bearer Token** authentication (JWT).
                         },
                       },
                       submitted: { type: "boolean" },
+                      pendingReason: { type: "string", description: "Unmet native script requirements when broadcast is deferred after signer approval." },
                       txHash: { type: "string", nullable: true },
                     },
                   },
@@ -1672,7 +1675,7 @@ This API uses **Bearer Token** authentication (JWT).
           tags: ["V1", "Bot"],
           summary: "Create multisig wallet with bot JWT",
           description:
-            "Creates a multisig wallet from signer payment/stake/DRep inputs. Requires bot JWT and multisig:create scope.",
+            "Creates a multisig wallet from signer payment/stake/DRep inputs. Generated payment scripts sort key hashes lexicographically, including payment-only wallets. Explicit paymentNativeScript trees retain their supplied order. Requires bot JWT and multisig:create scope.",
           requestBody: {
             required: true,
             content: {

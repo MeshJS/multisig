@@ -11,7 +11,7 @@ import {
 import { authorizeWalletSignerForV1Tx } from "@/lib/server/v1WalletAuth";
 import { walletAccessErrorResponse, proxyLookupErrorResponse } from "@/lib/server/v1AccessErrors";
 import { loadActiveProxyForWallet } from "@/lib/server/proxyAccess";
-import { resolveWalletScriptAddress } from "@/lib/server/walletScriptAddress";
+import { resolveServerWallet } from "@/lib/server/walletScriptAddress";
 import { resolveUtxoRefsFromChain } from "@/lib/server/resolveUtxoRefsFromChain";
 import {
   loadBlockedUtxoRefsForWallet,
@@ -203,8 +203,9 @@ export default async function handler(
   }
 
   let walletAddress: string;
+  let multisigScriptCbor: string;
   try {
-    walletAddress = resolveWalletScriptAddress(walletRow as DbWalletWithLegacy, address);
+    ({ address: walletAddress, scriptCbor: multisigScriptCbor } = resolveServerWallet(walletRow as DbWalletWithLegacy, address));
   } catch (error) {
     return res.status(500).json({
       error:
@@ -270,7 +271,7 @@ export default async function handler(
       collateral: resolvedCollateral.collateral,
       outputs,
       walletAddress,
-      multisigScriptCbor: walletRow.scriptCbor,
+      multisigScriptCbor,
       stake,
     });
   } catch (error) {

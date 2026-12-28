@@ -1,5 +1,6 @@
 import { BotWalletRole } from "@prisma/client";
 import { createPrismaClient } from "../framework/prismaClient";
+import { legacyPaymentScript, signerOrderScript } from "../framework/walletScripts";
 import { stringifyRedacted } from "../framework/redact";
 import { requireEnv, parseWalletTypesEnv } from "../framework/env";
 import { parseMnemonic } from "../framework/mnemonic";
@@ -36,8 +37,8 @@ function stakeAddressFromPaymentAddress(paymentAddress: string): string {
     throw new Error("Expected stake credential on payment address for CI signer");
   }
   const network = paymentAddress.includes("test") ? 0 : 1;
-  const stake = serializeRewardAddress(stakeHash, false, network);
-  if (!stake) {
+  const stake: unknown = serializeRewardAddress(stakeHash, false, network);
+  if (typeof stake !== "string" || !stake) {
     throw new Error("Could not serialize stake address from payment address");
   }
   return stake;
@@ -167,7 +168,7 @@ async function main() {
         paymentAddress,
       }),
     });
-    const botAuthBody = await botAuthResponse.json();
+    const botAuthBody = await botAuthResponse.json() as { token?: string; botId?: string };
     if (!botAuthResponse.ok || !botAuthBody?.token || !botAuthBody?.botId) {
       throw new Error(
         `botAuth failed for signer index ${i} (${botAuthResponse.status}): ${stringifyRedacted(botAuthBody)}`,
@@ -178,9 +179,9 @@ async function main() {
       id: `signer${i}`,
       paymentAddress,
       botKeyId: botKey.id,
-      botId: botAuthBody.botId as string,
+      botId: botAuthBody.botId,
     });
-    botAuthByAddress[paymentAddress] = botAuthBody.token as string;
+    botAuthByAddress[paymentAddress] = botAuthBody.token;
   }
   const primaryBot = signerBots[0];
   if (!primaryBot) {
@@ -202,12 +203,42 @@ async function main() {
   let sdkStakeAddress: string | undefined;
 
   for (const walletType of walletTypes) {
-    const basePayload: Record<string, unknown> = {
+    const walletFields = {
       name: `CI ${walletType} Wallet ${Date.now()}`,
       description: `CI ${walletType} wallet smoke test`,
       signersAddresses: signerAddresses,
       signersDescriptions: signerDescriptions,
       numRequiredSigners: numRequired,
+    };
+
+    // New API wallets sort payment keys. Seed the historical row directly so
+    // the legacy slot retains its funded address and its own DRep credential.
+    if (walletType === "legacy") {
+      const { address, scriptCbor } = legacyPaymentScript(signerAddresses, numRequired, networkId);
+      const legacy = await prisma.wallet.create({
+        data: {
+          ...walletFields,
+          ownerAddress: primaryBot.paymentAddress,
+          type: "atLeast",
+          scriptCbor,
+          signersStakeKeys: signerAddresses.map(() => ""),
+          signersDRepKeys: signerAddresses.map(() => ""),
+        },
+        select: { id: true },
+      });
+      await prisma.walletBotAccess.createMany({
+        data: signerBots.map(({ botId }) => ({
+          walletId: legacy.id,
+          botId,
+          role: BotWalletRole.cosigner,
+        })),
+      });
+      createdWallets.push({ type: walletType, walletId: legacy.id, walletAddress: address, signerAddresses });
+      continue;
+    }
+
+    const basePayload: Record<string, unknown> = {
+      ...walletFields,
       scriptType: "atLeast",
       network: networkId,
     };
@@ -216,13 +247,7 @@ async function main() {
       basePayload.scriptType = "all";
       basePayload.paymentNativeScript = {
         type: "all",
-        scripts: [
-          {
-            type: "atLeast",
-            required: Math.min(requiredSigners, paymentKeyHashes.length),
-            scripts: paymentKeyHashes.map((keyHash) => ({ type: "sig", keyHash })),
-          },
-        ],
+        scripts: [signerOrderScript(signerAddresses, numRequired)],
       } satisfies PaymentNativeScript;
     }
 
@@ -239,8 +264,11 @@ async function main() {
       },
       body: JSON.stringify(basePayload),
     });
-    const createWalletBody = await createWalletResponse.json();
-    if (!createWalletResponse.ok || !createWalletBody?.walletId) {
+    const createWalletBody = await createWalletResponse.json() as {
+      walletId?: string;
+      address?: string;
+    };
+    if (!createWalletResponse.ok || !createWalletBody?.walletId || !createWalletBody.address) {
       throw new Error(
         `createWallet (${walletType}) failed (${createWalletResponse.status}): ${stringifyRedacted(createWalletBody)}`,
       );
@@ -257,41 +285,29 @@ async function main() {
       });
     }
 
-    // Hierarchical (nested all/atLeast) wallets are the app's "Summon" type:
-    // buildWallet resolves their address from rawImportBodies.multisig rather than
-    // rebuilding a flat script from the signer keys. The createWallet bot API stores
-    // the correct nested scriptCbor but not rawImportBodies, so the client would
-    // otherwise classify the wallet as legacy and derive the wrong (flat) address.
-    // Populate rawImportBodies here so the existing Summon path handles it.
-    if (walletType === "hierarchical") {
-      const created = await prisma.wallet.findUnique({
-        where: { id: createWalletBody.walletId as string },
-        select: { scriptCbor: true },
-      });
-      if (!created?.scriptCbor) {
-        throw new Error(
-          `createWallet (hierarchical) did not persist a scriptCbor for wallet ${createWalletBody.walletId}`,
-        );
-      }
-      await prisma.wallet.update({
-        where: { id: createWalletBody.walletId as string },
-        data: {
-          rawImportBodies: {
-            multisig: {
-              address: createWalletBody.address as string,
-              payment_script: created.scriptCbor,
-              stake_script: null,
-            },
-          },
-        },
-      });
+    // Keep the API's script selection intact for newly created wallets.
+    const created = await prisma.wallet.findUniqueOrThrow({
+      where: { id: createWalletBody.walletId },
+      select: { scriptCbor: true, rawImportBodies: true },
+    });
+    const metadata = created.rawImportBodies as {
+      paymentScriptMode?: string;
+      paymentOnly?: boolean;
+    } | null;
+    const nested = walletType === "hierarchical";
+    if (
+      !created.scriptCbor ||
+      metadata?.paymentScriptMode !== (nested ? "stored" : "sorted") ||
+      (nested && !metadata.paymentOnly)
+    ) {
+      throw new Error(`createWallet (${walletType}) did not preserve the expected payment script mode`);
     }
 
     for (const bot of signerBots.slice(1)) {
       await prisma.walletBotAccess.upsert({
         where: {
           walletId_botId: {
-            walletId: createWalletBody.walletId as string,
+            walletId: createWalletBody.walletId,
             botId: bot.botId,
           },
         },
@@ -299,7 +315,7 @@ async function main() {
           role: BotWalletRole.cosigner,
         },
         create: {
-          walletId: createWalletBody.walletId as string,
+          walletId: createWalletBody.walletId,
           botId: bot.botId,
           role: BotWalletRole.cosigner,
         },
@@ -308,8 +324,8 @@ async function main() {
 
     createdWallets.push({
       type: walletType,
-      walletId: createWalletBody.walletId as string,
-      walletAddress: createWalletBody.address as string,
+      walletId: createWalletBody.walletId,
+      walletAddress: createWalletBody.address,
       signerAddresses,
     });
   }

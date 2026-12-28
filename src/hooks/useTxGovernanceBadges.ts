@@ -13,7 +13,7 @@ import { buildTxGovernanceBadgeMap } from "@/utils/token-flow";
  * POST /api/governance/txGovernance (Koios tx_info). Per-transaction rather
  * than per-DRep on purpose: the CI test wallet registers, votes with, and
  * retires a FRESH DRep every run, so no known-id lookup can cover its
- * activity — and Blockfrost has no per-tx endpoint for votes or DRep certs.
+ * activity.
  *
  * Badges are decoration: every failure path degrades to an empty map.
  */

@@ -6,15 +6,7 @@ import { fetchStakeAccountStatus } from "@/lib/staking/stake-account-status";
 import { getProvider } from "@/utils/get-provider";
 
 /**
- * A lowercase bech32 reward address (key or script credential): `stake1` /
- * `stake_test1` plus 53 characters of the bech32 alphabet (29 bytes of header
- * + credential, then the checksum). The checksum itself is Blockfrost's to
- * check; the shape is what keeps the value inside the path segment.
- *
- * The value is spliced into Blockfrost's `/accounts/{stake}` path with the
- * server's project key, so anything else — `../…`, `?…`, a payment address —
- * must not reach the request: it either reads another endpoint or comes
- * back as a Blockfrost 400 that this route would report as a 500.
+ * Reject malformed reward address paths before calling the account reader.
  */
 const REWARD_ADDRESS = /^(stake|stake_test)1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{53}$/;
 
@@ -44,7 +36,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const provider = getProvider(network);
 
   try {
-    // Never-registered accounts (Blockfrost 404) come back as inactive.
+    // Never-registered accounts come back as inactive.
     const info = await fetchStakeAccountStatus(provider, parsed[0]);
     return res.status(200).json(info);
   } catch (e) {

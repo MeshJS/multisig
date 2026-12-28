@@ -1,10 +1,9 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { applyRateLimit } from "@/lib/security/requestGuards";
+import { koiosBase, txInfoRows } from "@/lib/server/koios/transport";
 import {
-  KOIOS_BASES,
   PROPOSAL_TITLES_MISS_MAX_AGE_MS,
   fetchProposalTitleRows,
-  koiosPost,
   normalizeVote,
   type KoiosProposalTitleRow,
 } from "@/lib/governance/koios";
@@ -16,15 +15,8 @@ import type {
 /**
  * Governance activity (votes + governance certificates) per transaction,
  * from Koios `tx_info`. The token-flow timeline joins this against its tx
- * hashes to badge governance actions: Blockfrost exposes no per-tx endpoint
- * for votes or DRep certificates, and looking activity up by a KNOWN DRep
- * id misses per-run DReps (the CI test wallet registers, votes with, and
- * retires a fresh DRep every run). Koios has no CORS headers, so this
- * proxies server-side like /api/governance/drepVotes.
- *
- * Stake/pool certificates are deliberately excluded: the client already
- * badges those from Blockfrost's per-tx detail (`blockfrostCertBadges`),
- * and returning them here would double-badge.
+ * hashes, including votes from credentials that have since retired.
+ * The timeline already displays stake and pool certificates separately.
  */
 
 const TX_HASH_RE = /^[0-9a-f]{64}$/i;
@@ -81,14 +73,13 @@ export default async function handler(
   if (
     !Array.isArray(txHashes) ||
     txHashes.length > MAX_TX_HASHES ||
-    txHashes.some((hash) => typeof hash !== "string" || !TX_HASH_RE.test(hash))
+    !txHashes.every((hash: unknown): hash is string => typeof hash === "string" && TX_HASH_RE.test(hash))
   ) {
     return res.status(400).json({
       error: `txHashes must be an array of up to ${MAX_TX_HASHES} tx hashes`,
     });
   }
-  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- Preserve query/body coercion before the existing network allowlist check.
-  const base = KOIOS_BASES[String(network ?? "")];
+  const base = koiosBase(network);
   if (!base) {
     return res.status(400).json({ error: "network must be 0 or 1" });
   }
@@ -104,12 +95,10 @@ export default async function handler(
     for (let i = 0; i < hashes.length; i += CHUNK_SIZE) {
       chunks.push(hashes.slice(i, i + CHUNK_SIZE));
     }
-    // Concurrent chunks: at most 10 POSTs (500-hash cap / 50), far under the
-    // public tier's rate limit, and it keeps big timelines snappy.
+    // The transport bounds concurrent reads across all chunks and requests.
     const chunkResults = await Promise.all(
       chunks.map((chunk) =>
-        koiosPost<KoiosTxInfoRow[]>(`${base}/tx_info`, {
-          _tx_hashes: chunk,
+        txInfoRows<KoiosTxInfoRow>(base, chunk, {
           _certs: true,
           _governance: true,
           _inputs: false,
@@ -121,13 +110,9 @@ export default async function handler(
         }),
       ),
     );
-    const rows: KoiosTxInfoRow[] = [];
-    for (const chunkRows of chunkResults) {
-      if (!Array.isArray(chunkRows)) {
-        throw new Error("Koios returned an unexpected payload");
-      }
-      rows.push(...chunkRows);
-    }
+    // This endpoint only returns positive governance matches. Unindexed
+    // hashes, like transactions without governance events, have no badges.
+    const rows = chunkResults.flatMap((result) => result.rows);
 
     const items: TxGovernanceItem[] = [];
     for (const row of rows) {

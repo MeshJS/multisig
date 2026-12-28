@@ -371,7 +371,7 @@ function createCertPhaseSteps(args: {
  * GET /api/v1/drepInfo and deregisters if already registered, so the main
  * register phase starts from a known clean state.
  *
- * Handles stale Blockfrost cache gracefully — if the broadcast is rejected
+ * Handles stale Koios cache gracefully — if the broadcast is rejected
  * with DRepNotRegistered or similar errors, the credential is confirmed clean
  * and the step succeeds silently.
  */
@@ -449,7 +449,7 @@ function createDRepHygieneStep(walletType: CIWalletType, consumedUtxoRefs: Set<s
       });
       console.log(`[drep-hygiene:${walletType}] signer1 sign: status=${sign1Result.status}`);
 
-      // Signer 2 — broadcast. Catch stale-cache rejections: if Blockfrost reported the DRep
+      // Signer 2 — broadcast. Catch stale-cache rejections: if Koios reported the DRep
       // as active but it is not actually registered on-chain, the node rejects the retire cert.
       try {
         const sign2Result = await runSigningFlow({
@@ -474,7 +474,7 @@ function createDRepHygieneStep(walletType: CIWalletType, consumedUtxoRefs: Set<s
           errMsg.includes("value is not balanced");
         if (isStaleCache) {
           return {
-            message: `Hygiene DRep retire broadcast rejected — credential already deregistered (stale Blockfrost cache)`,
+            message: `Hygiene DRep retire broadcast rejected — credential already deregistered (stale Koios cache)`,
             artifacts: { walletId: wallet.walletId, txId, staleCache: true },
           };
         }
@@ -616,7 +616,7 @@ export function createScenarioDRepCertificates(): Scenario {
  * the delegate cert legitimately requires the same staking script.
  *
  * Pre-hygiene: a single self-contained step checks on-chain state via
- * stakeAccountInfo and deregisters if needed. It handles stale Blockfrost
+ * stakeAccountInfo and deregisters if needed. It handles stale Koios
  * cache gracefully — if the broadcast is rejected with StakeKeyNotRegisteredDELEG,
  * the credential is confirmed clean (the check was a false positive) and the
  * step succeeds. Because freeUtxos.ts no longer blocks UTxOs for rejected txs,
@@ -635,7 +635,7 @@ export function createScenarioStakeCertificates(): Scenario {
       "Register-and-delegate then deregister staking for SDK wallet, restoring pre-test state",
     steps: [
       // ── Pre-hygiene: ensure credential is deregistered before test ─────────
-      // Single self-contained step — handles Blockfrost stale-cache gracefully.
+      // Single self-contained step — handles Koios stale-cache gracefully.
       {
         id: "v1.botStakeCertificate.sdk.hygiene",
         description: "Ensure SDK wallet stake credential is deregistered before test",
@@ -696,7 +696,7 @@ export function createScenarioStakeCertificates(): Scenario {
 
           // Signer 2 — broadcast with requireBroadcastSuccess: true, matching the
           // main test's deregister phase. Catch stale-cache errors (the credential
-          // was reported active by Blockfrost but is not actually registered on-chain:
+          // was reported active by Koios but is not actually registered on-chain:
           // StakeKeyNotRegisteredDELEG + ValueNotConservedUTxO from the missing 2 ADA
           // deposit refund) and treat them as "already clean".
           try {
@@ -713,7 +713,7 @@ export function createScenarioStakeCertificates(): Scenario {
               errMsg.includes("value is not balanced");
             if (isStaleCache) {
               return {
-                message: "Hygiene deregister broadcast rejected — credential already deregistered (stale Blockfrost cache)",
+                message: "Hygiene deregister broadcast rejected — credential already deregistered (stale Koios cache)",
                 artifacts: { stakeAddress, txId, staleCache: true },
               };
             }

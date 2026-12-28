@@ -1,3 +1,4 @@
+import { KoiosError } from "@/lib/koios/contracts";
 import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createMockResponse } from "./apiTestUtils";
@@ -138,10 +139,7 @@ describe("resolveRegistrationScript API", () => {
       if (path === `/txs/${txHash}/utxos`) {
         return { inputs: [], outputs: [{ address: scriptAddress }] };
       }
-      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-      throw {
-        response: { data: { error: "Not Found", status_code: 404 } },
-      };
+      throw new KoiosError(404);
     });
     deserializeAddressMock.mockReturnValue({
       pubKeyHash: "",
@@ -158,9 +156,7 @@ describe("resolveRegistrationScript API", () => {
   });
 
   it("returns empty candidates when the transaction is unknown", async () => {
-    (providerGetMock as any).mockRejectedValue({
-      response: { data: { error: "Not Found", status_code: 404 } },
-    });
+    (providerGetMock as any).mockRejectedValue(new KoiosError(404));
 
     const res = createMockResponse();
     await handler(makeRequest({ txHash, network: "0" }), res);

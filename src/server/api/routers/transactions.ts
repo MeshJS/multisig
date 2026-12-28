@@ -29,7 +29,27 @@ function normalizeHex(value: string): string {
   return trimmed;
 }
 
+const originalFundsInput = z.object({
+  walletId: z.string().min(1),
+  source: z.string().min(1).max(120).optional(),
+  network: z.union([z.literal(0), z.literal(1)]),
+});
+
 export const transactionRouter = createTRPCRouter({
+  originalFunds: protectedProcedure
+    .input(originalFundsInput.extend({ review: z.boolean() }))
+    .query(async ({ ctx, input }) => {
+      const { originalFunds } = await import("@/lib/server/originalFunds");
+      return originalFunds(ctx, input);
+    }),
+
+  proposeOriginalTransfer: protectedProcedure
+    .input(originalFundsInput.extend({ hash: z.string().regex(/^[a-f0-9]{64}$/) }))
+    .mutation(async ({ ctx, input }) => {
+      const { proposeOriginalTransfer } = await import("@/lib/server/originalFunds");
+      return proposeOriginalTransfer(ctx, input);
+    }),
+
   createTransaction: protectedProcedure
     .input(
       z.object({

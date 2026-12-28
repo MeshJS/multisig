@@ -26,8 +26,8 @@ jest.mock("@/utils/api", () => ({
     },
   },
 }));
-jest.mock("@/utils/blockfrost-get", () => ({
-  getBlockfrostReader: () => ({ get: () => new Promise(() => undefined) }),
+jest.mock("@/lib/koios/governance", () => ({
+  getGovernanceReader: () => ({ get: () => new Promise(() => undefined) }),
 }));
 
 /**

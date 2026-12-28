@@ -50,10 +50,7 @@ import {
 type VoteRecord = DRepVoteRecord;
 type VotingStatistics = DRepVotingStatistics;
 
-// Aggregate Yes/No/Abstain tally for a single proposal, counted from the
-// per-proposal votes endpoint. Blockfrost exposes no aggregate and no voting
-// power, so this is a count of distinct voters' latest votes — not stake-
-// weighted. `capped` marks tallies where pagination was bounded.
+// Count each voter's latest choice once, without weighting by stake.
 type ProposalTally = {
   proposalId?: string;
   yes: number;
@@ -229,7 +226,7 @@ export default function AllProposals({ appWallet, utxos, selectedBallotId, onSel
   };
 
   // Proposal vote tallies are cached server-side in the DB (see the governance
-  // router) and recomputed from Blockfrost on demand. The list reads the cache
+  // router) and recomputed from Koios on demand. The list reads the cache
   // (fast) and triggers a background refresh on user activity — when a stale or
   // missing tally is loaded, and again whenever a proposal is expanded — so the
   // cache stays warm without any cron. Tallies older than this are refreshed.
@@ -575,7 +572,7 @@ export default function AllProposals({ appWallet, utxos, selectedBallotId, onSel
 }
 
 // Live Yes/No/Abstain distribution for a proposal, counted by voter from the
-// DB-cached tally. Not stake-weighted (Blockfrost exposes no voting power).
+// DB-cached tally. Each distinct voter contributes one vote.
 function VoteTallyBar({
   tally,
   loading,

@@ -216,7 +216,7 @@ Endpoints:
 - **Authentication**: Required (bot JWT Bearer token)
 - **Scope**: `governance:read`
 - **Features**:
-  - Fetches proposals from Blockfrost and filters to active only (`enacted_epoch`, `dropped_epoch`, `expired_epoch`, `ratified_epoch` all null)
+  - Fetches proposals from Koios and filters to active only (`enacted_epoch`, `dropped_epoch`, `expired_epoch`, `ratified_epoch` all null)
   - Tolerates metadata 404 responses (returns null-safe metadata fields instead of failing)
   - Optional `details=true` includes extra proposal detail fields
   - Maps upstream 429/418 rate limits to `503` with retry guidance
@@ -546,10 +546,10 @@ Endpoints:
 ### Required Variables
 
 - `JWT_SECRET`: Secret key for JWT token generation
-- `NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD`: Preprod network API key
-- `NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET`: Mainnet network API key
-- `BLOCKFROST_API_KEY_PREPROD`: Optional server-side override for preprod provider calls
-- `BLOCKFROST_API_KEY_MAINNET`: Optional server-side override for mainnet provider calls
+
+### Optional Koios credentials
+
+Set `KOIOS_TOKEN` at server runtime for both Preprod and Mainnet. Supply the raw token without a `Bearer` prefix. Leave it unset for anonymous access.
 
 ### Database Configuration
 
@@ -688,8 +688,8 @@ Its OAuth 2.1 authorization server: **[src/pages/api/oauth/README.md](../oauth/R
 Two v1 handlers gained a human-JWT path so the MCP surface can reach them; bot behaviour
 is unchanged in both cases:
 
-- **`governanceActiveProposals`** — was bot-only. It is a pure Blockfrost passthrough over
-  public chain data touching no wallet, so a human JWT is now accepted, metered per
+- **`governanceActiveProposals`** — was bot-only. It reads public governance data from Koios
+  without accessing a wallet, so a human JWT is now accepted, metered per
   address instead of per bot.
 - **`botBallotsUpsert`** — was bot-cosigner-only. A human caller is now authorized by the
   same signer-or-owner check every ballot procedure in the tRPC router already applies, so

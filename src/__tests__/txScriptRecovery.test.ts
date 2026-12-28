@@ -1,3 +1,4 @@
+import { SubmissionUnknown } from "@/lib/koios/transactions";
 import { describe, expect, it, jest } from "@jest/globals";
 import { serializeNativeScript, type NativeScript } from "@meshsdk/core";
 import { csl } from "@meshsdk/core-csl";
@@ -154,7 +155,7 @@ describe("extractMissingScriptHashFromError", () => {
     expect(extractMissingScriptHashFromError(error)).toBe(hashA);
   });
 
-  it("reads nested Blockfrost-style response messages and lowercases the hash", () => {
+  it("reads nested provider response messages and lowercases the hash", () => {
     const upper = hashA.toUpperCase();
     const error = {
       response: {
@@ -290,7 +291,7 @@ describe("submitTxWithScriptRecovery", () => {
   });
 
   it("repairs a MissingScriptWitnessesUTXOW rejection with the wallet's script", async () => {
-    // Tx carries the wrong script witness (B); the node names A as missing.
+    // A is missing. B is already attached and was not reported as extraneous.
     const txHex = replaceNativeScriptWitness(buildMinimalTxHex(), scriptB.scriptCbor);
     const missingError = new Error(
       `MissingScriptWitnessesUTXOW (fromList [ScriptHash "${hashA}"])`,
@@ -313,11 +314,35 @@ describe("submitTxWithScriptRecovery", () => {
     expect(result.txHash).toBe("hash-repaired");
     // The resubmitted tx embeds the script whose hash the node demanded,
     // with the body untouched.
-    expect(witnessScriptHashes(result.txHex)).toContain(hashA);
+    expect(witnessScriptHashes(result.txHex).sort()).toEqual(
+      [hashA, scriptHashFromCbor(scriptB.scriptCbor)].sort(),
+    );
     expect(resolveTxHash(result.txHex)).toEqual(resolveTxHash(txHex));
   });
 
-  it("rethrows when every candidate script set is rejected", async () => {
+  it("keeps the rejection when any requested script is unavailable", async () => {
+    const error = new Error(
+      `MissingScriptWitnessesUTXOW (NonEmptySet (fromList [ScriptHash "${hashA}",ScriptHash "${"ff".repeat(28)}"]))`,
+    );
+    const submitter = submitterOf(async () => { throw error; });
+    await expect(submitTxWithScriptRecovery({
+      txHex: buildMinimalTxHex(), submitter, appWallet: recoveryWallet(), network: 0,
+    })).rejects.toBe(error);
+    expect(submitter.submitTx).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops after one exact repair and requests a rebuild if the old fee is insufficient", async () => {
+    const submitter = submitterOf(async () => { throw new Error("FeeTooSmallUTxO"); });
+    submitter.submitTx.mockRejectedValueOnce(
+      new Error(`MissingScriptWitnessesUTXOW (fromList [ScriptHash "${hashA}"])`),
+    );
+    await expect(submitTxWithScriptRecovery({
+      txHex: buildMinimalTxHex(), submitter, appWallet: recoveryWallet(), network: 0,
+    })).rejects.toThrow(/Rebuild it and collect signatures again/);
+    expect(submitter.submitTx).toHaveBeenCalledTimes(2);
+  });
+
+  it("rethrows when the exact repair is rejected", async () => {
     const txHex = buildMinimalTxHex();
     const missingError = new Error(
       `MissingScriptWitnessesUTXOW (fromList [ScriptHash "${hashA}"])`,
@@ -335,7 +360,7 @@ describe("submitTxWithScriptRecovery", () => {
         network: 0,
       }),
     ).rejects.toBe(finalError);
-    expect(submitter.submitTx.mock.calls.length).toBeGreaterThan(1);
+    expect(submitter.submitTx).toHaveBeenCalledTimes(2);
   });
 
   it("does not attempt repair without wallet context", async () => {
@@ -397,6 +422,24 @@ describe("submitTxWithScriptRecovery", () => {
       }),
     ).rejects.toThrow(/cannot be repaired/);
     expect(submitter.submitTx).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1, 2])("stops on an ambiguous result at attempt %i", async (attempt) => {
+    const txHex = replaceNativeScriptWitness(buildMinimalTxHex(), scriptB.scriptCbor);
+    const unknown = new SubmissionUnknown(resolveTxHash(txHex));
+    const submitter = submitterOf(async () => {
+      if (submitter.submitTx.mock.calls.length === attempt) throw unknown;
+      throw new Error(`MissingScriptWitnessesUTXOW (fromList [ScriptHash "${hashA}"])`);
+    });
+    await expect(
+      submitTxWithScriptRecovery({
+        txHex,
+        submitter,
+        appWallet: recoveryWallet(),
+        network: 0,
+      }),
+    ).rejects.toBe(unknown);
+    expect(submitter.submitTx).toHaveBeenCalledTimes(attempt);
   });
 
   it("strips the vkey witnesses an InvalidWitnessesUTXOW rejection names and resubmits", async () => {

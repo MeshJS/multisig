@@ -1,14 +1,20 @@
+import { serializeNativeScript, type NativeScript } from "@meshsdk/core";
 import type { Context, ScenarioResult } from "./types";
 
-export async function nativeScriptScenario(ctx: Context): Promise<ScenarioResult> {
+export async function nativeScriptScenario(
+  ctx: Context,
+): Promise<ScenarioResult> {
   const start = Date.now();
   try {
-    const walletId = ctx.wallets.legacy.id;
+    const wallet = ctx.wallets.legacy;
+    const query = new URLSearchParams({
+      walletId: wallet.id,
+      address: ctx.botAddress,
+    });
     const base = ctx.baseUrl.replace(/\/$/, "");
-    const res = await fetch(
-      `${base}/api/v1/nativeScript?walletId=${encodeURIComponent(walletId)}`,
-      { headers: { Authorization: `Bearer ${ctx.botToken}` } },
-    );
+    const res = await fetch(`${base}/api/v1/nativeScript?${query}`, {
+      headers: { Authorization: `Bearer ${ctx.botToken}` },
+    });
 
     if (!res.ok) {
       return {
@@ -20,13 +26,24 @@ export async function nativeScriptScenario(ctx: Context): Promise<ScenarioResult
       };
     }
 
-    const data = (await res.json()) as { scriptCbor?: string; address?: string };
-    if (!data.scriptCbor || typeof data.scriptCbor !== "string") {
+    const data: unknown = await res.json();
+    const scripts: unknown[] = Array.isArray(data) ? data : [];
+    const payment = scripts.find(
+      (entry): entry is { type: "payment"; script: NativeScript } =>
+        !!entry && typeof entry === "object" &&
+        "type" in entry && entry.type === "payment" &&
+        "script" in entry && typeof entry.script === "object",
+    )?.script;
+    if (
+      !payment ||
+      serializeNativeScript(payment, undefined, 0).address !== wallet.address
+    ) {
       return {
         name: "native-script",
         passed: false,
         critical: false,
-        message: "nativeScript response missing scriptCbor",
+        message:
+          "Missing payment script or script does not match the preprod wallet address",
         durationMs: Date.now() - start,
       };
     }
@@ -35,7 +52,7 @@ export async function nativeScriptScenario(ctx: Context): Promise<ScenarioResult
       name: "native-script",
       passed: true,
       critical: false,
-      message: `Script CBOR length: ${data.scriptCbor.length}`,
+      message: "Payment script matches the created wallet address",
       durationMs: Date.now() - start,
     };
   } catch (err) {

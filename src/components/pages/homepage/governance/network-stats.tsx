@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import CardUI from "@/components/ui/card-content";
 import { Users, FileText, Coins } from "lucide-react";
-import { getBlockfrostReader as getProvider } from "@/utils/blockfrost-get";
+import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
 import usePublicNetwork from "@/hooks/usePublicNetwork";
-import type { BlockfrostDrepInfo } from "@/types/governance";
+import type { DrepInfo } from "@/types/governance";
 
 type Stats = {
   drepCount: number | null;
@@ -44,17 +44,17 @@ export default function GovernanceNetworkStats() {
         const [drepsPage, proposalsPage] = await Promise.all([
           provider
             .get(`/governance/dreps/?count=100&page=1&order=desc`)
-            .catch(() => [] as BlockfrostDrepInfo[]),
+            .catch(() => [] as DrepInfo[]),
           provider
             .get(`/governance/proposals?count=100&page=1&order=desc`)
             .catch(() => [] as Array<{ tx_hash: string; cert_index: number }>),
         ]);
-        const dreps = Array.isArray(drepsPage) ? (drepsPage as BlockfrostDrepInfo[]) : [];
+        const dreps = Array.isArray(drepsPage) ? (drepsPage as DrepInfo[]) : [];
         const totalLovelace = dreps.reduce((acc, d) => {
           const amt = d?.amount ? parseInt(String(d.amount), 10) : 0;
           return acc + (Number.isFinite(amt) ? amt : 0);
         }, 0);
-        const activeCount = dreps.filter((d) => Boolean(d?.active)).length;
+        const activeCount = dreps.filter((d) => Boolean(d?.is_active)).length;
         const proposals = Array.isArray(proposalsPage) ? proposalsPage : [];
 
         if (!cancelled) {

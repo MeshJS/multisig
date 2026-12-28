@@ -1,3 +1,4 @@
+import { mockRead, meshOutput, mockParameters } from "../helpers/koiosMocks";
 // Phase 2 item 3: Rejected wallet signing.
 //
 // Proves the app handles a wallet that refuses to sign:
@@ -26,33 +27,17 @@ import type { Page } from "@playwright/test";
 
 const FAKE_UTXO_TX_HASH = "1".repeat(64);
 
-// Serve one fake 5 ADA UTxO for every address the page asks about. The specs
-// never broadcast, so the UTxO does not need to exist on-chain; page 2+ must
-// return [] so BlockfrostProvider's pagination loop terminates.
+// Serve one fake 5 ADA UTxO for every address the page asks about.
 async function mockAllUtxos(page: Page, walletAddress: string): Promise<void> {
-  await page.route("**/addresses/*/utxos**", async (route) => {
-    const url = new URL(route.request().url());
-    const pageNumber = Number(url.searchParams.get("page") ?? "1");
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(
-        pageNumber === 1
-          ? [
-              {
-                address: walletAddress,
-                tx_hash: FAKE_UTXO_TX_HASH,
-                output_index: 0,
-                amount: [{ unit: "lovelace", quantity: "5000000" }],
-                data_hash: null,
-                inline_datum: null,
-                reference_script_hash: null,
-              },
-            ]
-          : [],
-      ),
-    });
-  });
+  await mockParameters(page);
+  await mockRead(page, "addressUTxOs", () => [
+    meshOutput({
+      address: walletAddress,
+      tx_hash: FAKE_UTXO_TX_HASH,
+      output_index: 0,
+      amount: [{ unit: "lovelace", quantity: "5000000" }],
+    }),
+  ]);
 }
 
 // Replaces the CIP-30 bridge's signTx with a rejecting stub on the live page.
@@ -114,7 +99,11 @@ test.describe("rejected wallet signing", () => {
       "transaction.createTransaction",
     );
 
-    await openNewTransactionForm(page, wallet.walletId, ctx.signerAddresses[2]!);
+    await openNewTransactionForm(
+      page,
+      wallet.walletId,
+      ctx.signerAddresses[2]!,
+    );
     await makeSignTxReject(page);
     await page.getByTestId("create-transaction-button").click();
 
@@ -162,7 +151,11 @@ test.describe("rejected wallet signing", () => {
 
     // Signer 0 proposes for real (bridge signs with the mnemonic). Threshold
     // is 2-of-3, so the transaction stays pending and nothing is broadcast.
-    await openNewTransactionForm(page, wallet.walletId, ctx.signerAddresses[2]!);
+    await openNewTransactionForm(
+      page,
+      wallet.walletId,
+      ctx.signerAddresses[2]!,
+    );
     const createTransactionResponsePromise = page.waitForResponse(
       (response) =>
         response.url().includes("transaction.createTransaction") &&
@@ -260,7 +253,7 @@ test.describe("rejected wallet signing", () => {
       // clean even though the wallet itself is throwaway.
       await trpcMutate(page, "transaction.deleteTransaction", {
         transactionId,
-      }).catch(() => {});
+      }).catch(() => undefined);
     }
   });
 });

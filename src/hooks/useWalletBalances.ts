@@ -91,7 +91,7 @@ export default function useWalletBalances(
     };
   }, []);
 
-  // The address to query Blockfrost with. `buildWallet()` resolves it once and
+  // The address to query. `buildWallet()` resolves it once and
   // caches it on `capabilities`, but `capabilities` is optional on `Wallet` —
   // rows that reach this hook without going through `buildWallet()` (cached
   // records, tests, future call sites) would otherwise crash here. Fall back to
@@ -123,8 +123,9 @@ export default function useWalletBalances(
       }
 
       // Check cache first (5 minute cache duration)
+      const walletAddress = getCanonicalWalletAddress(wallet);
       const cachedData = getCachedBalance(wallet.id, 5 * 60 * 1000);
-      if (cachedData) {
+      if (cachedData?.address === walletAddress) {
         // Use cached balance
         setBalances((prev) => ({ ...prev, [wallet.id]: cachedData.balance }));
         setLoadingStates((prev) => ({ ...prev, [wallet.id]: "loaded" }));
@@ -134,7 +135,6 @@ export default function useWalletBalances(
 
       // Mark as loading
       setLoadingStates((prev) => ({ ...prev, [wallet.id]: "loading" }));
-      const walletAddress = getCanonicalWalletAddress(wallet);
 
       try {
         // Use a canonical address depending on wallet type.
@@ -145,12 +145,9 @@ export default function useWalletBalances(
         const addressNetwork = addressToNetwork(walletAddress);
         const provider = getProvider(addressNetwork);
 
-        // Fetch address info using Blockfrost API
-        // This returns an object with an 'amount' array containing assets
+        // The provider aggregates the assets across all live outputs.
         const addressInfo = await provider.get(`/addresses/${walletAddress}/`);
 
-        // Calculate balance from assets
-        // Blockfrost returns { amount: [{ unit: string, quantity: string }] }
         let balance = 0;
         if (addressInfo && addressInfo.amount && Array.isArray(addressInfo.amount)) {
           const lovelaceAsset = addressInfo.amount.find(
@@ -249,7 +246,7 @@ export default function useWalletBalances(
     }
 
     // Create a stable reference to wallet IDs for comparison
-    const walletIds = wallets.map((w) => w.id).sort().join(",");
+    const walletIds = wallets.map((w) => w.id + ":" + getCanonicalWalletAddress(w)).sort().join(",");
 
     // Check if this is the first time wallets are loaded (lastWalletIdsRef is empty)
     const isFirstLoad = lastWalletIdsRef.current === "";
@@ -279,10 +276,12 @@ export default function useWalletBalances(
     const cached: Record<string, number | null> = {};
     wallets.forEach((wallet) => {
       const cachedData = getCachedBalance(wallet.id);
-      if (cachedData) {
+      if (cachedData?.address === getCanonicalWalletAddress(wallet)) {
         cached[wallet.id] = cachedData.balance;
         setLoadingStates((prev) => ({ ...prev, [wallet.id]: "loaded" }));
         fetchedWalletsRef.current.add(wallet.id);
+      } else {
+        fetchedWalletsRef.current.delete(wallet.id);
       }
     });
 
@@ -324,7 +323,7 @@ export default function useWalletBalances(
       });
     }
 
-  }, [wallets, processQueue]);
+  }, [wallets, processQueue, getCanonicalWalletAddress, getCachedBalance]);
 
   return {
     balances,

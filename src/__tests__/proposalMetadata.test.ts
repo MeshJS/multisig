@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe("proposal metadata helpers", () => {
-  it("normalizes usable Blockfrost metadata without extra fetching", async () => {
+  it("normalizes usable Koios metadata without extra fetching", async () => {
     const provider = {
       get: jest.fn(async () => ({
         tx_hash: "tx-proposal",

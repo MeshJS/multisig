@@ -1,3 +1,5 @@
+import { getTxBuilder } from "../../../../src/utils/get-tx-builder";
+import { getKoiosReader } from "../../../../src/lib/server/koios/reader";
 import type { UTxO } from "@meshsdk/core";
 import type { CIBootstrapContext, CIWalletType, RouteStep, Scenario } from "../../framework/types";
 import { boolFromEnv } from "../../framework/env";
@@ -178,16 +180,11 @@ async function fetchKeyAddressUtxos(args: {
   ctx: CIBootstrapContext;
   address: string;
 }): Promise<ScriptUtxo[]> {
-  const apiKey = process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("CI_BLOCKFROST_PREPROD_API_KEY is required to fetch proxy lifecycle key-address collateral");
-  }
   if (args.ctx.networkId !== 0) {
     throw new Error(`Proxy lifecycle key collateral lookup is preprod-only. Expected networkId=0, received networkId=${args.ctx.networkId}`);
   }
 
-  const { BlockfrostProvider } = await import("@meshsdk/core");
-  const provider = new BlockfrostProvider(apiKey);
+  const provider = getKoiosReader(args.ctx.networkId);
   const utxos = await provider.fetchAddressUTxOs(args.address);
   return utxos.map((utxo) => ({
     input: utxo.input,
@@ -1240,14 +1237,11 @@ function createProxyClientBuildSmokeStep(
       if (!wallet.walletAddress) {
         throw new Error(`Wallet ${wallet.walletId} has no walletAddress; cannot build proxy setup CBOR`);
       }
-      const apiKey = process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim();
-      if (!apiKey) throw new Error("CI_BLOCKFROST_PREPROD_API_KEY is required for proxy client build smoke");
       if (ctx.networkId !== 0) throw new Error("Proxy client build smoke is preprod-only");
 
       const bot = getDefaultBot(ctx);
 
-      const { BlockfrostProvider, MeshTxBuilder } = await import("@meshsdk/core");
-      const provider = new BlockfrostProvider(apiKey);
+      const provider = getKoiosReader(ctx.networkId);
 
       const [walletUtxos, collateralUtxos] = await Promise.all([
         provider.fetchAddressUTxOs(wallet.walletAddress),
@@ -1267,11 +1261,7 @@ function createProxyClientBuildSmokeStep(
         getReservedCollateralRef?.(),
       );
 
-      const txBuilder = new MeshTxBuilder({
-        fetcher: provider,
-        evaluator: provider,
-      });
-      txBuilder.setNetwork("preprod");
+      const txBuilder = await getTxBuilder(0);
 
       buildProxySetupTx({
         txBuilder,

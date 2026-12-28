@@ -1,26 +1,24 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import type { governanceRouter } from "@/server/api/routers/governance";
+import type { TRPCContext } from "@/server/api/trpc";
 
 /**
  * The governance router's proposal tallies. Both procedures are public, and
- * refreshProposalTally turns its input into a Blockfrost request made with the
+ * refreshProposalTally turns its input into a Koios request made with the
  * server key plus a ProposalTally upsert — so the input shape is the only
  * thing standing between an anonymous caller and both of those.
  */
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type AnyAsyncMock = jest.Mock<(...args: any[]) => any>;
-
-const providerGet = jest.fn() as AnyAsyncMock;
-const getProvider = jest.fn(() => ({ get: providerGet }));
-const tallyFindMany = jest.fn() as AnyAsyncMock;
-const tallyFindUnique = jest.fn() as AnyAsyncMock;
-const tallyUpsert = jest.fn() as AnyAsyncMock;
+const proposalVotes = jest.fn<(network: 0 | 1, hash: string, index: number) => Promise<unknown[]>>();
+const tallyFindMany = jest.fn<(args: object) => Promise<unknown[]>>();
+const tallyFindUnique = jest.fn<(args: object) => Promise<unknown>>();
+const tallyUpsert = jest.fn<(args: { create: object }) => Promise<object>>();
 
 // ESM-mode mocking: the router pulls superjson (ESM-only), so this suite is
 // registered in ESM_TESTS and mocks with unstable_mockModule.
-jest.unstable_mockModule("@/utils/get-provider", () => ({
+jest.unstable_mockModule("@/lib/server/koios/votes", () => ({
   __esModule: true,
-  getProvider,
+  proposalVotes,
 }));
 
 const TX = "a".repeat(64);
@@ -40,36 +38,35 @@ function ctx() {
   };
 }
 
-let caller: any;
+let caller: ReturnType<typeof governanceRouter.createCaller>;
 
 beforeEach(async () => {
   jest.clearAllMocks();
   // Drop implementations set with mockResolvedValue so tests stay order-independent.
-  providerGet.mockReset();
+  proposalVotes.mockReset();
   tallyFindMany.mockResolvedValue([]);
   tallyFindUnique.mockResolvedValue(null);
-  tallyUpsert.mockImplementation(async ({ create }: any) => ({
+  tallyUpsert.mockImplementation(async ({ create }) => ({
     ...create,
     updatedAt: new Date(),
   }));
   const { governanceRouter } = await import("@/server/api/routers/governance");
-  caller = (governanceRouter as any).createCaller(ctx());
+  caller = governanceRouter.createCaller(ctx() as unknown as TRPCContext);
 });
 
 describe("refreshProposalTally", () => {
   it("counts the latest vote per voter for a well-formed proposal id", async () => {
-    providerGet.mockResolvedValueOnce([
-      { voter: "drep1a", vote: "yes" },
-      { voter: "drep1b", vote: "no" },
-      { voter: "drep1a", vote: "abstain" },
+    proposalVotes.mockResolvedValueOnce([
+      { voter_role: "DRep", voter_id: "a", vote: "Yes" },
+      { voter_role: "DRep", voter_id: "b", vote: "No" },
+      { voter_role: "DRep", voter_id: "a", vote: "Abstain" },
+      { voter_role: "SPO", voter_id: "a", vote: "Yes" },
     ]);
 
     const out = await caller.refreshProposalTally({ network: 0, proposalId: ID });
 
-    expect(providerGet).toHaveBeenCalledWith(
-      `/governance/proposals/${TX}/0/votes?count=100&page=1&order=asc`,
-    );
-    expect(out).toMatchObject({ proposalId: ID, yes: 0, no: 1, abstain: 1, total: 2 });
+    expect(proposalVotes).toHaveBeenCalledWith(0, TX, 0);
+    expect(out).toMatchObject({ proposalId: ID, yes: 1, no: 1, abstain: 1, total: 3 });
   });
 
   it.each([
@@ -79,7 +76,7 @@ describe("refreshProposalTally", () => {
     ["a missing cert index", TX],
     ["a non-numeric cert index", `${TX}#x`],
     ["an absurd cert index", `${TX}#123456`],
-    // Aliases of a real id: Blockfrost resolves them to the same proposal, so
+    // Aliases of a real id: Koios resolves them to the same proposal, so
     // accepting them would let one proposal fan out into many cached rows.
     ["an upper-case tx hash", `${"A".repeat(64)}#0`],
     ["a mixed-case tx hash", `${"aB".repeat(32)}#0`],
@@ -87,12 +84,12 @@ describe("refreshProposalTally", () => {
     ["a padded non-zero cert index", `${TX}#007`],
     ["an extra segment", `${ID}#1`],
     ["a very long string", `${TX}#0${"a".repeat(10_000)}`],
-  ])("rejects %s without calling Blockfrost or writing a row", async (_label, proposalId) => {
+  ])("rejects %s without calling Koios or writing a row", async (_label, proposalId) => {
     await expect(
       caller.refreshProposalTally({ network: 0, proposalId }),
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
 
-    expect(getProvider).not.toHaveBeenCalled();
+    expect(proposalVotes).not.toHaveBeenCalled();
     expect(tallyFindUnique).not.toHaveBeenCalled();
     expect(tallyUpsert).not.toHaveBeenCalled();
   });
@@ -104,7 +101,7 @@ describe("refreshProposalTally", () => {
     expect(tallyUpsert).not.toHaveBeenCalled();
   });
 
-  it("still serves a fresh cached row without calling Blockfrost", async () => {
+  it("still serves a fresh cached row without calling Koios", async () => {
     tallyFindUnique.mockResolvedValueOnce({
       proposalId: ID, yes: 3, no: 0, abstain: 0, total: 3, capped: false,
       updatedAt: new Date(),
@@ -113,40 +110,33 @@ describe("refreshProposalTally", () => {
     const out = await caller.refreshProposalTally({ network: 1, proposalId: ID });
 
     expect(out).toMatchObject({ yes: 3, total: 3 });
-    expect(providerGet).not.toHaveBeenCalled();
+    expect(proposalVotes).not.toHaveBeenCalled();
   });
 });
 
 describe("refreshProposalTally under concurrent requests", () => {
-  // Resolves the first Blockfrost page only when the test says so, keeping
-  // the first refresh in flight while the others arrive.
-  function holdBlockfrost() {
+  it("reads Koios once for simultaneous refreshes of the same stale tally", async () => {
     let release!: (items: unknown[]) => void;
-    const page = new Promise<unknown[]>((resolve) => (release = resolve));
-    providerGet.mockImplementationOnce(() => page);
-    return release;
-  }
-
-  it("walks Blockfrost once for simultaneous refreshes of the same stale tally", async () => {
-    const release = holdBlockfrost();
+    const votes = new Promise<unknown[]>((resolve) => { release = resolve; });
+    proposalVotes.mockReturnValueOnce(votes);
 
     const requests = Array.from({ length: 5 }, () =>
       caller.refreshProposalTally({ network: 0, proposalId: ID }),
     );
-    // Let every request get past its cache read and reach the shared walk.
+    // Let every request get past its cache read and reach the shared refresh.
     // Bounded, and released in `finally`, so a regression fails this test
-    // alone instead of leaving a walk in flight for the tests after it.
+    // alone instead of leaving a refresh in flight for the tests after it.
     try {
       for (let i = 0; i < 200 && tallyFindUnique.mock.calls.length < requests.length; i++) {
         await new Promise((resolve) => setTimeout(resolve, 5));
       }
       await new Promise((resolve) => setTimeout(resolve, 5));
     } finally {
-      release([{ voter: "drep1a", vote: "yes" }]);
+      release([{ voter_role: "DRep", voter_id: "a", vote: "Yes" }]);
     }
     const results = await Promise.all(requests);
 
-    expect(providerGet).toHaveBeenCalledTimes(1);
+    expect(proposalVotes).toHaveBeenCalledTimes(1);
     expect(tallyUpsert).toHaveBeenCalledTimes(1);
     for (const out of results) {
       expect(out).toMatchObject({ proposalId: ID, yes: 1, total: 1 });
@@ -155,7 +145,7 @@ describe("refreshProposalTally under concurrent requests", () => {
 
   it("keeps different proposals and networks apart", async () => {
     const other = `${"b".repeat(64)}#0`;
-    providerGet.mockResolvedValue([]);
+    proposalVotes.mockResolvedValue([]);
 
     await Promise.all([
       caller.refreshProposalTally({ network: 0, proposalId: ID }),
@@ -163,30 +153,45 @@ describe("refreshProposalTally under concurrent requests", () => {
       caller.refreshProposalTally({ network: 0, proposalId: other }),
     ]);
 
-    expect(providerGet).toHaveBeenCalledTimes(3);
+    expect(proposalVotes).toHaveBeenCalledTimes(3);
     expect(tallyUpsert).toHaveBeenCalledTimes(3);
   });
 
-  it("starts a fresh walk once the previous one has finished", async () => {
-    providerGet.mockResolvedValue([]);
+  it("reads Koios again after a completed refresh if the cache still misses", async () => {
+    proposalVotes.mockResolvedValue([]);
 
     await caller.refreshProposalTally({ network: 0, proposalId: ID });
     await caller.refreshProposalTally({ network: 0, proposalId: ID });
 
-    expect(providerGet).toHaveBeenCalledTimes(2);
+    expect(proposalVotes).toHaveBeenCalledTimes(2);
   });
 
-  it("lets a failed walk be retried instead of pinning its fallback", async () => {
-    providerGet.mockRejectedValueOnce(new Error("Blockfrost down"));
+  it("keeps the stale tally when Koios fails without overwriting it", async () => {
+    const stale = {
+      proposalId: ID, yes: 2, no: 1, abstain: 0, total: 3, capped: false,
+      updatedAt: new Date(0),
+    };
+    tallyFindUnique.mockResolvedValueOnce(stale);
+    proposalVotes.mockRejectedValueOnce(new Error("Koios down"));
+
+    const out = await caller.refreshProposalTally({ network: 1, proposalId: ID });
+
+    expect(out).toEqual(stale);
+    expect(proposalVotes).toHaveBeenCalledTimes(1);
+    expect(tallyUpsert).not.toHaveBeenCalled();
+  });
+
+  it("lets a failed refresh be retried instead of pinning its fallback", async () => {
+    proposalVotes.mockRejectedValueOnce(new Error("Koios down"));
     const failed = await caller.refreshProposalTally({ network: 0, proposalId: ID });
     expect(failed).toMatchObject({ total: 0 });
     expect(tallyUpsert).not.toHaveBeenCalled();
 
-    providerGet.mockResolvedValueOnce([{ voter: "drep1a", vote: "no" }]);
+    proposalVotes.mockResolvedValueOnce([{ voter_role: "DRep", voter_id: "a", vote: "No" }]);
     const retried = await caller.refreshProposalTally({ network: 0, proposalId: ID });
 
     expect(retried).toMatchObject({ no: 1, total: 1 });
-    expect(providerGet).toHaveBeenCalledTimes(2);
+    expect(proposalVotes).toHaveBeenCalledTimes(2);
   });
 });
 

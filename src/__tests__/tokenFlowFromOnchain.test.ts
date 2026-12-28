@@ -1,5 +1,5 @@
 import { onChainTxToTokenFlow } from "@/utils/token-flow";
-import type { TxFlowData, BlockfrostTxInfo } from "@/types/blockfrost";
+import type { TxFlowData, ChainTxInfo } from "@/types/chain";
 import type { AddressLabeler, FlowEdge, TokenFlow } from "@/types/token-flow";
 
 const SELF = "addr_test1self";
@@ -11,7 +11,7 @@ const labelAddress: AddressLabeler = (address) =>
     ? { label: "Self (Multisig)", type: "self" }
     : { label: "", type: "unknown" };
 
-function baseInfo(overrides: Partial<BlockfrostTxInfo> = {}): BlockfrostTxInfo {
+function baseInfo(overrides: Partial<ChainTxInfo> = {}): ChainTxInfo {
   return {
     hash: "abc123",
     block_height: 12345678,

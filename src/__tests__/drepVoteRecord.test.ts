@@ -2,7 +2,7 @@ import { describe, expect, it, jest } from "@jest/globals";
 import {
   fetchDRepVoteRows,
   summarizeDRepVotes,
-  type BlockfrostDRepVote,
+  type DRepVoteRow,
 } from "@/lib/governance/drep-votes";
 
 const HASH_A = "a".repeat(64);
@@ -13,7 +13,7 @@ function row(
   certIndex: number,
   vote: string,
   txHash = "f".repeat(64),
-): BlockfrostDRepVote {
+): DRepVoteRow {
   return {
     tx_hash: txHash,
     cert_index: 0,
@@ -24,7 +24,7 @@ function row(
   };
 }
 
-function page(length: number, offset = 0): BlockfrostDRepVote[] {
+function page(length: number, offset = 0): DRepVoteRow[] {
   return Array.from({ length }, (_, i) => row(HASH_A, offset + i, "yes"));
 }
 

@@ -1,4 +1,4 @@
-import type { TxFlowData } from "@/types/blockfrost";
+import type { TxFlowData } from "@/types/chain";
 import type {
   AddressLabeler,
   FlowBadge,
@@ -6,7 +6,7 @@ import type {
   TransactionFlowNode,
 } from "@/types/token-flow";
 import { getFirstAndLast } from "@/utils/strings";
-import { blockfrostCertBadges } from "./certificates";
+import { stakeCertBadges } from "./certificates";
 import {
   FlowGraphBuilder,
   assetMapToList,
@@ -25,8 +25,7 @@ export function onChainTxToTokenFlow(
     description?: string;
     /**
      * Badges known from outside the tx detail — e.g. the wallet DRep's
-     * votes/certificates cross-referenced by tx hash, which Blockfrost's
-     * per-tx endpoints don't expose. Appended after the detail-derived ones.
+     * votes and certificates cross-referenced by transaction hash.
      */
     extraBadges?: FlowBadge[];
   },
@@ -48,7 +47,7 @@ export function onChainTxToTokenFlow(
     badges: [
       ...(scriptFailed
         ? []
-        : blockfrostCertBadges({
+        : stakeCertBadges({
             delegations: data.delegations,
             stakes: data.stakes,
             poolUpdateCount: info.pool_update_count,

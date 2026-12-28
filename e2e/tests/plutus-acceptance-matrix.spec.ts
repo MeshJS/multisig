@@ -1,17 +1,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import {
-  BlockfrostProvider,
-  MeshTxBuilder,
-  deserializeAddress,
-} from "@meshsdk/core";
+import { deserializeAddress } from "@meshsdk/core";
+import { getTxBuilder } from "../../src/utils/get-tx-builder";
+import { getKoiosReader } from "../../src/lib/server/koios/reader";
+import { confirmedPreprodTransaction as chain } from "../../src/lib/server/koios/history";
 import { csl } from "@meshsdk/core-csl";
 import { resolveTxHash } from "@meshsdk/core-cst";
 import { test, expect } from "../fixtures/authFixture";
 import { getWallet, loadContext } from "../helpers/contextLoader";
+import { legacyPaymentScript } from "../../scripts/ci/framework/walletScripts";
 import {
-  buildTwoOfThreeScript,
   getPendingTransactionsRest,
   trpcMutate,
 } from "../helpers/apiHelpers";
@@ -98,11 +97,9 @@ for (const scenario of plutusCases) {
     const context = loadContext();
     const wallet = getWallet(context, "legacy");
     const owner = context.signerAddresses[0]!;
-    const key = process.env.CI_BLOCKFROST_PREPROD_API_KEY!;
-    expect(key?.startsWith("preprod")).toBe(true);
     expect(context.networkId).toBe(0);
     expect(Number(process.env.CI_NUM_REQUIRED_SIGNERS ?? "2")).toBe(2);
-    const provider = new BlockfrostProvider(key);
+    const provider = getKoiosReader(0);
     const file = path.join(stateDir, `${scenario.id}.json`);
     const build = process.env.PREPROD_BUILD_ID;
     if (!build)
@@ -148,25 +145,15 @@ for (const scenario of plutusCases) {
     save();
     const pending = async () =>
       (await getPendingTransactionsRest(page, wallet.walletId, owner)) as Row[];
-    async function chain(hash: string, suffix = "") {
-      const response = await page.request.get(
-        `https://cardano-preprod.blockfrost.io/api/v0/txs/${hash}${suffix}`,
-        { headers: { project_id: key } },
-      );
-      if (response.status() === 404) return undefined;
-      expect(response.ok()).toBe(true);
-      return response.json();
-    }
     async function confirmed(hash: string) {
+      let result: Awaited<ReturnType<typeof chain>>;
       await expect
-        .poll(async () => !!(await chain(hash)), {
+        .poll(async () => !!(result = await chain(hash)), {
           timeout: 240_000,
           intervals: [5_000],
         })
         .toBe(true);
-      const info = await chain(hash);
-      expect(info.valid_contract).toBe(true);
-      return chain(hash, "/utxos");
+      return result!;
     }
     async function observeSigning() {
       // Capture actual CIP-30 witnesses without changing wallet key selection.
@@ -293,7 +280,7 @@ for (const scenario of plutusCases) {
           throw new Error(
             "A funding hash was already recorded. Inspect chain/pending state and recover that proposal before retrying; refusing to fund again.",
           );
-        const native = await buildTwoOfThreeScript(context.signerAddresses);
+        const native = legacyPaymentScript(wallet.signerAddresses, 2, context.networkId);
         expect(native.address).toBe(wallet.walletAddress);
         let funding:
           | Awaited<ReturnType<typeof provider.fetchAddressUTxOs>>[number]
@@ -316,15 +303,9 @@ for (const scenario of plutusCases) {
                   BigInt(u.output.amount[0]!.quantity) < 10_000_000n
                 )
                   continue;
-                const transaction = await chain(u.input.txHash, "/utxos");
-                const output = transaction?.outputs.find(
-                  (o: { output_index: number }) =>
-                    o.output_index === u.input.outputIndex,
-                );
-                if (output?.consumed_by_tx === null) {
-                  funding = u;
-                  return true;
-                }
+                // A live address_utxos row already proves this exact ref is unspent.
+                funding = u;
+                return true;
               }
               return false;
             },
@@ -335,7 +316,7 @@ for (const scenario of plutusCases) {
           throw new Error(
             "Supply a datum-free, ADA-only multisig UTxO of at least 10 test ADA.",
           );
-        const builder = new MeshTxBuilder({ fetcher: provider });
+        const builder = await getTxBuilder(0);
         builder
           .setNetwork("preprod")
           .txIn(
@@ -397,6 +378,7 @@ for (const scenario of plutusCases) {
         const collateral = funded.outputs.find(
           (o: { address: string }) => o.address === owner,
         );
+        if (!script || !collateral) throw new Error("Missing funding outputs");
         expect(script.amount).toEqual([
           { unit: "lovelace", quantity: "5000000" },
         ]);
@@ -428,16 +410,11 @@ for (const scenario of plutusCases) {
             { timeout: 180_000, intervals: [5_000] },
           )
           .toBe(true);
-        const fundingState = await chain(evidence.fundingHash!, "/utxos");
-        expect(
-          fundingState.outputs.find(
-            (o: { output_index: number }) =>
-              o.output_index === evidence.scriptOutputIndex,
-          ),
-        ).toMatchObject({
-          address: scenario.script.address,
-          consumed_by_tx: null,
-        });
+        const live = await provider.fetchAddressUTxOs(scenario.script.address);
+        expect(live.some(({ input }) =>
+          input.txHash === evidence.fundingHash &&
+          input.outputIndex === evidence.scriptOutputIndex
+        )).toBe(true);
         await authenticateAs(page, 0);
         await page.goto(
           `/wallets/${wallet.walletId}/build${evidence.original ? `?tx=${evidence.original.id}` : ""}`,
@@ -453,7 +430,7 @@ for (const scenario of plutusCases) {
                   const stored = await new Promise<string | undefined>(
                     (resolve, reject) => {
                       const request = indexedDB.open("keyval-store");
-                      request.onerror = () => reject(request.error);
+                      request.onerror = () => reject(request.error ?? new Error("Cannot open the wallet store"));
                       request.onsuccess = () => {
                         const db = request.result;
                         const read = db
@@ -466,7 +443,7 @@ for (const scenario of plutusCases) {
                         };
                         read.onerror = () => {
                           db.close();
-                          reject(read.error);
+                          reject(read.error ?? new Error("Cannot read wallet UTxOs"));
                         };
                       };
                     },

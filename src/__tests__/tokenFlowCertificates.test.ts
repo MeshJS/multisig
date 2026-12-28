@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@jest/globals";
 
 import {
-  blockfrostCertBadges,
+  stakeCertBadges,
   buildTxGovernanceBadgeMap,
   draftCertificateToBadge,
   draftVoteToBadge,
@@ -296,13 +296,13 @@ describe("meshVoteToBadge", () => {
   });
 });
 
-describe("blockfrostCertBadges", () => {
+describe("stakeCertBadges", () => {
   it("returns no badges for an empty certificate summary", () => {
-    expect(blockfrostCertBadges({})).toEqual([]);
+    expect(stakeCertBadges({})).toEqual([]);
   });
 
   it("maps stake registrations and deregistrations with their colors", () => {
-    const badges = blockfrostCertBadges({
+    const badges = stakeCertBadges({
       stakes: [
         { cert_index: 0, address: STAKE_ADDRESS, registration: true },
         { cert_index: 1, address: STAKE_ADDRESS, registration: false },
@@ -325,7 +325,7 @@ describe("blockfrostCertBadges", () => {
   });
 
   it("maps delegations to their pool", () => {
-    const badges = blockfrostCertBadges({
+    const badges = stakeCertBadges({
       delegations: [
         { index: 0, cert_index: 0, address: STAKE_ADDRESS, pool_id: POOL_ID },
       ],
@@ -341,8 +341,8 @@ describe("blockfrostCertBadges", () => {
   });
 
   it("adds pool lifecycle badges only when counts are non-zero", () => {
-    expect(blockfrostCertBadges({ poolUpdateCount: 0, poolRetireCount: 0 })).toEqual([]);
-    expect(blockfrostCertBadges({ poolUpdateCount: 2, poolRetireCount: 1 })).toEqual([
+    expect(stakeCertBadges({ poolUpdateCount: 0, poolRetireCount: 0 })).toEqual([]);
+    expect(stakeCertBadges({ poolUpdateCount: 2, poolRetireCount: 1 })).toEqual([
       { kind: "certificate", label: "Pool Registration / Update" },
       { kind: "certificate", label: "Pool Retirement" },
     ]);
@@ -494,7 +494,7 @@ describe("txGovernanceToBadges", () => {
     ]);
   });
 
-  it("skips stake/pool certs (already badged from Blockfrost detail)", () => {
+  it("skips stake/pool certs (already badged from Koios detail)", () => {
     const badges = txGovernanceToBadges(
       govItem({
         certs: [

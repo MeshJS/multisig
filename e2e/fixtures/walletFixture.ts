@@ -10,7 +10,8 @@ import path from "path";
 import { loadContext } from "../helpers/contextLoader";
 import { buildCip30MockScript } from "../helpers/cip30Mock";
 import { signWithMnemonic, signDataWithMnemonic } from "../helpers/meshSign";
-import { getSignerUtxos } from "../helpers/blockfrostUtils";
+import { hasMockChain } from "../helpers/koiosMocks";
+import { getSignerUtxos } from "../helpers/koiosUtils";
 import { Address } from "@meshsdk/core-cst";
 
 // CIP-30 getUsedAddresses/getChangeAddress/getRewardAddresses return HEX-encoded
@@ -119,7 +120,7 @@ export const test = base.extend<WalletFixtures>({
             signWithMnemonic(currentMnemonic, cbor, partial),
         );
         await page.exposeFunction("__ci_getUtxos", () =>
-          getSignerUtxos(currentSignerAddress),
+          hasMockChain(page) ? [] : getSignerUtxos(currentSignerAddress),
         );
         await page.exposeFunction(
           "__ci_signData",

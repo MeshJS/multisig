@@ -1,12 +1,13 @@
 import type { PrismaClient } from "@prisma/client";
-import type { BlockfrostProvider } from "@meshsdk/core";
-
+import type { getProvider } from "@/utils/get-provider";
 import type { AssetMetadataMap } from "@/components/common/token-flow/format";
 import { parseProposalId } from "@/lib/governance";
 import { ballotTitleMap } from "@/lib/governance/proposal-titles";
 import { fetchProposalMetadataWithFallback } from "@/lib/governance/proposalMetadata";
 import type { ProposalDetails } from "@/types/governance";
 import { cachedGetAssetMetadata } from "@/utils/blockchain-cache";
+
+type ChainProvider = ReturnType<typeof getProvider>;
 
 /**
  * Lookups that turn on-chain identifiers into the words a human recognises:
@@ -20,7 +21,7 @@ const MAX_POOL_LOOKUPS = 5;
 const MAX_TITLE_LOOKUPS = 10;
 const GOV_BALLOT_TYPE = 1;
 
-type BlockfrostAsset = {
+type AssetRecord = {
   asset_name?: string | null;
   policy_id?: string;
   metadata?: { ticker?: string | null; name?: string | null; decimals?: number | null } | null;
@@ -65,7 +66,7 @@ export type ResolvedAssetMetadata = {
 };
 
 export async function resolveAssetMetadata(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   units: string[],
   network: number,
   opts: { budgetMs?: number } = {},
@@ -76,7 +77,7 @@ export async function resolveAssetMetadata(
   await Promise.all(
     targets.map(async (unit) => {
       const info = await withBudget(
-        cachedGetAssetMetadata(provider, unit, network) as Promise<BlockfrostAsset | null>,
+        cachedGetAssetMetadata(provider, unit, network) as Promise<AssetRecord | null>,
         opts.budgetMs ?? 4000,
         null,
       );
@@ -100,7 +101,7 @@ export async function resolveAssetMetadata(
 
 /** Bech32 pool id → "[TICKER] Name", mirroring `usePoolNames`. */
 export async function resolvePoolNames(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   poolIds: string[],
   opts: { budgetMs?: number } = {},
 ): Promise<(poolId: string) => string | undefined> {
@@ -125,12 +126,12 @@ export async function resolvePoolNames(
 
 /**
  * "txHash#index" → proposal title. The wallet's own ballots first (they
- * store titles next to each item, zero network cost), then Blockfrost with
+ * store titles next to each item, zero network cost), then Koios with
  * the IPFS gateway fallback under a shared budget.
  */
 export async function resolveProposalTitles(
   db: PrismaClient,
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   walletId: string,
   proposalIds: string[],
   opts: { budgetMs?: number } = {},

@@ -44,6 +44,7 @@ export default function useSignAndSubmit() {
       );
       if (!readiness.ready)
         throw new Error(
+          readiness.nativeIssue ??
           `Missing required payment-key signature: ${readiness.missingKeyHashes.join(", ")}. Ask the collateral owner to sign.`,
         );
       assertCurrent();

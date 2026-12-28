@@ -1,6 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createMockResponse } from "./apiTestUtils";
+import { resolveNativeScriptHash, serializeNativeScript } from "@meshsdk/core";
+import { transferMetadata } from "@/utils/walletAddressMode";
 
 // POST /api/v1/wallet/transfer/import receives a wallet definition pushed from
 // another instance. It takes no credentials by design (the receiving instance
@@ -107,6 +109,24 @@ beforeEach(() => {
 });
 
 describe("POST /api/v1/wallet/transfer/import — signer validation", () => {
+  it("round-trips the Summon address and scripts and rejects a substituted address", async () => {
+    const payment = { type: "sig" as const, keyHash: "aa".repeat(28) };
+    const stake = { type: "sig" as const, keyHash: "bb".repeat(28) };
+    const {address, scriptCbor} = serializeNativeScript(payment, resolveNativeScriptHash(stake), 0, true);
+    const multisig = {address, payment_script: scriptCbor!, stake_script: serializeNativeScript(stake,undefined,0).scriptCbor!};
+    const metadata = transferMetadata({rawImportBodies:{multisig},signersStakeKeys:[]});
+    const res = createMockResponse();
+    await handler(postRequest(payload({}, {scriptCbor, ...metadata})),res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(newWalletCreateMock).toHaveBeenCalledWith({data:expect.objectContaining({
+      paymentCbor:scriptCbor,rawImportBodies:expect.objectContaining({multisig}),
+    })});
+    const bad = createMockResponse();
+    await handler(postRequest(payload({}, {scriptCbor,multisig:{...multisig,address:SIGNER_A}})),bad);
+    expect(bad.status).toHaveBeenCalledWith(400);
+    expect(newWalletCreateMock).toHaveBeenCalledTimes(1);
+  });
+
   it("accepts payment and stake addresses as signers", async () => {
     const res = createMockResponse();
     await handler(postRequest(payload()), res);

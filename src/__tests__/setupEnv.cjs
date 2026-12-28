@@ -15,8 +15,4 @@ process.env.DATABASE_URL = process.env.DATABASE_URL || 'postgresql://test:test@l
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'a'.repeat(48);
 process.env.PINATA_JWT = process.env.PINATA_JWT || 'test-pinata-jwt';
 
-process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET =
-  process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET || 'test-blockfrost-mainnet';
-process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD =
-  process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD || 'test-blockfrost-preprod';
 process.env.NEXT_PUBLIC_NETWORK_ID = process.env.NEXT_PUBLIC_NETWORK_ID || '0';

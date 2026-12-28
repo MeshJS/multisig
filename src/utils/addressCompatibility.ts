@@ -13,6 +13,12 @@ export type ResolvedKeyHash = {
  * this helper instead of `resolvePaymentKeyHash` directly.
  */
 export function resolveKeyHash(address: string): ResolvedKeyHash {
+  // Mesh can also return a hash for a reward address via the payment resolver.
+  // Identify reward addresses first so their role is independent of encoding.
+  const normalized = normalizeStakeAddress(address);
+  if (/^stake(_test)?1/.test(normalized)) {
+    return { keyHash: resolveStakeKeyHash(normalized), type: "staking" };
+  }
   try {
     return { keyHash: resolvePaymentKeyHash(address), type: "payment" };
   } catch {
@@ -71,4 +77,12 @@ export function normalizeAddressToBech32(address: string): string {
     }
   }
   return address;
+}
+
+/** Signer slots may also contain bare key hashes or empty placeholders.
+ * Only decode a full reward address (header plus 28-byte credential). */
+export function normalizeStakeAddress(address: string): string {
+  return /^[ef][01][0-9a-f]{56}$/i.test(address)
+    ? normalizeAddressToBech32(address)
+    : address;
 }

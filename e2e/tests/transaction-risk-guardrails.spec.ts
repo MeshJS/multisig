@@ -7,12 +7,7 @@ import {
   mockTxFlowReads,
   mockWalletUtxos,
 } from "../helpers/phase3Mocks";
-import {
-  DEFAULT_V1_COST_MODEL_LIST,
-  DEFAULT_V2_COST_MODEL_LIST,
-  DEFAULT_V3_COST_MODEL_LIST,
-  resolvePlutusScriptAddress,
-} from "@meshsdk/core";
+import { resolvePlutusScriptAddress } from "@meshsdk/core";
 import { csl } from "@meshsdk/core-csl";
 
 const scriptAddress = resolvePlutusScriptAddress(
@@ -68,7 +63,12 @@ async function observeActions(page: Page) {
       value: { writeText: bridge.__riskCopy },
     });
   });
-  await page.route(/\/tx\/submit(?:\?|$)/, async (route) => {
+  await page.route("**/api/koios-transaction", async (route) => {
+    if (
+      (route.request().postDataJSON() as { operation: string }).operation !==
+      "submit"
+    )
+      return route.fallback();
     calls.submit++;
     await route.abort();
   });
@@ -78,25 +78,17 @@ async function observeActions(page: Page) {
 async function mockChain(page: Page, source: string) {
   await mockWalletUtxos(page);
   await mockTxFlowReads(page, source, { lovelace: "600000000" });
-  // getTxBuilder fetches cost models even for funding-only native/key transfers.
-  // Keep this regression independent of live Blockfrost availability.
-  await page.route("**/epochs/latest/parameters", (route) =>
-    route.fulfill({
-      json: {
-        cost_models_raw: {
-          PlutusV1: DEFAULT_V1_COST_MODEL_LIST,
-          PlutusV2: DEFAULT_V2_COST_MODEL_LIST,
-          PlutusV3: DEFAULT_V3_COST_MODEL_LIST,
-        },
-      },
-    }),
-  );
-  await page.route("**/utils/txs/evaluate/utxos", (route) => {
-    const { cbor: hex } = route.request().postDataJSON() as { cbor: string };
-    const tx = csl.Transaction.from_hex(hex);
-    // These transactions fund a script but do not execute one.
-    expect(tx.witness_set().redeemers()?.len() ?? 0).toBe(0);
-    return route.fulfill({ json: { result: { EvaluationResult: {} } } });
+  // Native/key funding does not need a Plutus evaluator.
+  await page.route("**/api/koios-transaction", (route) => {
+    const { operation, tx } = route.request().postDataJSON() as {
+      operation: string;
+      tx: string;
+    };
+    if (operation !== "evaluate") return route.fallback();
+    expect(
+      csl.Transaction.from_hex(tx).witness_set().redeemers()?.len() ?? 0,
+    ).toBe(0);
+    return route.fulfill({ json: [] });
   });
 }
 

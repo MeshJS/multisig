@@ -1,9 +1,7 @@
 import React from "react";
 import { getFirstAndLast } from "@/utils/strings";
-import {
-    resolvePaymentKeyHash,
-    resolveStakeKeyHash,
-  } from "@meshsdk/core";
+import { resolvePaymentKeyHash } from "@meshsdk/core";
+import { checkValidStakeKey } from "@/utils/multisigSDK";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -89,15 +87,6 @@ const NWSignersCard: React.FC<NWSignersCardProps> = ({ signerConfig }) => {
     }
   }
   
-  function checkValidStakeKey(stakeKey: string){
-    try{
-      resolveStakeKeyHash(stakeKey);
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
   return (
     <Card>
       <CardHeader>

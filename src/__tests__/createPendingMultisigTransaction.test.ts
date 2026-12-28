@@ -8,9 +8,9 @@ const enqueueMock = jest
   .fn<(...args: unknown[]) => Promise<unknown[]>>()
   .mockResolvedValue([]);
 
-jest.mock("@/utils/get-provider", () => ({
+jest.mock("@/lib/server/koios/submission", () => ({
   __esModule: true,
-  getProvider: () => ({ submitTx: submitTxMock }),
+  getKoiosSubmitter: () => ({ submitTx: submitTxMock }),
 }));
 
 jest.mock("@/lib/notifications/center", () => ({

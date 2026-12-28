@@ -1,3 +1,4 @@
+import { registerMockedChain, expectReads, mockRead, meshOutput } from "../helpers/koiosMocks";
 import { captureLayoutComparison } from "../helpers/layoutComparison";
 import { expect, type Locator, type Page } from "@playwright/test";
 import superjson from "superjson";
@@ -6,6 +7,7 @@ import { mockNavigationWallets } from "../helpers/navigationWallet";
 import { loadContext } from "../helpers/contextLoader";
 import { COLUMNS } from "../../src/components/pages/wallet/tasks/types";
 
+registerMockedChain();
 const longName = "TreasuryRelease".repeat(12);
 const unit = "a".repeat(56) + "546f6b656e";
 
@@ -36,38 +38,26 @@ async function setup(page: Page, populated: boolean) {
         { unit, quantity: "999999999999999999" },
       ]
     : [];
-  await page.route(
-    /\/addresses\/[^/]+(?:\/|\/utxos)?(?:\?.*)?$/,
-    async (route) => {
-      const url = new URL(route.request().url());
-      const payload = url.pathname.endsWith("/utxos")
-        ? (populated && !url.searchParams.has("page")) ||
-          (populated && url.searchParams.get("page") === "1")
-          ? [
-              {
-                address: decodeURIComponent(
-                  url.pathname.split("/addresses/")[1]!.split("/")[0]!,
-                ),
-                tx_hash: "3".repeat(64),
-                output_index: 0,
-                amount,
-                data_hash: null,
-                inline_datum: null,
-                reference_script_hash: null,
-              },
-            ]
-          : []
-        : { amount };
-      await route.fulfill({ json: payload });
-    },
+  await mockRead(page, "addressUTxOs", ({ address }) =>
+    populated
+      ? [
+          meshOutput({
+            address,
+            tx_hash: "3".repeat(64),
+            output_index: 0,
+            amount,
+          }),
+        ]
+      : [],
   );
-  await page.route(`**/assets/${unit}`, (route) =>
-    route.fulfill({
-      json: {
-        policy_id: "a".repeat(56),
-        metadata: { name: longName, ticker: longName, decimals: 0 },
-      },
-    }),
+  await mockRead(page, "history", () => []);
+  await mockRead(page, "asset", (r) =>
+    r.unit === unit
+      ? {
+          policy_id: "a".repeat(56),
+          metadata: { name: longName, ticker: longName, decimals: 0 },
+        }
+      : undefined,
   );
   const tasks = populated
     ? COLUMNS.filter((c) => c.status !== "InReview").map((c, i) => ({
@@ -165,6 +155,8 @@ for (const width of [375, 412, 768, 820, 1024, 1280, 1440, 1920]) {
       await page.setViewportSize({ width, height: 900 });
       await authenticateAs(page, 0);
       const wallet = await setup(page, populated);
+      expectReads(page, "addressUTxOs");
+      if (populated) expectReads(page, "asset");
       await page.goto(`/wallets/${wallet.walletId}/assets`);
       const assets = page.getByTestId("assets-content");
       await expect(
@@ -363,13 +355,11 @@ test("Assets retains full card width while balances load", async ({
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await page.route(
-    /\/addresses\/[^/]+(?:\/|\/utxos)?(?:\?.*)?$/,
-    async (route) => {
-      await gate;
-      await route.fallback();
-    },
-  );
+  expectReads(page, "addressUTxOs", "asset");
+  await mockRead(page, "addressUTxOs", async () => {
+    await gate;
+    return undefined;
+  });
   await page.goto(`/wallets/${wallet.walletId}/assets`);
   const content = page.getByTestId("assets-content");
   await expect(

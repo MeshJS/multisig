@@ -28,9 +28,7 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/multisig
       DIRECT_URL: postgresql://postgres:postgres@postgres:5432/multisig
       JWT_SECRET: ${CI_JWT_SECRET}
-      NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD: ${CI_BLOCKFROST_PREPROD_API_KEY:-}
-      NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET: ${CI_BLOCKFROST_MAINNET_API_KEY:-}
-      BLOCKFROST_API_KEY_PREPROD: ${CI_BLOCKFROST_PREPROD_API_KEY:-}
+      KOIOS_TOKEN: ${KOIOS_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -71,7 +69,7 @@ services:
       CI_MNEMONIC_1: ${CI_MNEMONIC_1:-}
       CI_MNEMONIC_2: ${CI_MNEMONIC_2:-}
       CI_MNEMONIC_3: ${CI_MNEMONIC_3:-}
-      CI_BLOCKFROST_PREPROD_API_KEY: ${CI_BLOCKFROST_PREPROD_API_KEY:-}
+      KOIOS_TOKEN: ${KOIOS_TOKEN:-}
       CI_WALLET_TYPES: ${CI_WALLET_TYPES:-legacy,hierarchical,sdk}
       CI_SIGN_WALLET_TYPE: ${CI_SIGN_WALLET_TYPE:-legacy}
       SIGN_BROADCAST: ${SIGN_BROADCAST:-true}

@@ -4,9 +4,13 @@ import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit, enforceBodySize } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
 import { audit } from "@/lib/observability/audit";
+import { transferMetadata } from "@/utils/walletAddressMode";
+import { scriptHashFromCbor } from "@/utils/nativeScriptUtils";
+import { Address } from "@meshsdk/core-cst";
 import {
   isCardanoBech32Address,
   normalizeAddressToBech32,
+  normalizeStakeAddress,
 } from "@/utils/addressCompatibility";
 import {
   WALLET_TRANSFER_FORMAT,
@@ -74,6 +78,25 @@ function validateDefinition(input: unknown): { ok: true; value: WalletTransferDe
   if (!scriptCbor) {
     return { ok: false, error: "wallet.scriptCbor is required" };
   }
+  let multisig: WalletTransferDefinition["multisig"];
+  if (w.multisig !== undefined) {
+    const m = w.multisig as Record<string, unknown> | null;
+    if (!m || typeof m.address !== "string" || !isCardanoBech32Address(m.address) ||
+        typeof m.payment_script !== "string" ||
+        (m.stake_script !== undefined && typeof m.stake_script !== "string"))
+      return { ok: false, error: "Invalid Summon credentials" };
+    const bytes = Address.fromBech32(m.address).toBytes();
+    const payment = scriptHashFromCbor(m.payment_script);
+    const stake = typeof m.stake_script === "string" ? scriptHashFromCbor(m.stake_script) : undefined;
+    // Some older exports had their payment and stake script fields reversed.
+    if (!/^[1357]/.test(bytes) || !payment || (m.stake_script && !stake) ||
+        ![payment, stake].includes(bytes.slice(2,58)) ||
+        ![payment, stake].includes(scriptHashFromCbor(scriptCbor) ?? "") ||
+        (bytes.startsWith("3") && stake && ![payment,stake].includes(bytes.slice(58))))
+      return { ok: false, error: "Summon address does not match the exported scripts" };
+    multisig = {address:m.address, payment_script:m.payment_script,
+      ...(m.stake_script ? {stake_script:m.stake_script} : {})};
+  }
   const signersAddresses = asStringArray(w.signersAddresses, MAX_SIGNERS, 512);
   if (signersAddresses.length === 0) {
     return { ok: false, error: "wallet.signersAddresses must be a non-empty array" };
@@ -123,6 +146,10 @@ function validateDefinition(input: unknown): { ok: true; value: WalletTransferDe
       type,
       signersAddresses,
       signersStakeKeys: signersStakeKeys.length ? signersStakeKeys : signersAddresses.map(() => ""),
+      paymentOnly: w.paymentOnly === true || signersStakeKeys.some((key) => normalizeStakeAddress(key) !== key),
+      ...(w.paymentScriptMode === "stored" || w.paymentScriptMode === "sorted" ? { paymentScriptMode: w.paymentScriptMode } : {}),
+      ...(w.upgradedFromPayment === true ? { upgradedFromPayment: true } : {}),
+      ...(multisig ? { multisig } : {}),
       signersDRepKeys: signersDRepKeys.length ? signersDRepKeys : signersAddresses.map(() => ""),
       signersDescriptions: signersDescriptions.length ? signersDescriptions : signersAddresses.map(() => ""),
       numRequiredSigners,
@@ -237,7 +264,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           name: def.name,
           description: def.description,
           signersAddresses: def.signersAddresses,
-          signersStakeKeys: def.signersStakeKeys,
+          signersStakeKeys: def.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: def.signersDRepKeys,
           signersDescriptions: def.signersDescriptions,
           numRequiredSigners: def.numRequiredSigners ?? null,
@@ -249,6 +276,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           usesStored: false,
           rawImportBodies: {
             source: "wallet-transfer",
+            ...transferMetadata({rawImportBodies: def, signersStakeKeys: def.signersStakeKeys}),
             exporterAddress,
             exportedFromOrigin,
             exportedAt: typeof body.exportedAt === "string" ? body.exportedAt : null,

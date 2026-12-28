@@ -1,3 +1,4 @@
+import { KoiosError } from "@/lib/koios/contracts";
 import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createMockResponse } from "./apiTestUtils";
@@ -56,9 +57,7 @@ const scriptJson = {
     { type: "sig", keyHash: sigB },
   ],
 };
-const notFound = {
-  response: { data: { error: "Not Found", status_code: 404 } },
-};
+const notFound = new KoiosError(404);
 
 function makeRequest(query: Record<string, string>): NextApiRequest {
   return {

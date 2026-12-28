@@ -32,6 +32,11 @@ export interface RawImportBodiesMultisig {
 }
 
 export interface RawImportBodies {
+  /** Absent on historical wallets, whose receive screen used signer order when unstaked. */
+  paymentScriptMode?: "sorted" | "stored";
+  upgradedFromPayment?: boolean;
+  paymentOnly?: boolean;
+  stakingUpgrade?: { source: string; destination: string; approvals: string[] };
   community?: RawImportBodiesCommunity;
   multisig?: RawImportBodiesMultisig;
   timestamp?: string;
@@ -46,6 +51,11 @@ export interface RawImportBodies {
 
 export interface WalletCapabilities {
   canStake: boolean;
+  /** Historical deposit address, only for checking and moving old funds. */
+  originalAddress?: string;
+  alternateAddresses?: string[];
+  /** Only a preview until the wallet's signers approve this destination. */
+  stakingUpgradeAddress?: string;
   canVote: boolean;
   address: string;
   stakeAddress?: string;

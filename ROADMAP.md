@@ -345,7 +345,7 @@ Revised 2026-07-26: the governance metadata fix closed in June, and the bot plat
 
 ## Month 9 — December 2026
 
-**Focus:** Document Sign-Off checkpoints, vesting, Midnight payout-metadata research, social videos, growth.
+**Focus:** Koios migration, wallet compatibility, staking, DRep delegation, multisig signing, Document Sign-Off checkpoints, vesting, Midnight payout-metadata research, social videos and growth.
 
 **Quirin**
 
@@ -358,6 +358,11 @@ Revised 2026-07-26: the governance metadata fix closed in June, and the bot plat
 
 | Task | Issues |
 |------|--------|
+| **[Koios migration](vault/features/Koios%20Migration.md) — in progress.** Replaced Blockfrost across wallets, transactions, governance, APIs and CI. DRep directory reads passed on preprod and mainnet. Release checks remain open. | |
+| **[Wallet address compatibility](vault/features/Wallet%20Address%20Compatibility.md) — in progress.** New wallets sort payment keys consistently. Existing wallets retain their addresses and can flag funds at alternate addresses. | |
+| **[Wallet CI coverage](vault/features/Wallet%20Address%20Compatibility.md#december-ci-coverage).** Preprod PRs run the full unit suite. Added checks for legacy and Summon imports, staking approvals, unsigned recovery transfers and API address consistency. | |
+| **[Staking and DRep delegation](vault/features/Staking%20and%20DRep%20Delegation.md) — in progress.** Show the current pool and withdrawable rewards. Signers can choose a DRep from the active directory and see the wallet’s vote delegation on Staking and Governance. | |
+| **[Multisig signature checks](vault/features/Multisig%20Signature%20Checks.md) — in progress.** Check payment and stake signatures separately. Incomplete transactions explain what is missing and let signers retry without counting an approval twice. | |
 | **User profiles and contacts — verified locally.** Users can share opt-in profiles, save collaborators and recipients, search both address books in either builder and start a payment draft. The migration rehearsal passed. Production rollout is pending. [Acceptance evidence](vault/features/User%20Profiles%20%26%20Contacts.md#verification-evidence) · [Release steps](docs/user-profiles-contacts-plan.md#release-steps) | |
 | **Research bulk payment metadata & Midnight integration — research complete (7 December 2026).** [Plan](docs/bulk-payment-metadata-midnight-plan.md) defines five controlled spending categories, individual and monthly reports for Mesh treasury signers, approval-bound Cardano metadata, a dedicated Midnight Compact contract, independent payment/completeness verification, feasibility, limitations, and implementation/validation steps. Implementation remains future work. [Scope](vault/features/Bulk%20Payment%20Metadata%20%26%20Midnight%20Research.md). | |
 | **Social video creation — complete (15 December 2026).** Ten finished vertical films (feature demos, onboarding tutorials, and promos) built with Remotion in [mesh-multisig-videos](https://github.com/Andre-Diamond/mesh-multisig-videos); exports in [Drive](https://drive.google.com/drive/folders/1LJgpfAP6cNMobYg-tL0B3N1N52s_1oQ3?usp=sharing); inventory and composition map in [out/multisig/README.md](https://github.com/Andre-Diamond/mesh-multisig-videos/blob/main/out/multisig/README.md). [Scope](vault/features/Social%20Video%20Creation.md). | |
@@ -518,6 +523,8 @@ Aggregated view of the 12-month roadmap split by contributor. Each task has a si
 - [M7] Output datum controls — attach and edit validated inline datum values on individual transaction outputs under Advanced, preserve each output-to-datum association through draft editing, and encode the datums in the generated unsigned transaction
 - [M7] Plutus script-spend and redeemer controls — configure Plutus-controlled inputs with their script, datum source, and validated redeemer under Advanced; use an ADA-only collateral UTxO supplied by the connected signer, require that collateral owner's signature, show the amount at risk, and evaluate and preserve the script data in the generated unsigned transaction. Automatic collateral creation, reservation, and collateral-return management remain in #221
 - [M8] Backlog cleanup, dependency/security updates — lint command/configuration repair and source/test cleanup on `fix/preprod-lint-issues`; lint, typecheck, unit tests, and production build verified locally on 2026-11-28; deferred React refactors scheduled for M10
+- [M9] Koios migration and wallet address compatibility — verified locally
+- [M9] Staking, DRep delegation and multisig signature checks — in progress
 - [M9] User profiles and contacts
 - [M9] Research bulk payment metadata & Midnight integration — ✅ research complete (7 December 2026); plan in `docs/bulk-payment-metadata-midnight-plan.md`; integration remains future work
 - [M9] Social video creation — ✅ complete (15 December 2026); 10 Remotion films in [mesh-multisig-videos](https://github.com/Andre-Diamond/mesh-multisig-videos), exports in [Drive](https://drive.google.com/drive/folders/1LJgpfAP6cNMobYg-tL0B3N1N52s_1oQ3?usp=sharing)

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import superjson from "superjson";
 import { loadContext, getWallet } from "./contextLoader";
-import { buildTwoOfThreeScript } from "./apiHelpers";
+import { legacyPaymentScript } from "../../scripts/ci/framework/walletScripts";
 
 export const WALLET_NAME = "Navigation fixture wallet";
 
@@ -10,7 +10,7 @@ export const WALLET_NAME = "Navigation fixture wallet";
 export async function mockNavigationWallets(page: Page, empty = false, reads: Record<string, unknown> = {}, walletName = WALLET_NAME) {
   const context = loadContext();
   const wallet = getWallet(context, "legacy");
-  const { scriptCbor } = await buildTwoOfThreeScript(context.signerAddresses);
+  const { scriptCbor } = legacyPaymentScript(wallet.signerAddresses, 2, context.networkId);
   const record = {
     id: wallet.walletId,
     name: walletName,

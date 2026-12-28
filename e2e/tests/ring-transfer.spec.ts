@@ -16,6 +16,10 @@
 import { test, expect } from "../fixtures/authFixture";
 import { loadContext, getWallet } from "../helpers/contextLoader";
 import type { CIWalletType } from "../helpers/contextLoader";
+import type { UTxO } from "@meshsdk/core";
+import { getKoiosReader } from "../../src/lib/server/koios/reader";
+import { mockRead } from "../helpers/koiosMocks";
+import { sharePaymentScript } from "../../scripts/ci/framework/walletScripts";
 import type { Page } from "@playwright/test";
 import jwt from "jsonwebtoken";
 const { sign } = jwt;
@@ -31,16 +35,6 @@ const LEGS: Array<{ name: string; srcType: CIWalletType; dstType: CIWalletType }
   { name: "sdk → legacy",          srcType: "sdk",          dstType: "legacy"       },
 ];
 
-type BlockfrostUtxo = {
-  tx_hash?: string;
-  output_index?: number;
-  amount?: Array<{ unit: string; quantity: string }>;
-  address?: string;
-  data_hash?: string | null;
-  inline_datum?: string | null;
-  reference_script_hash?: string | null;
-};
-
 type PendingTransaction = {
   id: string;
   signedAddresses?: string[];
@@ -52,35 +46,9 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function fetchBlockfrostUtxos(address: string): Promise<BlockfrostUtxo[]> {
-  const apiKey = process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("CI_BLOCKFROST_PREPROD_API_KEY must be set");
-  }
-
-  const response = await fetch(
-    `https://cardano-preprod.blockfrost.io/api/v0/addresses/${encodeURIComponent(address)}/utxos?count=100&order=desc`,
-    {
-      headers: {
-        project_id: apiKey,
-      },
-    },
-  );
-
-  if (response.status === 404) {
-    return [];
-  }
-  if (!response.ok) {
-    throw new Error(
-      `Blockfrost UTxO fetch failed ${response.status}: ${await response.text().catch(() => "")}`,
-    );
-  }
-  return (await response.json()) as BlockfrostUtxo[];
-}
-
-function totalLovelace(utxos: BlockfrostUtxo[]): number {
+function totalLovelace(utxos: UTxO[]): number {
   return utxos.reduce((sum, utxo) => {
-    const lovelace = utxo.amount?.find((asset) => asset.unit === "lovelace");
+    const lovelace = utxo.output.amount.find((asset) => asset.unit === "lovelace");
     return sum + Number(lovelace?.quantity ?? 0);
   }, 0);
 }
@@ -92,12 +60,22 @@ async function waitForSpendableUtxos(
   address: string,
   minLovelace: number,
   timeoutMs = 300_000,
-): Promise<BlockfrostUtxo[]> {
+): Promise<UTxO[]> {
   const deadline = Date.now() + timeoutMs;
-  let lastBalance = 0;
+  const provider = getKoiosReader(0);
+  let lastBalance: number | undefined;
+  let lastError: Error | undefined;
 
   while (Date.now() < deadline) {
-    const utxos = await fetchBlockfrostUtxos(address).catch(() => []);
+    let utxos: UTxO[];
+    try {
+      utxos = await provider.fetchAddressUTxOs(address);
+      lastError = undefined;
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      await sleep(10_000);
+      continue;
+    }
     lastBalance = totalLovelace(utxos);
     if (utxos.length > 0 && lastBalance >= minLovelace) {
       return utxos;
@@ -105,53 +83,10 @@ async function waitForSpendableUtxos(
     await sleep(10_000);
   }
 
+  if (lastError) throw lastError;
   throw new Error(
     `Wallet ${address} did not expose spendable UTxOs >= ${minLovelace} lovelace after ${timeoutMs}ms; last balance was ${lastBalance}`,
   );
-}
-
-async function mockBrowserUtxoFetch(
-  page: Page,
-  address: string,
-  utxos: BlockfrostUtxo[],
-  diagnostics: string[],
-): Promise<void> {
-  const encodedAddress = encodeURIComponent(address);
-  const addressPath = `/addresses/${encodedAddress}/utxos`;
-  const rawAddressPath = `/addresses/${address}/utxos`;
-
-  // Blockfrost paginates UTxOs with ?page=N (100 per page) and BlockfrostProvider
-  // recurses page+1 until a page returns an empty array (see paginateUTxOs in
-  // @meshsdk/provider). Returning the full set on every page would never produce
-  // an empty page, so the app recurses forever (observed: page=9230+). Slice by
-  // page so page 1 holds the UTxOs and page 2+ returns [], terminating the loop.
-  const PAGE_SIZE = 100;
-
-  await page.unroute("**/addresses/*/utxos**").catch(() => {});
-  await page.route("**/addresses/*/utxos**", async (route) => {
-    const url = new URL(route.request().url());
-    if (
-      url.pathname === addressPath ||
-      url.pathname === rawAddressPath ||
-      url.pathname.endsWith(addressPath) ||
-      url.pathname.endsWith(rawAddressPath)
-    ) {
-      const page = Number(url.searchParams.get("page") ?? "1");
-      const start = (page - 1) * PAGE_SIZE;
-      const pageUtxos = utxos.slice(start, start + PAGE_SIZE);
-      diagnostics.push(
-        `utxo route fulfilled ${url.href} with ${pageUtxos.length} utxos (page ${page})`,
-      );
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(pageUtxos),
-      });
-      return;
-    }
-
-    await route.fallback();
-  });
 }
 
 async function waitForUtxoSelectorLoaded(
@@ -201,7 +136,7 @@ async function waitForSelectedInputUtxos(
   const selectedCount = await page
     .waitForFunction(
       () => {
-        const match = document.body.innerText.match(/Input UTxOs \((\d+)\)/);
+        const match = /Input UTxOs \((\d+)\)/.exec(document.body.innerText);
         const count = match ? Number(match[1]) : 0;
         return count > 0 ? count : false;
       },
@@ -212,7 +147,7 @@ async function waitForSelectedInputUtxos(
       await page
         .getByRole("button", { name: /select multisig utxos/i })
         .click({ timeout: 2_000 })
-        .catch(() => {});
+        .catch(() => undefined);
 
       const state = await page
         .evaluate(() => ({
@@ -334,12 +269,12 @@ test.describe("ring transfer", () => {
   // Each leg has a distinct source wallet, so they can run on separate workers.
   test.describe.configure({ mode: "parallel" });
 
-
   for (const leg of LEGS) {
     test(`ring transfer: ${leg.name}`, async ({ page, authenticateAs }) => {
       test.setTimeout(600_000);
 
       const ctx = loadContext();
+      expect(ctx.networkId).toBe(0);
       const srcWallet = getWallet(ctx, leg.srcType);
       const dstWallet = getWallet(ctx, leg.dstType);
       const diagnostics: string[] = [];
@@ -367,12 +302,16 @@ test.describe("ring transfer", () => {
       diagnostics.push(
         `source ${srcWallet.walletAddress} visible utxos=${sourceUtxos.length} lovelace=${totalLovelace(sourceUtxos)}`,
       );
-      await mockBrowserUtxoFetch(
-        page,
-        srcWallet.walletAddress,
-        sourceUtxos,
-        diagnostics,
-      );
+      // Pin only this source address to the complete live snapshot. Other
+      // requests (including submission) still use the real Preprod backend.
+      let reads = 0;
+      await mockRead(page, "addressUTxOs", (request) => {
+        if (request.address !== srcWallet.walletAddress || request.asset)
+          return undefined;
+        expect(request.network).toBe(0);
+        reads++;
+        return sourceUtxos;
+      });
       await waitForUtxoSelectorLoaded(
         page,
         `/wallets/${srcWallet.walletId}/transactions/new`,
@@ -383,6 +322,7 @@ test.describe("ring transfer", () => {
       await page.fill(`[data-testid="recipient-address-input-0"]`, dstWallet.walletAddress);
       await page.fill(`[data-testid="amount-input-0"]`, ADA_AMOUNT);
       await waitForSelectedInputUtxos(page, diagnostics);
+      expect(reads).toBeGreaterThan(0);
 
       // The layout re-checks the wallet session on every full-page navigation.
       // If the WalletAuthModal appears (session check returned unauthorized), wait for
@@ -392,7 +332,7 @@ test.describe("ring transfer", () => {
       await page.waitForFunction(
         () => document.querySelectorAll('[role="dialog"][data-state="open"]').length === 0,
         { timeout: 30_000 },
-      ).catch(() => {});
+      ).catch(() => undefined);
 
       // Submit — the hook calls activeWallet.signTx (bridges to meshSign) then
       // calls createTransaction tRPC mutation and redirects to transactions page.
@@ -466,21 +406,21 @@ test.describe("ring transfer", () => {
         page.locator(`[data-testid="sign-button-${transactionId}"]`),
       ).toBeVisible();
 
-      // A different wallet's script address requires an independent review by
-      // this signer before the wallet is asked to sign.
-      await page.click(`[data-testid="sign-button-${transactionId}"]`);
-      const reviewDialog = page.getByTestId("pending-risk-dialog");
-      await expect(reviewDialog).toBeVisible({ timeout: 90_000 });
-      await expect(reviewDialog).toContainText(dstWallet.walletAddress);
-      // These are multisig payments, not anyone-can-spend outputs.
-      await expect(reviewDialog.getByRole("checkbox")).toHaveCount(0);
-      const continueSigning = reviewDialog.getByRole("button", {
-        name: "Continue to signing",
-      });
-      await expect(continueSigning).toBeEnabled();
+      // Different addresses may share the same payment script. In that case
+      // signing can submit immediately, so arm the listeners before the click.
+      const sameScript = sharePaymentScript(srcWallet.walletAddress, dstWallet.walletAddress);
+      const signButton = page.getByTestId(`sign-button-${transactionId}`);
+      let submitButton = signButton;
+      if (!sameScript) {
+        await signButton.click();
+        const reviewDialog = page.getByTestId("pending-risk-dialog");
+        await expect(reviewDialog).toBeVisible({ timeout: 90_000 });
+        await expect(reviewDialog).toContainText(dstWallet.walletAddress);
+        await expect(reviewDialog.getByRole("checkbox")).toHaveCount(0);
+        submitButton = reviewDialog.getByRole("button", { name: "Continue to signing" });
+        await expect(submitButton).toBeEnabled();
+      }
 
-      // Register the response wait before continuing, and await both together
-      // so a timeout cannot leave an unhandled response-wait rejection.
       const [updateTransactionResponse] = await Promise.all([
         page.waitForResponse(
           (response) =>
@@ -488,10 +428,10 @@ test.describe("ring transfer", () => {
             response.request().method() === "POST",
           { timeout: 90_000 },
         ),
-        continueSigning.click(),
         page.waitForSelector('[data-testid="tx-broadcast-success"]', {
           timeout: 90_000,
         }),
+        submitButton.click(),
       ]);
       expect(
         updateTransactionResponse.ok(),

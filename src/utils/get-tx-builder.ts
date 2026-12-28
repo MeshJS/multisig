@@ -1,20 +1,21 @@
 import { MeshTxBuilder } from "@meshsdk/core";
 import { CSLSerializer } from "@meshsdk/core-csl";
-import { getProvider } from "@/utils/get-provider";
+import { transactionProvider } from "@/lib/koios/provider";
+import { guardCompletion } from "@/lib/completeTxWithFreshCostModels";
 
 export async function getTxBuilder(
   network: number,
   useCslSerializer = false,
   refreshProtocolParameters = false,
 ) {
-  const blockchainProvider = getProvider(network);
+  const blockchainProvider = await transactionProvider(network);
   const txBuilder = new MeshTxBuilder({
-    fetcher: blockchainProvider,
+    fetcher: blockchainProvider.fetcher,
     evaluator: blockchainProvider,
     ...(useCslSerializer ? { serializer: new CSLSerializer() } : {}),
     verbose: true,
     ...(refreshProtocolParameters
-      ? { params: await blockchainProvider.fetchProtocolParameters() }
+      ? { params: await blockchainProvider.fetcher.fetchProtocolParameters() }
       : {}),
   });
   if (network === 1) {
@@ -22,7 +23,9 @@ export async function getTxBuilder(
   } else {
     txBuilder.setNetwork("preprod");
   }
-  const costModels = await blockchainProvider.fetchCostModels();
+  const costModels = await blockchainProvider.fetcher.fetchCostModels();
   txBuilder.setCostModels(costModels);
-  return txBuilder;
+  return Object.assign(guardCompletion(txBuilder, blockchainProvider), {
+    chainReader: blockchainProvider.fetcher,
+  });
 }

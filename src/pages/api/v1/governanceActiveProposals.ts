@@ -5,17 +5,17 @@ import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit, applyBotRateLimit, applyAddressRateLimit } from "@/lib/security/requestGuards";
 import { parseScope, scopeIncludes } from "@/lib/auth/botKey";
 import { getProposalStatus } from "@/lib/governance";
-import { getProviderErrorStatus } from "@/lib/server/providerErrors";
+import { KoiosError } from "@/lib/koios/contracts";
 import {
   fetchProposalMetadataWithFallback,
   type ProposalMetadataProvider,
 } from "@/lib/governance/proposalMetadata";
-import { getGovernanceProvider, providerGet } from "@/lib/governance/provider";
+import { getGovernanceProvider } from "@/lib/governance/provider";
 import type { ProposalMetadata } from "@/types/governance";
 
 const REQUIRED_SCOPE = "governance:read";
 
-type BlockfrostProposalListItem = {
+type ChainProposalListItem = {
   tx_hash: string;
   cert_index: number | string;
   governance_type: string;
@@ -25,7 +25,7 @@ type BlockfrostProposalListItem = {
   ratified_epoch: number | null;
 };
 
-type BlockfrostProposalDetailsItem = {
+type ChainProposalDetailsItem = {
   id?: string;
   proposed_epoch?: number | null;
   activation_epoch?: number | null;
@@ -39,7 +39,8 @@ type BlockfrostProposalDetailsItem = {
   expired_epoch?: number | null;
 };
 
-const getErrorStatus = getProviderErrorStatus;
+const getErrorStatus = (error: unknown) =>
+  error instanceof KoiosError ? error.status : undefined;
 
 /** Strict integer query param: undefined → fallback, anything else must be an in-range integer. */
 const parseIntParam = (
@@ -91,11 +92,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(401).json({ error: "Invalid or expired token" });
   }
   // Bot callers keep the scope check and the per-bot budget they always had.
-  // Human callers are allowed through: this endpoint is a pure Blockfrost
+  // Human callers are allowed through: this endpoint is a pure Koios
   // passthrough over public chain data — it reads no wallet, takes no walletId,
   // and never touches signersAddresses — so there is nothing bot-specific to
   // protect. It is metered per address instead, so an authenticated human
-  // cannot use it as an unbounded Blockfrost proxy.
+  // cannot use it as an unbounded Koios proxy.
   if (isBotJwt(payload)) {
     if (!applyBotRateLimit(req, res, payload.botId)) {
       return;
@@ -151,24 +152,16 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Current epoch lets bots compute time-to-deadline from details.expiration
     // without a second data source. Best-effort — null if the lookup fails.
     // It does not depend on the proposal list, so it is started now and only
-    // awaited for the response: awaiting it first put a whole Blockfrost round
+    // awaited for the response: awaiting it first put a whole Koios round
     // trip in front of every other request this handler makes.
-    const currentEpochPromise: Promise<number | null> = providerGet<{ epoch?: number }>({
-      provider,
-      network,
-      path: "/epochs/latest",
-    }).then(
+    const currentEpochPromise: Promise<number | null> = provider.get<{ epoch?: number }>("/epochs/latest").then(
       (latestEpoch) => (typeof latestEpoch?.epoch === "number" ? latestEpoch.epoch : null),
       () => null,
     );
 
-    let list: BlockfrostProposalListItem[];
+    let list: ChainProposalListItem[];
     try {
-      list = await providerGet<BlockfrostProposalListItem[]>({
-        provider,
-        network,
-        path: `/governance/proposals?count=${count}&page=${page}&order=${order}`,
-      });
+      list = await provider.get<ChainProposalListItem[]>(`/governance/proposals?count=${count}&page=${page}&order=${order}`);
     } catch (error) {
       const status = getErrorStatus(error);
       if (status !== 404) {
@@ -177,17 +170,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       list = [];
     }
 
-    const resolveStatus = async (item: BlockfrostProposalListItem) => {
+    const resolveStatus = async (item: ChainProposalListItem) => {
       const txHash = item.tx_hash;
       const certIndex = Number(item.cert_index);
-      let detailsForStatus: BlockfrostProposalDetailsItem | null = null;
+      let detailsForStatus: ChainProposalDetailsItem | null = null;
 
       try {
-        detailsForStatus = await providerGet<BlockfrostProposalDetailsItem>({
-          provider,
-          network,
-          path: `/governance/proposals/${txHash}/${certIndex}`,
-        });
+        detailsForStatus = await provider.get<ChainProposalDetailsItem>(`/governance/proposals/${txHash}/${certIndex}`);
       } catch (error) {
         const status = getErrorStatus(error);
         if (status && status !== 404) {
@@ -246,7 +235,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       const certIndex = Number(item.cert_index);
       let metadata: ProposalMetadata | null = null;
       const metadataProvider: ProposalMetadataProvider = {
-        get: (path) => providerGet({ provider, network, path }),
+        get: (path) => provider.get(path),
       };
 
       try {
@@ -342,7 +331,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // metadata call, when only the slowest per-proposal chain matters.
     // Metadata is still fetched only for included proposals: a page is up to
     // 100 list items, mostly expired ones, and speculative metadata calls for
-    // them would spend the Blockfrost budget for nothing. Promise.all keeps
+    // them would spend the Koios budget for nothing. Promise.all keeps
     // the list's order.
     const [currentEpoch, built] = await Promise.all([
       currentEpochPromise,

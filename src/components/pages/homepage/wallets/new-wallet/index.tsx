@@ -1,9 +1,9 @@
 import { useEffect, useState, useMemo } from "react";
 import { useRouter } from "next/router";
-import { resolvePaymentKeyHash, resolveStakeKeyHash } from "@meshsdk/core";
+import { resolvePaymentKeyHash } from "@meshsdk/core";
 
 import type { MultisigKey } from "@/utils/multisigSDK";
-import { MultisigWallet } from "@/utils/multisigSDK";
+import { MultisigWallet, stakeKeyHash } from "@/utils/multisigSDK";
 import { api } from "@/utils/api";
 import { useUserStore } from "@/lib/zustand/user";
 import { useSiteStore } from "@/lib/zustand/site";
@@ -70,9 +70,8 @@ export default function PageNewWallet() {
       signersStakeKeys.forEach((stakeKey, i) => {
         if (stakeKey) {
           try {
-            const stakeKeyHash = resolveStakeKeyHash(stakeKey);
             keys.push({
-              keyHash: stakeKeyHash,
+              keyHash: stakeKeyHash(stakeKey),
               role: 2,
               name: signersDescriptions[i] ?? "",
             });
@@ -252,7 +251,7 @@ export default function PageNewWallet() {
       signersDRepKeys: signersDRepKeys,
       numRequiredSigners: numRequiredSigners,
       scriptCbor: scriptCborToUse,
-      rawImportBodies: inviteExtras.rawImportBodies ?? null,
+      rawImportBodies: inviteExtras.rawImportBodies ?? (importedPaymentCbor ? { paymentScriptMode: "stored" } : null),
       stakeCredentialHash: stakeKey.length > 0 ? stakeKey : undefined,
       type: nativeScriptType,
       ownerAddress: userAddress ?? undefined,

@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { type Wallet } from "@/types/wallet";
 import { MoreVertical, Archive, User } from "lucide-react";
 import { api } from "@/utils/api";
@@ -243,17 +243,6 @@ function EditInfo({
 function MultisigScriptSection({ mWallet }: { mWallet: MultisigWallet }) {
   const [isOpen, setIsOpen] = useState(false);
   const { appWallet } = useAppWallet();
-  const walletsUtxos = useWalletsStore((state) => state.walletsUtxos);
-  const [balance, setBalance] = useState<number>(0);
-
-  useEffect(() => {
-    if (!appWallet) return;
-    const utxos = walletsUtxos[appWallet.id];
-    if (!utxos) return;
-    const balance = getBalanceFromUtxos(utxos);
-    if (!balance) return;
-    setBalance(balance);
-  }, [appWallet, walletsUtxos]);
 
   const dSAddr = deserializeAddress(mWallet.getScript().address);
 
@@ -363,17 +352,8 @@ function MultisigScriptSection({ mWallet }: { mWallet: MultisigWallet }) {
 
 function ShowInfo({ appWallet }: { appWallet: Wallet }) {
   const { multisigWallet } = useMultisigWallet();
-  const walletsUtxos = useWalletsStore((state) => state.walletsUtxos);
-  const [balance, setBalance] = useState<number>(0);
-
-  useEffect(() => {
-    if (!appWallet) return;
-    const utxos = walletsUtxos[appWallet.id];
-    if (!utxos) return;
-    const balance = getBalanceFromUtxos(utxos);
-    if (!balance) return;
-    setBalance(balance);
-  }, [appWallet, walletsUtxos]);
+  const utxos = useWalletsStore((state) => state.walletsUtxos[appWallet.id]);
+  const balance = getBalanceFromUtxos(utxos ?? []) ?? 0;
 
   // Check if this is a legacy wallet using the centralized detection
   const walletType = getWalletType(appWallet);

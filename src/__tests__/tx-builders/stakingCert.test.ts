@@ -14,7 +14,8 @@ type CertCall =
   | { type: "deregister"; address: string }
   | { type: "delegate"; address: string; poolHex: string }
   | { type: "voteDelegation"; address: string; dRep: unknown }
-  | { type: "withdrawal"; address: string; amount: string };
+  | { type: "withdrawal"; address: string; amount: string }
+  | { type: "withdrawalScript"; scriptCbor: string };
 
 function createCertBuilderMock() {
   const calls: CertCall[] = [];
@@ -39,6 +40,10 @@ function createCertBuilderMock() {
     certificateScript: (_scriptCbor: string) => builder,
     withdrawal: (address: string, amount: string) => {
       calls.push({ type: "withdrawal", address, amount });
+      return builder;
+    },
+    withdrawalScript: (scriptCbor: string) => {
+      calls.push({ type: "withdrawalScript", scriptCbor });
       return builder;
     },
   };
@@ -140,7 +145,7 @@ describe("buildStakingCertificateActions", () => {
 });
 
 describe("buildStakingActionConfigs", () => {
-  it("withdrawal action calls withdrawal with reward address and rewards amount", () => {
+  it("attaches the stake script immediately after the withdrawal", () => {
     const { builder, calls } = createCertBuilderMock();
     const rewards = "5000000";
     const configs = buildStakingActionConfigs({
@@ -153,8 +158,20 @@ describe("buildStakingActionConfigs", () => {
 
     configs.withdrawal.execute();
 
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ type: "withdrawal", address: REWARD_ADDRESS, amount: rewards });
+    expect(calls).toEqual([
+      { type: "withdrawal", address: REWARD_ADDRESS, amount: rewards },
+      { type: "withdrawalScript", scriptCbor: STAKING_SCRIPT_CBOR },
+    ]);
+  });
+
+  it.each(["0", "-1", "NA", ""])("rejects unavailable rewards (%s)", (rewards) => {
+    const { builder, calls } = createCertBuilderMock();
+    const actions = buildStakingActionConfigs({
+      txBuilder: builder as never, rewardAddress: REWARD_ADDRESS,
+      stakingScript: STAKING_SCRIPT_CBOR, poolHex: "", rewards,
+    });
+    expect(actions.withdrawal.execute).toThrow(/No rewards/);
+    expect(calls).toEqual([]);
   });
 
   it("registerAndDelegate action calls both register and delegate in order", () => {

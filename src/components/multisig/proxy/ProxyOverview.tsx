@@ -443,7 +443,7 @@ const ProxyCard = memo(function ProxyCard({
                   {/* DRep Status */}
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
-                      {drepInfo?.active ? (
+                      {(drepInfo?.is_active ?? drepInfo?.active) ? (
                         <UserCheck className="h-3 w-3 text-green-500" />
                       ) : (
                         <UserX className="h-3 w-3 text-red-500" />
@@ -451,8 +451,8 @@ const ProxyCard = memo(function ProxyCard({
                       <span className="text-xs font-medium">Status</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Badge variant={drepInfo?.active ? "default" : "secondary"}>
-                        {drepInfo?.active ? "Active" : "Inactive"}
+                      <Badge variant={(drepInfo?.is_active ?? drepInfo?.active) ? "default" : "secondary"}>
+                        {(drepInfo?.is_active ?? drepInfo?.active) ? "Active" : "Inactive"}
                       </Badge>
                       {drepInfo?.amount && (
                         <span className="text-xs text-muted-foreground">

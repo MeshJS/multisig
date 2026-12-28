@@ -1,19 +1,18 @@
 import type {
-  BlockfrostDrepInfo,
-  BlockfrostDrepMetadata,
+  DrepInfo,
+  DrepMetadata,
 } from "@/types/governance";
-import { isBlockfrostNotFound } from "@/utils/blockfrost-not-found";
+import { isKoiosNotFound } from "@/lib/koios/contracts";
 
-/** Anything with Blockfrost's raw `get(path)`: the light reader or Mesh's provider. */
 type DrepReader = {
   get: (path: string) => Promise<unknown>;
 };
 
 export type DrepProfile = {
-  /** Null when Blockfrost has no record of this DRep (404). */
-  details: BlockfrostDrepInfo | null;
+  /** Null when the provider has no record of this DRep (404). */
+  details: DrepInfo | null;
   /** Null when the DRep published no metadata, or it could not be read. */
-  metadata: BlockfrostDrepMetadata | null;
+  metadata: DrepMetadata | null;
 };
 
 /**
@@ -23,11 +22,8 @@ export type DrepProfile = {
  * turn doubled the time to first paint of the detail page and, on the list
  * page, held every row's name and avatar back by a second round-trip.
  *
- * Missing metadata is normal — many DReps never publish any — and Blockfrost
- * answers it with a 404, so that case is silent. Any other metadata failure
- * still leaves the record usable and is only warned about. A failure reading
- * the record itself is rethrown (except 404, which is "no such DRep"), because
- * without it the caller has nothing to show.
+ * Metadata is optional. A missing DRep yields a null profile, while any
+ * other failure reading the on-chain record must reach the caller.
  */
 const DREP_ID = /^[A-Za-z0-9_]{1,128}$/;
 
@@ -45,12 +41,12 @@ export async function fetchDrepProfile(
     reader.get(`/governance/dreps/${id}/metadata/`),
   ]);
 
-  if (details.status === "rejected" && !isBlockfrostNotFound(details.reason)) {
+  if (details.status === "rejected" && !isKoiosNotFound(details.reason)) {
     throw details.reason;
   }
   if (
     metadata.status === "rejected" &&
-    !isBlockfrostNotFound(metadata.reason)
+    !isKoiosNotFound(metadata.reason)
   ) {
     console.warn("Could not read metadata for DRep %s:", drepId, metadata.reason);
   }
@@ -58,15 +54,11 @@ export async function fetchDrepProfile(
   return {
     details:
       details.status === "fulfilled"
-        ? ((details.value as BlockfrostDrepInfo | null) ?? null)
+        ? ((details.value as DrepInfo | null) ?? null)
         : null,
     metadata:
       metadata.status === "fulfilled"
-        ? ((metadata.value as BlockfrostDrepMetadata | null) ?? null)
+        ? ((metadata.value as DrepMetadata | null) ?? null)
         : null,
   };
 }
-
-// Lives in a shared util so the registration probes use the same check;
-// re-exported for existing importers of this module.
-export { isBlockfrostNotFound };

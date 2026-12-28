@@ -1,10 +1,7 @@
 /**
  * Map over `items` with at most `limit` calls in flight, preserving order.
  *
- * For fan-out against rate-limited APIs (Blockfrost allows a burst of 500 and
- * 10/s sustained): one request at a time made a wallet with 400 transactions
- * wait for 400 round trips in series, while firing all of them at once would
- * burn the burst allowance on a single page load.
+ * Limits simultaneous lookups during a wallet refresh.
  *
  * Rejects with the first error, like Promise.all; callers that want partial
  * results catch per item inside `fn`.

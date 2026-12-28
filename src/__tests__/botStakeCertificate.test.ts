@@ -1,3 +1,4 @@
+import { KoiosError } from "@/lib/koios/contracts";
 import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createMockResponse, makeBearerAuth } from "./apiTestUtils";
@@ -21,13 +22,6 @@ const EXISTING_DREP = "drep1existing";
 
 type Call = { method: string; args: unknown[] };
 
-/** How Mesh's BlockfrostProvider.get rejects: the response as a JSON string, not an Error. */
-const meshRejection = (status: number) =>
-  JSON.stringify({
-    data: { status_code: status, error: "upstream", message: "upstream detail" },
-    headers: { "x-internal": "provider-header" },
-    status,
-  });
 
 const providerGetMock = jest.fn<(url: string) => Promise<unknown>>();
 const createPendingMock: jest.Mock = jest.fn();
@@ -175,6 +169,11 @@ describe("botStakeCertificate delegation and the existing DRep", () => {
     await handler(stakeRequest({ action: "delegate", poolId: POOL_ID }), res);
 
     expect(res.status).toHaveBeenCalledWith(201);
+    expect(createPendingMock.mock.calls[0]?.[1]).toMatchObject({
+      proposerAddress: SIGNER,
+      initialSignedAddresses: [],
+      notificationCreatorAddress: null,
+    });
     expect(providerGetMock).toHaveBeenCalledWith(`/accounts/${REWARD_ADDRESS}`);
     expect(certificates()).toEqual([
       { method: "delegateStakeCertificate", args: [REWARD_ADDRESS, POOL_ID] },
@@ -198,7 +197,7 @@ describe("botStakeCertificate delegation and the existing DRep", () => {
   });
 
   it("treats a never-seen account (404) as having no vote delegation", async () => {
-    providerGetMock.mockRejectedValue(meshRejection(404));
+    providerGetMock.mockRejectedValue(new KoiosError(404));
     const res = createMockResponse();
 
     await handler(stakeRequest({ action: "delegate", poolId: POOL_ID }), res);
@@ -227,7 +226,7 @@ describe("botStakeCertificate delegation and the existing DRep", () => {
   });
 
   it("answers 502 and builds nothing when the current delegation cannot be read", async () => {
-    providerGetMock.mockRejectedValue(meshRejection(500));
+    providerGetMock.mockRejectedValue(new KoiosError(500));
     const errorSpy = jest.spyOn(console, "error").mockImplementation(() => undefined);
     const res = createMockResponse();
 
@@ -317,19 +316,15 @@ describe("fetchVoteDelegation", () => {
     await expect(fetchVoteDelegation(p, REWARD_ADDRESS)).resolves.toBeNull();
   });
 
-  it("reads a 404 as no delegation, in Mesh's string shape and as an object", async () => {
+  it("reads a confirmed missing account as no delegation", async () => {
     const fetchVoteDelegation = await load();
-    for (const rejection of [meshRejection(404), { status: 404 }]) {
-      await expect(
-        // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-        fetchVoteDelegation(provider(async () => { throw rejection; }), REWARD_ADDRESS),
-      ).resolves.toBeNull();
-    }
+    const missing = provider(async () => { throw new KoiosError(404); });
+    await expect(fetchVoteDelegation(missing, REWARD_ADDRESS)).resolves.toBeNull();
   });
 
   it("rethrows every other failure, including a 404 mentioned only in free text", async () => {
     const fetchVoteDelegation = await load();
-    for (const rejection of [meshRejection(429), meshRejection(500), "socket hang up 404ms", new Error("boom")]) {
+    for (const rejection of [new KoiosError(429), new KoiosError(500), "socket hang up 404ms", new Error("boom")]) {
       await expect(
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
         fetchVoteDelegation(provider(async () => { throw rejection; }), REWARD_ADDRESS),

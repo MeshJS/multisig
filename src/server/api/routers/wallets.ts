@@ -11,7 +11,10 @@ import { activeAddress, assertSessionAddress } from "../activeUser";
 
 import { Prisma } from "@prisma/client";
 import { audit } from "@/lib/observability/audit";
-import { paymentKeyHash, stakeKeyHash } from "@/utils/multisigSDK";
+import { buildNativeScript, paymentKeyHash, stakeKeyHash } from "@/utils/multisigSDK";
+import { serializeNativeScript } from "@meshsdk/core";
+import { normalizeStakeAddress } from "@/utils/addressCompatibility";
+import { portableMetadata, transferMetadata } from "@/utils/walletAddressMode";
 import { recoverRoleKeySets } from "@/utils/cip146Discovery";
 
 import {
@@ -199,7 +202,7 @@ function walletDataFromPayload(
   // Carry through any pre-existing rawImportBodies (e.g. Summon multisig
   // metadata) so the imported wallet keeps resolving via the existing
   // buildWallet 'summon' branch, then layer our provenance on top.
-  const existing = (payload.rawImportBodies ?? {}) as Record<string, unknown>;
+  const existing = portableMetadata(payload);
   const merged: Record<string, unknown> = {
     ...existing,
     provenance,
@@ -209,7 +212,7 @@ function walletDataFromPayload(
     name: payload.name,
     description: payload.description,
     signersAddresses: payload.signersAddresses,
-    signersStakeKeys: payload.signersStakeKeys,
+    signersStakeKeys: payload.signersStakeKeys.map(normalizeStakeAddress),
     signersDRepKeys: payload.signersDRepKeys,
     signersDescriptions: payload.signersDescriptions,
     numRequiredSigners: payload.numRequiredSigners as unknown as number,
@@ -330,18 +333,25 @@ export const walletRouter = createTRPCRouter({
             : input.numRequiredSigners;
 
         const signersStakeKeys = (input.signersStakeKeys || []).map((key) =>
-          key === null || key === undefined ? "" : key,
+          normalizeStakeAddress(key ?? ""),
         );
         const signersDRepKeys = (input.signersDRepKeys || []).map((key) =>
           key === null || key === undefined ? "" : key,
         );
 
-        let rawImportBodiesValue: Prisma.InputJsonValue | undefined = undefined;
-        if (input.rawImportBodies) {
-          rawImportBodiesValue = JSON.parse(
-            JSON.stringify(input.rawImportBodies),
-          ) as Prisma.InputJsonValue;
-        }
+        const metadata = portableMetadata({ rawImportBodies: input.rawImportBodies, signersStakeKeys });
+        const imported = metadata?.multisig || metadata?.provenance ||
+          metadata?.source === "wallet-transfer" || metadata?.paymentScriptMode === "stored";
+        // Preserve signer slots (and their aligned labels and stake keys). Only
+        // the payment script for a newly created wallet is sorted.
+        const scriptCbor = imported ? input.scriptCbor : serializeNativeScript(
+          buildNativeScript(input.signersAddresses.map(address => ({
+            keyHash: paymentKeyHash(address), role: 0, name: "",
+          })), input.numRequiredSigners, input.type),
+        ).scriptCbor;
+        if (!scriptCbor) throw new TRPCError({ code: "BAD_REQUEST", message: "Cannot construct the payment script." });
+        const rawImportBodiesValue = JSON.parse(JSON.stringify(imported ? metadata :
+          { ...metadata, paymentScriptMode: "sorted" })) as Prisma.InputJsonValue;
 
         const data: Prisma.WalletCreateInput = {
           name: input.name,
@@ -351,7 +361,7 @@ export const walletRouter = createTRPCRouter({
           signersStakeKeys: signersStakeKeys,
           signersDRepKeys: signersDRepKeys,
           numRequiredSigners: numRequired as any,
-          scriptCbor: input.scriptCbor,
+          scriptCbor,
           stakeCredentialHash: input.stakeCredentialHash,
           type: input.type,
           rawImportBodies: rawImportBodiesValue,
@@ -450,6 +460,20 @@ export const walletRouter = createTRPCRouter({
       });
     }),
 
+  approveStakingUpgrade: protectedProcedure
+    .input(z.object({
+      walletId: z.string().min(1),
+      activeAddress,
+      source: z.string().min(1).max(120),
+      destination: z.string().min(1).max(120),
+      approve: z.boolean(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      assertSessionAddress(ctx, input.activeAddress);
+      const { approveStakingUpgrade } = await import("@/lib/server/stakingUpgrade");
+      return approveStakingUpgrade(ctx, input);
+    }),
+
   updateWalletSignersDescriptions: protectedProcedure
     .input(
       z.object({
@@ -462,15 +486,18 @@ export const walletRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const sessionAddress = requireSessionAddress(ctx);
       await assertWalletAccess(ctx, input.walletId, sessionAddress);
-      return ctx.db.wallet.update({
-        where: {
-          id: input.walletId,
-        },
-        data: {
-          signersDescriptions: input.signersDescriptions,
-          signersStakeKeys: input.signersStakeKeys,
-          signersDRepKeys: input.signersDRepKeys,
-        },
+      const { signerEdit } = await import("@/lib/server/stakingUpgrade");
+      return ctx.db.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Wallet" WHERE id = ${input.walletId} FOR UPDATE`;
+        const current = await tx.wallet.findUniqueOrThrow({ where: { id: input.walletId } });
+        return tx.wallet.update({
+          where: { id: input.walletId },
+          data: {
+            signersDescriptions: input.signersDescriptions,
+            ...signerEdit(current, input.signersStakeKeys, [sessionAddress, ...ctx.sessionWallets]),
+            signersDRepKeys: input.signersDRepKeys,
+          },
+        });
       });
     }),
 
@@ -522,11 +549,12 @@ export const walletRouter = createTRPCRouter({
     .query(async ({ ctx, input }) => {
       const sessionAddress = requireSessionAddress(ctx);
       await assertNewWalletAccess(ctx, input.walletId, sessionAddress);
-      return ctx.db.newWallet.findUnique({
+      const wallet = await ctx.db.newWallet.findUnique({
         where: {
           id: input.walletId,
         },
       });
+      return wallet && { ...wallet, signersStakeKeys: wallet.signersStakeKeys.map(normalizeStakeAddress) };
     }),
 
   createNewWallet: protectedProcedure
@@ -571,7 +599,7 @@ export const walletRouter = createTRPCRouter({
           description: input.description,
           signersAddresses: input.signersAddresses,
           signersDescriptions: input.signersDescriptions,
-          signersStakeKeys: input.signersStakeKeys,
+          signersStakeKeys: input.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: input.signersDRepKeys,
           numRequiredSigners: numRequired as any,
           ownerAddress: input.ownerAddress,
@@ -636,7 +664,7 @@ export const walletRouter = createTRPCRouter({
           description: input.description,
           signersAddresses: input.signersAddresses,
           signersDescriptions: input.signersDescriptions,
-          signersStakeKeys: input.signersStakeKeys,
+          signersStakeKeys: input.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: input.signersDRepKeys,
           numRequiredSigners: numRequired as any,
           stakeCredentialHash: input.stakeCredentialHash,
@@ -666,7 +694,7 @@ export const walletRouter = createTRPCRouter({
         data: {
           signersAddresses: input.signersAddresses,
           signersDescriptions: input.signersDescriptions,
-          signersStakeKeys: input.signersStakeKeys,
+          signersStakeKeys: input.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: input.signersDRepKeys,
         },
       });
@@ -956,7 +984,7 @@ export const walletRouter = createTRPCRouter({
           if (
             participants.includes(stakeKeyHash(user.stakeAddress).toLowerCase())
           ) {
-            stakeContribution = user.stakeAddress;
+            stakeContribution = normalizeStakeAddress(user.stakeAddress);
           }
         } catch {
           // Malformed stored stake address — contribute nothing.
@@ -1284,7 +1312,7 @@ export const walletRouter = createTRPCRouter({
         scriptCbor: wallet.scriptCbor,
         stakeCredentialHash: wallet.stakeCredentialHash ?? null,
         type: wallet.type,
-        rawImportBodies: wallet.rawImportBodies ?? null,
+        rawImportBodies: portableMetadata(wallet),
       };
       const { hashPayload } =
         await import("@/pages/api/v1/exportWallet/redeem");
@@ -1414,7 +1442,7 @@ export const walletRouter = createTRPCRouter({
           name: input.name,
           description: input.description,
           signersAddresses: input.signersAddresses,
-          signersStakeKeys: input.signersStakeKeys,
+          signersStakeKeys: input.signersStakeKeys.map(normalizeStakeAddress),
           signersDRepKeys: input.signersDRepKeys,
           signersDescriptions: input.signersDescriptions,
           numRequiredSigners:
@@ -1426,6 +1454,8 @@ export const walletRouter = createTRPCRouter({
           type: input.scriptType,
           rawImportBodies: {
             provenance,
+            paymentScriptMode: "stored",
+            paymentOnly: true,
             lockedSigners: false,
           } as Prisma.InputJsonValue,
           ownerAddress: sessionAddress,
@@ -1492,6 +1522,7 @@ export const walletRouter = createTRPCRouter({
           type,
           signersAddresses: wallet.signersAddresses ?? [],
           signersStakeKeys: wallet.signersStakeKeys ?? [],
+          ...transferMetadata(wallet),
           signersDRepKeys: wallet.signersDRepKeys ?? [],
           signersDescriptions: wallet.signersDescriptions ?? [],
           numRequiredSigners: wallet.numRequiredSigners ?? null,

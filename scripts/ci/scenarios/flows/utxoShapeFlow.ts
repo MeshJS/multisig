@@ -1,3 +1,5 @@
+import { getTxBuilder } from "../../../../src/utils/get-tx-builder";
+import { getKoiosReader } from "../../../../src/lib/server/koios/reader";
 import { createPrismaClient } from "../../framework/prismaClient";
 import type { CIBootstrapContext, CIWalletType } from "../../framework/types";
 import { authenticateBot } from "../../framework/botAuth";
@@ -68,16 +70,11 @@ async function fetchKeyAddressUtxos(args: {
   ctx: CIBootstrapContext;
   address: string;
 }): Promise<ScriptUtxo[]> {
-  const apiKey = process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("CI_BLOCKFROST_PREPROD_API_KEY is required to fetch proxy lifecycle key-address collateral");
-  }
   if (args.ctx.networkId !== 0) {
     throw new Error(`Proxy lifecycle key collateral lookup is preprod-only. Expected networkId=0, received networkId=${args.ctx.networkId}`);
   }
 
-  const { BlockfrostProvider } = await import("@meshsdk/core");
-  const provider = new BlockfrostProvider(apiKey);
+  const provider = getKoiosReader(args.ctx.networkId);
   const utxos = await provider.fetchAddressUTxOs(args.address);
   return utxos.map((utxo) => ({
     input: utxo.input,
@@ -110,10 +107,6 @@ async function pollUntilUtxosConsumed(args: {
 }
 
 function requireProxyShapeEnvironment(ctx: CIBootstrapContext, walletAddress: string, collateralAddress: string): void {
-  const apiKey = process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("CI_BLOCKFROST_PREPROD_API_KEY is required for proxy lifecycle UTxO shaping");
-  }
   if (ctx.networkId !== 0) {
     throw new Error(`Proxy lifecycle UTxO shaping is preprod-only. Expected networkId=0, received networkId=${ctx.networkId}`);
   }
@@ -137,19 +130,8 @@ async function buildSelfSplitTransaction(args: {
   collateralAddress: string;
   utxos: ScriptUtxo[];
 }): Promise<string> {
-  const apiKey = process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("CI_BLOCKFROST_PREPROD_API_KEY is required for proxy lifecycle UTxO shaping");
-  }
   const scriptCbor = await loadScriptCbor(args.walletId);
-  const { MeshTxBuilder, BlockfrostProvider } = await import("@meshsdk/core");
-  const provider = new BlockfrostProvider(apiKey);
-  const txBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    evaluator: provider,
-    verbose: true,
-  });
-  txBuilder.setNetwork("preprod");
+  const txBuilder = await getTxBuilder(0);
   for (const utxo of args.utxos) {
     txBuilder
       .txIn(

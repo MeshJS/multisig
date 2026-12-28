@@ -1,5 +1,6 @@
 // Read-only chain verification and public evidence export. Never signs or submits.
-// node scripts/plutus-acceptance-evidence.mjs <persistent-state-dir> <report.json>
+// node --experimental-wasm-modules scripts/plutus-acceptance-evidence.mjs <persistent-state-dir> <report.json>
+import { createJiti } from "jiti";
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -7,25 +8,16 @@ import { resolveTxHash } from "@meshsdk/core-cst";
 
 const [directory, output] = process.argv.slice(2);
 assert.ok(directory && output, "Supply the state directory and report path.");
-const key = process.env.CI_BLOCKFROST_PREPROD_API_KEY;
-assert.ok(key?.startsWith("preprod"), "A preprod Blockfrost key is required.");
+const load = createJiti(import.meta.url);
+const { confirmedPreprodTransaction } = await load.import("../src/lib/server/koios/history.ts");
+const { getKoiosReader } = await load.import("../src/lib/server/koios/reader.ts");
+const reader = getKoiosReader(0);
 const manifest = JSON.parse(
   fs.readFileSync(
     new URL("../e2e/fixtures/plutus-acceptance.json", import.meta.url),
     "utf8",
   ),
 );
-async function chain(endpoint) {
-  const response = await fetch(
-    `https://cardano-preprod.blockfrost.io/api/v0/${endpoint}`,
-    { headers: { project_id: key } },
-  );
-  assert.ok(
-    response.ok,
-    `Chain verification failed (${response.status}) for ${endpoint}`,
-  );
-  return response.json();
-}
 const cases = [];
 for (const scenario of manifest.cases) {
   const state = JSON.parse(
@@ -40,12 +32,12 @@ for (const scenario of manifest.cases) {
   assert.equal(state.scriptCbor, script.code);
   assert.equal(state.datumSource, scenario.datumSource);
   assert.equal(resolveTxHash(state.replacement.txCbor), state.spendingHash);
-  const [funding, spending, confirmation] = await Promise.all([
-    chain(`txs/${state.fundingHash}/utxos`),
-    chain(`txs/${state.spendingHash}/utxos`),
-    chain(`txs/${state.spendingHash}`),
+  const [funding, spending] = await Promise.all([
+    confirmedPreprodTransaction(state.fundingHash),
+    confirmedPreprodTransaction(state.spendingHash),
   ]);
-  assert.equal(confirmation.valid_contract, true);
+  assert.ok(funding && spending, "Missing confirmed funding or spending transaction");
+  assert.equal(spending.valid_contract, true);
   const funded = funding.outputs.find(
     (o) => o.output_index === state.scriptOutputIndex,
   );
@@ -59,8 +51,16 @@ for (const scenario of manifest.cases) {
     funded.inline_datum,
     scenario.datumSource === "inline" ? state.datumCbor : null,
   );
-  assert.equal(funded.consumed_by_tx, state.spendingHash);
-  assert.equal(collateral.consumed_by_tx, null);
+  // Only ordinary inputs of the confirmed valid spend prove who consumed
+  // the script output. Check collateral independently against live UTxOs.
+  const live = await reader.fetchAddressUTxOs(collateral.address);
+  assert.ok(
+    live.some(({ input }) =>
+      input.txHash === state.fundingHash &&
+      input.outputIndex === state.collateralOutputIndex
+    ),
+    "Original collateral is no longer unspent",
+  );
   assert.deepEqual(collateral.amount, [
     { unit: "lovelace", quantity: "2000000" },
   ]);
@@ -68,13 +68,12 @@ for (const scenario of manifest.cases) {
     spending.inputs.some(
       (i) =>
         i.tx_hash === state.fundingHash &&
-        i.output_index === state.scriptOutputIndex &&
-        !i.collateral,
+        i.output_index === state.scriptOutputIndex,
     ),
   );
   assert.ok(
     spending.inputs.some(
-      (i) => i.address === state.walletAddress && !i.collateral,
+      (i) => i.address === state.walletAddress,
     ),
   );
   assert.ok(
@@ -119,9 +118,9 @@ for (const scenario of manifest.cases) {
     verifiedWitnesses: state.verifiedWitnesses,
     confirmation: {
       hash: state.spendingHash,
-      block: confirmation.block,
-      validContract: confirmation.valid_contract,
-      fee: confirmation.fees,
+      block: spending.block,
+      validContract: spending.valid_contract,
+      fee: spending.fees,
     },
     recoveredOutputs: spending.outputs,
     collateralUnspent: true,

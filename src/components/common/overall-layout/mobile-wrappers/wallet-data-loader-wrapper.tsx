@@ -2,36 +2,40 @@ import { RefreshCw } from "lucide-react";
 import useAppWallet from "@/hooks/useAppWallet";
 import useMultisigWallet from "@/hooks/useMultisigWallet";
 import { useEffect, useState } from "react";
-import { getProvider } from "@/utils/get-provider";
+import { getProvider, walletAmounts } from "@/utils/get-provider";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import { api } from "@/utils/api";
-import { type OnChainTransaction, type TxInfo } from "@/types/transaction";
+import { type OnChainTransaction } from "@/types/transaction";
 import { useSiteStore } from "@/lib/zustand/site";
 import { type Asset } from "@meshsdk/core";
 import { getDRepIds } from "@meshsdk/core-cst";
-import { type BlockfrostDrepInfo } from "@/types/governance";
+import { type DrepInfo } from "@/types/governance";
 import { Button } from "@/components/ui/button";
 import { useProxyActions } from "@/lib/zustand/proxy";
 // WalletAuthModal is now handled in layout.tsx to avoid duplicate prompts
 import { useUserStore } from "@/lib/zustand/user";
 import { mapWithConcurrency } from "@/utils/concurrency";
-import { createBlockfrostThrottle } from "@/utils/blockfrost-throttle";
+import { createChainThrottle } from "@/utils/chain-throttle";
 import {
   type RefreshContext,
   walletRefreshCoordinator,
 } from "@/lib/wallet-refresh";
 
-type BlockfrostThrottle = ReturnType<typeof createBlockfrostThrottle>;
+type ChainThrottle = ReturnType<typeof createChainThrottle>;
+type WalletAssetInfo = {
+  metadata?: {
+    name?: string;
+    decimals?: number;
+    logo?: string;
+    ticker?: string;
+  } | null;
+  onchain_metadata?: { name?: string; image?: string } | null;
+  policyId?: string;
+  policy_id?: string;
+};
 
-/** Blockfrost's page size for list endpoints. */
-const BLOCKFROST_PAGE_SIZE = 100;
-/**
- * Lookups in flight per wallet refresh. The throttle caps throughput
- * separately, at 5 requests/s: about what the old serial loop made, and half
- * of Blockfrost's sustained limit. Concurrency only has to keep the throttle
- * busy across slow round trips.
- */
-const BLOCKFROST_CONCURRENCY = 4;
+const HISTORY_PAGE_SIZE = 100;
+const ASSET_CONCURRENCY = 4;
 
 interface WalletDataLoaderWrapperProps {
   mode: "button" | "menu-item";
@@ -75,69 +79,23 @@ export default function WalletDataLoaderWrapper({
   // Session check is now handled in layout.tsx to avoid duplicate modals
   // Removed walletSessionQuery from here to prevent duplicate authorization prompts
 
-  async function fetchUtxos() {
-    if (appWallet) {
-      setWalletsUtxos(appWallet?.id, []);
-      const blockchainProvider = getProvider(network);
-      const utxos = await blockchainProvider.fetchAddressUTxOs(
-        appWallet.address,
-      );
-      setWalletsUtxos(appWallet?.id, utxos);
-    }
-  }
-
-  async function getTransactionsOnChain(
-    throttle: BlockfrostThrottle,
-    refresh: RefreshContext,
-  ) {
+  async function getTransactionsOnChain(refresh: RefreshContext) {
     try {
       if (appWallet) {
         const maxPage = 4;
         const _transactions: OnChainTransaction[] = [];
         const blockchainProvider = getProvider(network);
 
-        // List pages first (newest first); stop at the first short page.
-        const listed: TxInfo[] = [];
-        for (let i = 1; i <= maxPage; i++) {
+        // Koios returns the transaction summaries and their batched details together.
+        for (let page = 1; page <= maxPage; page++) {
           if (refresh.isStale()) return;
-          const transactions: TxInfo[] = await blockchainProvider.get(
-            `/addresses/${appWallet.address}/transactions?page=${i}&order=desc`,
-          );
-          listed.push(...transactions);
-          if (transactions.length < BLOCKFROST_PAGE_SIZE) break;
+          const rows = await blockchainProvider.fetchHistory(appWallet.address, page);
+          if (refresh.isStale()) return;
+          for (const { tx, utxos } of rows) {
+            _transactions.push({ hash: tx.tx_hash, tx, inputs: utxos.inputs, outputs: utxos.outputs });
+          }
+          if (rows.length < HISTORY_PAGE_SIZE) break;
         }
-
-        // Then the per-transaction UTxO lookups, several at a time rather than
-        // one round trip after another (up to 400 of them for a busy wallet).
-        // Order is preserved, so the list stays newest first.
-        // A lookup that still fails after backoff costs only its own detail:
-        // the transaction stays in the list with no inputs/outputs, instead of
-        // one error emptying the whole history.
-        const details = await mapWithConcurrency(
-          listed,
-          BLOCKFROST_CONCURRENCY,
-          (tx) =>
-            // The user moved to another wallet: stop spending rate budget on
-            // this one. What was fetched is discarded below.
-            refresh.isStale()
-              ? Promise.resolve(null)
-              : throttle
-                  .get(blockchainProvider, `/txs/${tx.tx_hash}/utxos`)
-                  .catch(() => null),
-        );
-        // A history cut short by a wallet switch would replace the cached one
-        // with transactions missing their inputs and outputs. Keep the cache;
-        // switching back to this wallet loads it again.
-        if (refresh.isStale()) return;
-        listed.forEach((tx, index) => {
-          const txData = details[index];
-          _transactions.push({
-            hash: tx.tx_hash,
-            tx: tx,
-            inputs: txData?.inputs ?? [],
-            outputs: txData?.outputs ?? [],
-          });
-        });
 
         if (_transactions.length > 0) {
           setWalletTransactions(appWallet?.id, _transactions);
@@ -155,36 +113,33 @@ export default function WalletDataLoaderWrapper({
   }
 
   async function getWalletAssets(
-    throttle: BlockfrostThrottle,
+    throttle: ChainThrottle,
     refresh: RefreshContext,
   ) {
     try {
       const blockchainProvider = getProvider(network);
-      const assets = await blockchainProvider.get(
-        `/addresses/${appWallet?.address}/`,
-      );
-      const walletAssets: Asset[] = [];
-      if (assets.amount) {
-        for (const asset of assets.amount) {
-          walletAssets.push({
-            unit: asset.unit,
-            quantity: asset.quantity,
-          });
-        }
+      if (!appWallet) return;
+      setWalletsUtxos(appWallet.id, []);
+      // Use one live snapshot for both coin selection and the amount list.
+      const utxos = await blockchainProvider.fetchAddressUTxOs(appWallet.address);
+      if (refresh.isStale()) return;
+      setWalletsUtxos(appWallet.id, utxos);
+      const walletAssets: Asset[] = walletAmounts(utxos);
+      if (walletAssets.length) {
         // Metadata per native asset, fetched concurrently instead of serially.
-        const tokens = (assets.amount as { unit: string }[]).filter(
+        const tokens = walletAssets.filter(
           (asset) => asset.unit !== "lovelace",
         );
         // A failed metadata lookup falls back to the unit, like a token with
         // no registered metadata, rather than dropping every asset.
         const infos = await mapWithConcurrency(
           tokens,
-          BLOCKFROST_CONCURRENCY,
+          ASSET_CONCURRENCY,
           (asset) =>
             refresh.isStale()
               ? Promise.resolve(null)
               : throttle
-                  .get(blockchainProvider, `/assets/${asset.unit}`)
+                  .get<WalletAssetInfo>(blockchainProvider, `/assets/${asset.unit}`)
                   .catch(() => null),
         );
         // `walletAssets` is not keyed by wallet: written now, it would show
@@ -240,7 +195,7 @@ export default function WalletDataLoaderWrapper({
       }
 
       const blockchainProvider = getProvider(network);
-      const drepInfo: BlockfrostDrepInfo = await blockchainProvider.get(
+      const drepInfo: DrepInfo = await blockchainProvider.get(
         `/governance/dreps/${drepids.cip105}`,
       );
       if (!drepInfo) throw new Error(`No dRep for ID ${drepids.cip105} found.`);
@@ -250,7 +205,7 @@ export default function WalletDataLoaderWrapper({
     } catch (err: any) {
       // DRep not found (404) is expected if DRep hasn't been registered yet
       // This is normal behavior - the DRep ID exists but isn't registered on-chain
-      const is404 = err?.response?.status === 404 || err?.data?.status_code === 404;
+      const is404 = err?.status === 404 || err?.response?.status === 404 || err?.data?.status_code === 404;
       if (!is404) {
         console.error(`Error fetching DRep info:`, err);
       }
@@ -288,16 +243,11 @@ export default function WalletDataLoaderWrapper({
 
   /** Load one wallet's chain data into the store. */
   async function loadWallet(refresh: RefreshContext) {
-    // Independent sources — run them together. Each catches its own errors
-    // (fetchUtxos aside, which allSettled absorbs), so one slow or failing
-    // source no longer holds the others back.
-    // One throttle per refresh, shared by both fan-outs, so together they stay
-    // under Blockfrost's per-client rate and leave room for the calls a
-    // transaction build makes meanwhile.
-    const throttle = createBlockfrostThrottle({ minIntervalMs: 200 });
+    // Load independent sources in parallel.
+    // Preserve the existing per-refresh asset metadata request budget.
+    const throttle = createChainThrottle({ minIntervalMs: 200 });
     await Promise.allSettled([
-      fetchUtxos(),
-      getTransactionsOnChain(throttle, refresh),
+      getTransactionsOnChain(refresh),
       getWalletAssets(throttle, refresh),
       getDRepInfo(refresh),
       fetchProxyData(),
@@ -310,10 +260,12 @@ export default function WalletDataLoaderWrapper({
       // Shared across both mounted controls: a refresh already running for
       // this wallet is joined, not repeated (see src/lib/wallet-refresh.ts).
       // With no wallet open there is no chain data to load, only queries.
-      if (appWallet) {
-        await walletRefreshCoordinator.run(appWallet.id, loadWallet);
+      if (refreshKey) {
+        await walletRefreshCoordinator.run(refreshKey, loadWallet);
       }
       void ctx.transaction.getPendingTransactions.invalidate();
+      if (appWallet?.capabilities?.originalAddress)
+        void ctx.transaction.originalFunds.invalidate({ walletId: appWallet.id });
       void ctx.transaction.getAllTransactions.invalidate();
       // Also refresh proxy data
       void ctx.proxy.getProxiesByUserOrWallet.invalidate();
@@ -328,22 +280,21 @@ export default function WalletDataLoaderWrapper({
     }
   }
 
-  const appWalletId = appWallet?.id;
+  // A staking upgrade changes the receiving address on the same wallet.
+  const refreshKey = appWallet && appWallet.id + ":" + appWallet.address;
   useEffect(() => {
-    if (!appWalletId) return;
+    if (!refreshKey) return;
     // Load on a wallet switch, not on every mount: the mobile menu's copy of
     // this control mounts each time the menu opens. If a refresh is already
     // running, join it so this copy's spinner reflects it.
     if (
-      walletRefreshCoordinator.showWallet(appWalletId) ||
-      walletRefreshCoordinator.isRunning(appWalletId)
+      walletRefreshCoordinator.showWallet(refreshKey) ||
+      walletRefreshCoordinator.isRunning(refreshKey)
     ) {
       void refreshWallet();
     }
-    // Keyed on the id: appWallet is rebuilt whenever its UTxOs change, which
-    // the refresh itself does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [appWalletId]);
+  }, [refreshKey]);
 
   // Session check and authorization modal are now handled in layout.tsx
   // This prevents duplicate authorization prompts

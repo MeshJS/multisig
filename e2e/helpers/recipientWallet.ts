@@ -1,10 +1,6 @@
 import { type Page } from "@playwright/test";
 import { bech32 } from "@scure/base";
-import {
-  DEFAULT_V1_COST_MODEL_LIST,
-  DEFAULT_V2_COST_MODEL_LIST,
-  DEFAULT_V3_COST_MODEL_LIST,
-} from "@meshsdk/core";
+import { mockParameters, mockRead } from "./koiosMocks";
 
 import { buildCip30MockScript } from "./cip30Mock";
 import { buildTwoOfThreeScript } from "./apiHelpers";
@@ -17,23 +13,12 @@ export const encode = (raw: string, prefix = "addr_test") =>
 export const signers = ["11", "22", "33"].map((byte) => encode(hex(byte)));
 export const address = signers[0]!;
 const reward = "e0" + "11".repeat(28);
-// Playwright matches the newest route first. Register these after the app API
-// mock because Blockfrost also includes /api/ in its URLs.
+// Install these after the broad app API mock.
 export async function mockChainReads(page: Page) {
-  await page.route("**/epochs/latest/parameters", (route) =>
-    route.fulfill({
-      json: {
-        cost_models_raw: {
-          PlutusV1: DEFAULT_V1_COST_MODEL_LIST,
-          PlutusV2: DEFAULT_V2_COST_MODEL_LIST,
-          PlutusV3: DEFAULT_V3_COST_MODEL_LIST,
-        },
-      },
-    }),
-  );
-  await page.route("**/addresses/*/utxos*", (route) =>
-    route.fulfill({ json: [] }),
-  );
+  await mockParameters(page);
+  await mockRead(page, "addressUTxOs", () => []);
+  await mockRead(page, "history", () => []);
+  await mockRead(page, "drep", () => ({ error: "Not found" }), 404);
 }
 
 export async function setupWallet(page: Page) {

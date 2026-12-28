@@ -1,19 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
 import { RotateCcw } from "lucide-react";
 
-import type { BlockfrostDrepUpdate, BlockfrostTxInfo } from "@/types/blockfrost";
+import type { DrepUpdate, ChainTxInfo } from "@/types/chain";
 import type { DrepVoteHistoryResponse } from "@/types/governance";
 import type { AddressLabeler, AddressPartyType } from "@/types/token-flow";
 import type { TxInfo } from "@/types/transaction";
 import TokenFlowTimeline from "@/components/common/token-flow/timeline";
 import { Reveal } from "@/components/ui/reveal";
-import { getBlockfrostReader as getProvider } from "@/utils/blockfrost-get";
+import { getProvider } from "@/utils/get-provider";
 import type { TimelineTxRef } from "@/utils/token-flow";
 
 /**
  * Live token-flow timeline demo for the public /features page: the last 20
- * transactions of the team's preprod test multisig, fetched client-direct
- * from Blockfrost, plus its most recent governance activity (votes, DRep
+ * transactions of the team's preprod test multisig, fetched through
+ * the app’s Koios route, plus its most recent governance activity (votes, DRep
  * registration) merged in explicitly — the wallet has 1000+ txs, so
  * governance events never survive a newest-N window on their own. The tx
  * list refreshes at most once a day (localStorage TTL); per-tx detail is
@@ -26,7 +26,7 @@ const DEMO_WALLET_ADDRESS =
  *  script hash as a CIP-129 DRep id — lets the timeline badge its votes. */
 const DEMO_WALLET_DREP_ID =
   "drep1y0lpypv3vgrg6scz4emwl5u9z5aq3m5z4m2x5zn0gguvu6sv8yks9";
-/** Same script hash in the CIP-105 form Blockfrost's drep endpoints use. */
+/** Same script hash in CIP-105 form. */
 const DEMO_WALLET_DREP_ID_CIP105 =
   "drep_script1lcfqtytzq6x5xq4wwmha8pg48gywaq4w634q5m6z8r8x57xqszj";
 const PREPROD = 0;
@@ -66,9 +66,9 @@ async function fetchDemoGovernanceRefs(): Promise<TimelineTxRef[]> {
     // Vote list is a bonus for the demo — skip on failure.
   }
   try {
-    // order=desc: Blockfrost defaults to ascending, which for the CI DRep's
+    // order=desc: the reader defaults to ascending, which for the CI DRep's
     // churn (register + retire every run) would return only ancient updates.
-    const updates: BlockfrostDrepUpdate[] = await provider.get(
+    const updates: DrepUpdate[] = await provider.get(
       `/governance/dreps/${DEMO_WALLET_DREP_ID_CIP105}/updates?order=desc&count=100`,
     );
     const registration = updates.find(
@@ -77,7 +77,7 @@ async function fetchDemoGovernanceRefs(): Promise<TimelineTxRef[]> {
     if (registration) {
       // /updates carries no timestamp; one tx-info call fills it in (the
       // result is inside the day-cached ref list, so this stays rare).
-      const info: BlockfrostTxInfo = await provider.get(
+      const info: ChainTxInfo = await provider.get(
         `/txs/${registration.tx_hash}`,
       );
       refs.push({

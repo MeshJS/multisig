@@ -5,7 +5,7 @@ import { createMockResponse } from "./apiTestUtils";
 const addCorsHeadersMock = jest.fn<(res: NextApiResponse) => void>();
 const corsMock = jest.fn<(req: NextApiRequest, res: NextApiResponse) => Promise<void>>();
 const applyRateLimitMock = jest.fn<(req: NextApiRequest, res: NextApiResponse) => boolean>();
-const providerGetMock: jest.Mock = jest.fn();
+const providerGetMock = jest.fn<() => Promise<unknown>>();
 
 jest.mock("@/lib/cors", () => ({
   __esModule: true,
@@ -21,7 +21,7 @@ jest.mock("@/lib/security/requestGuards", () => ({
 jest.mock("@/utils/get-provider", () => ({
   __esModule: true,
   getProvider: () => ({
-    get: providerGetMock,
+    fetchRegistrations: providerGetMock,
   }),
 }));
 
@@ -44,14 +44,7 @@ beforeEach(() => {
 
 describe("lookupMultisigWallet API", () => {
   it("returns an empty result when metadata label 1854 is not found", async () => {
-    (providerGetMock as any).mockRejectedValue({
-      response: {
-        data: {
-          error: "Not Found",
-          status_code: 404,
-        },
-      },
-    });
+    providerGetMock.mockResolvedValue([]);
     const req = {
       method: "GET",
       headers: {},
@@ -68,7 +61,7 @@ describe("lookupMultisigWallet API", () => {
     expect(res.json).toHaveBeenCalledWith([]);
   });
 
-  it("pages through the label index and filters by participant hash", async () => {
+  it("filters by participant hash", async () => {
     const targetHash =
       "0123456789abcdef0123456789abcdef0123456789abcdef01234567";
     const otherHash =
@@ -88,12 +81,7 @@ describe("lookupMultisigWallet API", () => {
         participants: { [otherHash]: { name: "Bob" } },
       },
     };
-    // Full first page (100 items) forces a second-page fetch; the match
-    // living on page 2 verifies the handler paginates past page 1.
-    const firstPage = Array.from({ length: 100 }, () => nonMatching);
-    (providerGetMock as any)
-      .mockResolvedValueOnce(firstPage)
-      .mockResolvedValueOnce([matching]);
+    providerGetMock.mockResolvedValueOnce([...Array.from({ length: 100 }, () => nonMatching), matching]);
 
     const req = {
       method: "GET",
@@ -104,21 +92,13 @@ describe("lookupMultisigWallet API", () => {
 
     await handler(req, res);
 
-    expect(providerGetMock).toHaveBeenCalledTimes(2);
-    expect(providerGetMock).toHaveBeenNthCalledWith(
-      1,
-      "/metadata/txs/labels/1854?page=1&count=100",
-    );
-    expect(providerGetMock).toHaveBeenNthCalledWith(
-      2,
-      "/metadata/txs/labels/1854?page=2&count=100",
-    );
+    expect(providerGetMock).toHaveBeenCalledTimes(1);
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.json).toHaveBeenCalledWith([matching]);
   });
 
-  it("stops after the first short page", async () => {
-    (providerGetMock as any).mockResolvedValueOnce([]);
+  it("does one discovery read per cold lookup", async () => {
+    providerGetMock.mockResolvedValueOnce([]);
     const req = {
       method: "GET",
       headers: {},
@@ -150,13 +130,7 @@ describe("lookupMultisigWallet API", () => {
       tx_hash: "c".repeat(64),
       json_metadata: { participants: { ["9".repeat(56)]: {} } },
     };
-    // Three pages: two full, one short. Before the shared sweep, three
-    // concurrent lookups cost 3 x 3 = 9 Blockfrost calls.
-    (providerGetMock as any).mockImplementation(async (path: string) => {
-      if (path.includes("page=1&")) return [aliceWallet, ...Array(99).fill(filler)];
-      if (path.includes("page=2&")) return Array(100).fill(filler);
-      return [bobWallet];
-    });
+    providerGetMock.mockResolvedValue([aliceWallet, ...Array.from({ length: 199 }, () => filler), bobWallet]);
 
     const lookup = async (pubKeyHashes: string) => {
       const res = createMockResponse();
@@ -177,27 +151,25 @@ describe("lookupMultisigWallet API", () => {
       lookup(`${alice},${bob}`),
     ]);
 
-    expect(providerGetMock).toHaveBeenCalledTimes(3);
+    expect(providerGetMock).toHaveBeenCalledTimes(1);
     expect(forAlice.json).toHaveBeenCalledWith([aliceWallet]);
     expect(forBob.json).toHaveBeenCalledWith([bobWallet]);
     expect(forBoth.json).toHaveBeenCalledWith([aliceWallet, bobWallet]);
 
     // A later lookup within the TTL costs no upstream calls at all.
     const again = await lookup(bob);
-    expect(providerGetMock).toHaveBeenCalledTimes(3);
+    expect(providerGetMock).toHaveBeenCalledTimes(1);
     expect(again.json).toHaveBeenCalledWith([bobWallet]);
   });
 
-  it("keeps matches from earlier pages when a later page 404s", async () => {
+  it("skips other metadata using the same label", async () => {
     const targetHash =
       "0123456789abcdef0123456789abcdef0123456789abcdef01234567";
     const matching = {
       tx_hash: "a".repeat(64),
       json_metadata: { participants: { [targetHash]: {} } },
     };
-    (providerGetMock as any)
-      .mockResolvedValueOnce([matching, ...Array(99).fill({ json_metadata: {} })])
-      .mockRejectedValueOnce({ response: { data: { status_code: 404 } } });
+    providerGetMock.mockResolvedValueOnce([matching, { json_metadata: {} }]);
 
     const res = createMockResponse();
     await handler(
@@ -213,11 +185,11 @@ describe("lookupMultisigWallet API", () => {
     expect(res.json).toHaveBeenCalledWith([matching]);
   });
 
-  it("returns 500 and does not cache when Blockfrost fails", async () => {
+  it("returns 500 and does not cache when Koios fails", async () => {
     const targetHash =
       "0123456789abcdef0123456789abcdef0123456789abcdef01234567";
-    (providerGetMock as any)
-      .mockRejectedValueOnce(new Error("Blockfrost 500"))
+    providerGetMock
+      .mockRejectedValueOnce(new Error("Koios 500"))
       .mockResolvedValueOnce([]);
     const req = {
       method: "GET",
@@ -238,7 +210,7 @@ describe("lookupMultisigWallet API", () => {
   it("lets HTTP caches keep an answer only for what is left of the server TTL", async () => {
     const targetHash =
       "0123456789abcdef0123456789abcdef0123456789abcdef01234567";
-    (providerGetMock as any).mockResolvedValue([]);
+    providerGetMock.mockResolvedValue([]);
     const req = {
       method: "GET",
       headers: {},

@@ -251,6 +251,9 @@ export default async function handler(
         type: walletRow.type,
       },
       proposerAddress: address,
+      // The server built the body. The proposer still needs to sign it.
+      initialSignedAddresses: [],
+      notificationCreatorAddress: null,
       txCbor: txHex,
       txJson,
       description,

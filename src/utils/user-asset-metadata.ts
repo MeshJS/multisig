@@ -1,37 +1,20 @@
 /**
  * Display metadata (name, decimals) for the connected signer's own tokens.
  *
- * The connect-wallet flow used to look these up one `/assets/{unit}` call at a
- * time, for every token, every time the wallet's asset list changed. That is a
- * serial waterfall (a wallet with 40 tokens waited for 40 round trips before
- * the last name appeared), unpaced, and every re-run spent the site's shared
- * Blockfrost budget again on tokens it had already named. That budget (500
- * burst, 10/s sustained, per browser) is the one the wallet refresh and
- * transaction building also draw on.
- *
- * So here:
- *  - units already in the store are skipped (a token's registered name and
- *    decimals do not change within a session), as are duplicates and lovelace;
- *  - a unit already being looked up — by another connector on the page, or by
- *    a run whose effect has since re-run — is joined, not requested again;
- *  - the rest go through a Blockfrost throttle, a few in flight at a time, so
- *    they overlap round trips without bursting. A run starts at most 4 per
- *    second, so one run alongside the wallet refresh's own 5/s stays under the
- *    10/s limit;
- *  - each result is reported as it arrives, so names fill in progressively;
- *  - a failed lookup is left out rather than recorded, so the token keeps
- *    falling back to its unit and is tried again on the next run.
+ * Skip known units, join in-flight lookups and pace new requests alongside
+ * wallet refreshes. Report each result as it arrives. Failed units stay
+ * eligible for the next refresh.
  */
 
 import { mapWithConcurrency } from "@/utils/concurrency";
-import { createBlockfrostThrottle } from "@/utils/blockfrost-throttle";
+import { createChainThrottle } from "@/utils/chain-throttle";
 
 type Getter = { get: (path: string) => Promise<any> }; // eslint-disable-line @typescript-eslint/no-explicit-any
-type Throttle = ReturnType<typeof createBlockfrostThrottle>;
+type Throttle = ReturnType<typeof createChainThrottle>;
 
 /** In flight at once; the throttle separately caps how fast they start. */
 export const USER_ASSET_METADATA_CONCURRENCY = 4;
-/** One start per 250 ms: 4/s, which plus the wallet refresh's 5/s is < 10/s. */
+/** At most four new metadata lookups per second. */
 export const USER_ASSET_METADATA_INTERVAL_MS = 250;
 
 export interface UserAssetMetadataEntry {
@@ -40,7 +23,7 @@ export interface UserAssetMetadataEntry {
   decimals: number;
 }
 
-/** The fields the store keeps, from a Blockfrost `/assets/{unit}` response. */
+/** The fields the store keeps, from a normalized asset response. */
 export function toUserAssetMetadata(
   unit: string,
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -98,7 +81,7 @@ export async function fetchUserAssetMetadata(
   // lookup, which would leave the session's tokens unnamed for good.
   const throttle =
     options.throttle ??
-    createBlockfrostThrottle({ minIntervalMs: USER_ASSET_METADATA_INTERVAL_MS });
+    createChainThrottle({ minIntervalMs: USER_ASSET_METADATA_INTERVAL_MS });
 
   const lookup = (unit: string) => {
     const key = `${options.network ?? ""}:${unit}`;

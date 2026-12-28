@@ -1,3 +1,4 @@
+import { getKoiosReader } from "../../../src/lib/server/koios/reader";
 import type { UTxO } from "@meshsdk/core";
 import type {
   CIBootstrapContext,
@@ -7,22 +8,6 @@ import type {
 } from "./types";
 
 type BigIntMap = Map<string, bigint>;
-
-function getBlockfrostApiKey(networkId: 0 | 1): string {
-  if (networkId === 0) {
-    const preprod = process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim();
-    if (!preprod) {
-      throw new Error("CI_BLOCKFROST_PREPROD_API_KEY is required for wallet balance summary");
-    }
-    return preprod;
-  }
-
-  const mainnet = process.env.CI_BLOCKFROST_MAINNET_API_KEY?.trim();
-  if (!mainnet) {
-    throw new Error("CI_BLOCKFROST_MAINNET_API_KEY is required for wallet balance summary");
-  }
-  return mainnet;
-}
 
 function addAssetQuantity(map: BigIntMap, unit: string, quantityRaw: string): void {
   const quantity = BigInt(quantityRaw);
@@ -62,9 +47,7 @@ export async function collectWalletBalanceSummary(
   ctx: CIBootstrapContext,
 ): Promise<CIWalletBalanceSummary> {
   try {
-    const apiKey = getBlockfrostApiKey(ctx.networkId);
-    const { BlockfrostProvider } = await import("@meshsdk/core");
-    const provider = new BlockfrostProvider(apiKey);
+    const provider = getKoiosReader(ctx.networkId);
     const capturedAt = new Date().toISOString();
 
     const byWalletType: Partial<Record<CIWalletType, CIWalletBalanceEntry>> = {};

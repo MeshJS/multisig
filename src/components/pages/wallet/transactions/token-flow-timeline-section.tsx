@@ -10,7 +10,7 @@ import { timelineTxsFromOnChain } from "@/utils/token-flow";
 /**
  * Collapsed-by-default "Token Flow Timeline" section: the wallet's on-chain
  * transaction list merged into one chronological flow graph. The timeline
- * (and its Blockfrost fetches) mounts only on first expansion.
+ * (and its Koios fetches) mounts only on first expansion.
  */
 export default function TokenFlowTimelineSection({
   appWallet,

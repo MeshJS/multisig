@@ -5,14 +5,15 @@ import {
   resolveNativeScriptHash,
   resolvePaymentKeyHash,
   resolveScriptHashDRepId,
-  resolveStakeKeyHash,
   serializeNativeScript,
   serializeRewardAddress,
-  type UTxO,
 } from "@meshsdk/core";
 import { getDRepIds } from "@meshsdk/core-cst";
-import { type MultisigKey, MultisigWallet } from "@/utils/multisigSDK";
+import { type MultisigKey, MultisigWallet, stakeKeyHash, buildNativeScript } from "@/utils/multisigSDK";
+import { normalizeStakeAddress } from "@/utils/addressCompatibility";
+import { usesPaymentAddress, copyWalletMetadata, paymentScriptMode } from "./walletAddressMode";
 import {
+  addressFromPaymentCbor,
   decodeNativeScriptFromCbor,
   buildPaymentSigScriptsFromAddresses,
   decodedToNativeScript,
@@ -36,7 +37,7 @@ function resolveWalletNetwork(wallet: DbWalletWithLegacy, network?: number): num
   if (wallet.signersStakeKeys && wallet.signersStakeKeys.length > 0) {
     const stakeAddr = wallet.signersStakeKeys.find((s) => !!s);
     if (stakeAddr) {
-      return addressToNetwork(stakeAddr);
+      return addressToNetwork(normalizeStakeAddress(stakeAddr));
     }
   }
 
@@ -134,8 +135,25 @@ function hasNonEmptyEntries(values?: string[] | null): boolean {
   return !!values?.some((value) => value.trim().length > 0);
 }
 
+/** Older explicit scripts predate the import marker. A single signature or a
+ * nested policy cannot be reconstructed from a flat list of participants. */
+function scriptMode(wallet: DbWalletWithLegacy) {
+  const mode = paymentScriptMode(wallet);
+  if (mode || !wallet.scriptCbor || wallet.rawImportBodies?.multisig) return mode;
+  try {
+    const script = decodeNativeScriptFromCbor(wallet.scriptCbor);
+    if (!("scripts" in script) || script.scripts.some(child => child.type !== "sig"))
+      return "stored";
+  } catch {
+    // Some historical rows only have the signer list.
+  }
+  return undefined;
+}
+
 export function getWalletType(wallet: DbWalletWithLegacy): WalletType {
   if (wallet.rawImportBodies?.multisig) return 'summon';
+
+  if (paymentScriptMode(wallet) === "sorted") return 'sdk';
 
   // Legacy: only payment keys (no stake keys, no DRep keys)
   // External stake credential hash doesn't make it SDK - it's still legacy if only payment keys
@@ -185,13 +203,13 @@ export function buildMultisigWallet(
   }
 
   // Add staking keys (role 2)
-  if (wallet.signersStakeKeys && wallet.signersStakeKeys.length > 0) {
+  const paymentOnly = usesPaymentAddress(wallet);
+  if (!paymentOnly && wallet.signersStakeKeys?.length) {
     wallet.signersStakeKeys.forEach((stakeKey, i) => {
       if (stakeKey) {
         try {
-          const stakeKeyHash = resolveStakeKeyHash(stakeKey);
           keys.push({
-            keyHash: stakeKeyHash,
+            keyHash: stakeKeyHash(stakeKey),
             role: 2,
             name: wallet.signersDescriptions[i] || "",
           });
@@ -227,7 +245,14 @@ export function buildMultisigWallet(
     return undefined;
   }
 
-  const stakeCredentialHash = wallet.stakeCredentialHash as undefined | string;
+  const stakeCredentialHash = wallet.stakeCredentialHash ?? undefined;
+  const mode = scriptMode(wallet);
+  const hasFullStake = keys.filter(k => k.role === 2).length === keys.filter(k => k.role === 0).length;
+  const originalPayment = mode === "stored"
+    ? decodedToNativeScript(decodeNativeScriptFromCbor(wallet.scriptCbor))
+    : !mode && !hasFullStake
+      ? buildNativeScriptFromPaymentSigners(wallet, buildPaymentSigScripts(wallet))
+      : undefined;
   const multisigWallet = new MultisigWallet(
     wallet.name,
     keys,
@@ -236,6 +261,8 @@ export function buildMultisigWallet(
     resolvedNetwork,
     stakeCredentialHash,
     (wallet.type as "all" | "any" | "atLeast") ?? "atLeast",
+    originalPayment,
+    mode === "stored" ? wallet.scriptCbor : undefined,
   );
   return multisigWallet;
 }
@@ -250,7 +277,6 @@ export function buildMultisigWallet(
 export function buildWallet(
   wallet: DbWalletWithLegacy,
   network: number,
-  utxos?: UTxO[],
 ): Wallet {
   if (!wallet) {
     throw new Error("buildWallet: wallet is required");
@@ -347,27 +373,30 @@ export function buildWallet(
 
   // Type 0 (Legacy): Build native script directly from payment keys in input order
   if (walletType === 'legacy') {
+    const stored = scriptMode(wallet) === "stored";
     const validScripts = buildPaymentSigScripts(wallet);
 
-    if (validScripts.length === 0) {
+    if (!stored && validScripts.length === 0) {
       console.error("buildWallet: No valid payment addresses found");
       throw new Error("Failed to build wallet: No valid payment addresses");
     }
 
-    const nativeScript = buildNativeScriptFromPaymentSigners(wallet, validScripts);
+    const nativeScript = stored
+      ? decodedToNativeScript(decodeNativeScriptFromCbor(wallet.scriptCbor))
+      : buildNativeScriptFromPaymentSigners(wallet, validScripts);
 
     // Build address from payment script with external stake credential hash if available
     // Legacy wallets can have external stake key hash but no individual stake keys
-    const address = serializeNativeScript(
-      nativeScript,
-      wallet.stakeCredentialHash as undefined | string, // Use external stake credential hash if available
-      network,
-    ).address;
+    const payment = serializeNativeScript(nativeScript, wallet.stakeCredentialHash ?? undefined, network);
+    const address = stored
+      ? addressFromPaymentCbor(wallet.scriptCbor, network, wallet.stakeCredentialHash ?? undefined)
+      : payment.address;
 
     const dRepIdCip129 = buildDRepIdFromScript(nativeScript);
 
     return {
       ...wallet,
+      scriptCbor: stored ? wallet.scriptCbor : payment.scriptCbor ?? wallet.scriptCbor,
       nativeScript,
       address,
       dRepId: dRepIdCip129,
@@ -381,60 +410,68 @@ export function buildWallet(
   }
 
   // Type 1 (SDK): Use MultisigWallet for all operations
+  const signersStakeKeys = (wallet.signersStakeKeys ?? []).map(normalizeStakeAddress);
   const mWallet = buildMultisigWallet(wallet, network);
-  if (!mWallet) {
-    console.error("error when building Multisig Wallet!");
-    throw new Error("Failed to build Multisig Wallet");
+  if (!mWallet) throw new Error("Failed to build Multisig Wallet");
+  const paymentOnly = usesPaymentAddress(wallet);
+  const mode = scriptMode(wallet);
+  const nativeScript = mWallet.buildScript(0);
+  if (!nativeScript) throw new Error("Missing payment script");
+  const { address, scriptCbor } = mWallet.getScript();
+  const canStake = mWallet.stakingEnabled();
+  const dRepId = mWallet.getDRepId() || buildDRepIdFromScript(nativeScript);
+  let stakingUpgradeAddress: string | undefined;
+  if (paymentOnly && !wallet.stakeCredentialHash && mode !== "stored") {
+    const rawImportBodies = copyWalletMetadata(wallet);
+    delete rawImportBodies.paymentOnly;
+    const candidate = buildMultisigWallet({ ...wallet, signersStakeKeys, rawImportBodies }, network);
+    if (candidate?.stakingEnabled()) stakingUpgradeAddress = candidate.getScript().address;
   }
-
-  // Build native script from payment keys for compatibility
-  const validScripts = buildPaymentSigScripts(wallet);
-
-  if (validScripts.length === 0) {
-    console.error("buildWallet: No valid payment addresses found");
-    throw new Error("Failed to build wallet: No valid payment addresses");
-  }
-
-  const nativeScript = buildNativeScriptFromPaymentSigners(wallet, validScripts);
-
-  // Enterprise (payment-only) address for non-staking SDK wallets.
-  const paymentAddress = serializeNativeScript(
-    nativeScript,
-    wallet.stakeCredentialHash as undefined | string,
-    network,
-  ).address;
-
-  let address = paymentAddress;
-  const stakeableAddress = mWallet.getScript().address;
-  // Prefer the canonical stakeable address for staking wallets unless we can see
-  // the wallet actually holds UTxOs at the bare payment (enterprise) address.
-  // `utxos` is undefined until the wallet data loads, so the previous
-  // `...length === 0` check evaluated to false then and defaulted to the
-  // enterprise address — which can collide with another wallet that shares the
-  // same payment script (e.g. a legacy wallet with identical signers + threshold).
-  // Treating unknown UTxOs as "no enterprise funds" keeps staking wallets on the
-  // address createWallet registered and resolveWalletScriptAddress resolves to.
-  const paymentAddrHasUtxos =
-    utxos?.some((f) => f.output.address === paymentAddress) ?? false;
-
-  if (!paymentAddrHasUtxos && mWallet.stakingEnabled()) {
-    address = stakeableAddress;
-  }
-
-  // Compute DRep ID from payment script hash (SDK can override this via getDRepId)
-  const dRepIdCip129 = buildDRepIdFromScript(nativeScript);
-
+  const routes = historicalPaymentRoutes(wallet, network, address, stakingUpgradeAddress);
   return {
     ...wallet,
+    signersStakeKeys,
+    rawImportBodies: paymentOnly ? Object.assign(copyWalletMetadata(wallet), { paymentOnly: true }) : wallet.rawImportBodies,
+    scriptCbor: scriptCbor ?? wallet.scriptCbor,
+    stakeScriptCbor: canStake ? mWallet.getStakingScript() : undefined,
     nativeScript,
     address,
-    dRepId: dRepIdCip129,
+    dRepId,
     capabilities: {
-      canStake: mWallet.stakingEnabled(),
+      canStake,
+      stakingUpgradeAddress,
+      originalAddress: routes[0]?.address,
+      alternateAddresses: routes.map(route => route.address),
       canVote: mWallet.drepEnabled(),
       address,
-      stakeAddress: mWallet.getStakeAddress(),
-      dRepId: mWallet.getDRepId(),
+      stakeAddress: canStake ? mWallet.getStakeAddress() : undefined,
+      dRepId,
     },
   };
+}
+
+/** Before the fix, creation and Deposit could expose different enterprise addresses.
+ * Only consider scripts independently reconstructed from the exact same signer policy. */
+export function historicalPaymentRoutes(wallet: DbWalletWithLegacy, network: number, active: string, stakingPreview?: string) {
+  const mode = scriptMode(wallet);
+  if (getWalletType(wallet) !== "sdk" || mode === "stored" || wallet.stakeCredentialHash ||
+      (mode === "sorted" && !wallet.rawImportBodies?.upgradedFromPayment)) return [];
+  const keys = buildPaymentSigScripts(wallet);
+  if (!keys.length || keys.length !== wallet.signersAddresses.length) return [];
+  const input = buildNativeScriptFromPaymentSigners(wallet, keys);
+  const sorted = buildNativeScript(keys.map(({ keyHash }) => ({ keyHash, role: 0, name: "" })),
+    wallet.numRequiredSigners ?? 1, wallet.type as "all" | "any" | "atLeast");
+  const routes = new Map<string, string>();
+  for (const script of mode === "sorted" ? [sorted] : [input, sorted]) {
+    const {address, scriptCbor} = serializeNativeScript(script, undefined, network);
+    if (address !== active && scriptCbor) routes.set(address, scriptCbor);
+  }
+  // Hex normalization could have exposed the sorted base address before
+  // compatibility handling was added. Check that address too for those rows.
+  if (!mode && stakingPreview && stakingPreview !== active &&
+      wallet.signersStakeKeys.some(key => normalizeStakeAddress(key) !== key)) {
+    const { scriptCbor } = serializeNativeScript(sorted, undefined, network);
+    if (scriptCbor) routes.set(stakingPreview, scriptCbor);
+  }
+  return [...routes].map(([address, scriptCbor]) => ({address,scriptCbor}));
 }

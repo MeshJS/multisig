@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { type Asset, type UTxO } from "@meshsdk/core";
 import { type OnChainTransaction } from "@/types/transaction";
-import { type BlockfrostDrepInfo } from "@/types/governance";
+import { type DrepInfo } from "@/types/governance";
 import { persist, createJSONStorage } from "zustand/middleware";
 import { zustandStorage } from "../indexeddb";
 
@@ -37,8 +37,8 @@ interface State {
     policyId: string,
   ) => void;
 
-  drepInfo: BlockfrostDrepInfo | undefined;
-  setDrepInfo: (drepInfo: BlockfrostDrepInfo | undefined) => void;
+  drepInfo: DrepInfo | undefined;
+  setDrepInfo: (drepInfo: DrepInfo | undefined) => void;
 
 }
 
@@ -92,6 +92,10 @@ export const useWalletsStore = create<State>()(
     }),
     {
       name: "multisig-wallets",
+      // Older snapshots could contain the original address's spendable
+      // outputs under the same wallet ID. Refill chain data on first load.
+      version: 1,
+      migrate: () => ({}),
       storage: createJSONStorage(() => zustandStorage),
     },
   ),

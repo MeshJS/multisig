@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 
 import WalletFlowPageLayout from "@/components/pages/homepage/wallets/new-wallet-flow/shared/WalletFlowPageLayout";
-import { buildMultisigWallet } from "@/utils/common";
+import { buildWallet } from "@/utils/common";
 import { type DbWalletWithLegacy } from "@/types/wallet";
 
 export default function PageSuccessWallet() {
@@ -37,7 +37,7 @@ export default function PageSuccessWallet() {
   );
 
   // Build wallet with address and other computed fields
-  const wallet = walletData ? buildMultisigWallet(walletData as DbWalletWithLegacy, network) : null;
+  const wallet = walletData ? buildWallet(walletData as DbWalletWithLegacy, network) : null;
 
   const handleViewWallets = () => {
     setLoading(true);
@@ -50,8 +50,8 @@ export default function PageSuccessWallet() {
   };
 
   const handleCopyAddress = () => {
-    if (wallet?.getScript().address) {
-      navigator.clipboard.writeText(wallet?.getScript().address);
+    if (wallet?.address) {
+      navigator.clipboard.writeText(wallet?.address);
       toast({
         title: "Copied!",
         description: "Wallet address copied to clipboard",
@@ -61,8 +61,8 @@ export default function PageSuccessWallet() {
   };
 
   const handleCopyDRepId = () => {
-    if (wallet?.getDRepId()) {
-      navigator.clipboard.writeText(wallet?.getDRepId() ?? "");
+    if (wallet?.dRepId) {
+      navigator.clipboard.writeText(wallet?.dRepId ?? "");
       toast({
         title: "Copied!",
         description: "DRep ID copied to clipboard",
@@ -126,11 +126,11 @@ export default function PageSuccessWallet() {
                 </span>
               </div>
               {/* Wallet Address with Copy Button */}
-              {wallet?.getScript().address && (
+              {wallet?.address && (
                 <div className="grid grid-cols-[120px_1fr_auto] items-center gap-4">
                   <span className="text-sm text-muted-foreground">Address</span>
                   <span className="break-all font-mono text-xs">
-                    {wallet?.getScript().address}
+                    {wallet?.address}
                   </span>
                   <Button
                     variant="ghost"
@@ -143,11 +143,11 @@ export default function PageSuccessWallet() {
                 </div>
               )}
               {/* DRep ID with Copy Button */}
-              {wallet.getDRepId() && (
+              {wallet.dRepId && (
                 <div className="grid grid-cols-[120px_1fr_auto] items-center gap-4">
                   <span className="text-sm text-muted-foreground">DRep ID</span>
                   <span className="break-all font-mono text-xs">
-                    {wallet.getDRepId()}
+                    {wallet.dRepId}
                   </span>
                   <Button
                     variant="ghost"

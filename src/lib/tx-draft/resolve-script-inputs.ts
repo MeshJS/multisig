@@ -68,7 +68,7 @@ export async function resolveScriptInput(
       )
     ).find((utxo) => utxoRefKey(utxo.input) === key);
     if (historical) {
-      // Blockfrost's /txs/:hash/utxos includes spent outputs. The address query
+      // Historical outputs include spent outputs. The address query
       // proves live availability and supplies every value used below.
       live = (await provider.fetchAddressUTxOs(historical.output.address)).find(
         (utxo) =>

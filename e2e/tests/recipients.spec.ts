@@ -1,3 +1,4 @@
+import { registerMockedChain, expectReads, mockRead } from "../helpers/koiosMocks";
 import { expect, test, type Page } from "@playwright/test";
 import { layoutWidths, checkControls } from "../helpers/profileLayout";
 import superjson from "superjson";
@@ -9,6 +10,7 @@ import {
   hex,
 } from "../helpers/recipientWallet";
 
+registerMockedChain();
 test.use({
   baseURL: process.env.APP_URL ?? "http://localhost:3000",
   launchOptions: { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE },
@@ -63,6 +65,7 @@ async function setup(page: Page, withContact = true) {
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
+    if (/^\/api\/(koios|blockfrost)/.test(url.pathname)) return route.fallback();
     if (!url.pathname.includes("/api/trpc/"))
       return route.fulfill({ json: [] });
     const inputs =
@@ -121,25 +124,20 @@ async function setup(page: Page, withContact = true) {
     return route.fulfill({ json });
   });
   await mockChainReads(page);
-  let source = "";
-  await page.route("**/addresses/*/transactions?*", (route) => {
-    source = new URL(route.request().url()).pathname
-      .split("/addresses/")[1]!
-      .split("/")[0]!;
-    return route.fulfill({
-      json: [
-        {
-          tx_hash: historyHash,
-          tx_index: 0,
-          block_height: 100,
-          block_time: 1760000000,
-        },
-      ],
-    });
-  });
-  await page.route("**/txs/" + historyHash + "/utxos", (route) =>
-    route.fulfill({
-      json: {
+  // The pending invoice references a synthetic previous output.
+  await mockRead(page, "txOutputs", ({ hash }) =>
+    hash === "bb".repeat(32) ? [] : undefined,
+  );
+  await mockRead(page, "history", ({ address: source }) => [
+    {
+      tx: {
+        tx_hash: historyHash,
+        tx_index: 0,
+        block_height: 100,
+        block_time: 1760000000,
+      },
+      utxos: {
+        hash: historyHash,
         inputs: [
           {
             address: source,
@@ -153,8 +151,8 @@ async function setup(page: Page, withContact = true) {
           },
         ],
       },
-    }),
-  );
+    },
+  ]);
   return { wallet, other, personal };
 }
 
@@ -164,6 +162,7 @@ test("history to personal contacts to both builders, including keyboard and mobi
   test.setTimeout(110000);
   const { wallet, other, personal } = await setup(page, false);
   await page.setViewportSize({ width: 1280, height: 900 });
+  expectReads(page, "history", "txOutputs");
   await page.goto("/wallets/" + wallet.id + "/transactions");
   const dialog = page.getByRole("dialog");
   await page
@@ -273,6 +272,7 @@ test("pending save uses the decoded address instead of metadata", async ({
   page,
 }) => {
   const { wallet } = await setup(page, false);
+  expectReads(page, "history", "txOutputs");
   await page.goto("/wallets/" + wallet.id + "/transactions");
   await page.getByRole("button", { name: "Save contact" }).first().click();
   await expect(

@@ -1,3 +1,5 @@
+import { currentParameters } from "@/lib/koios/provider";
+jest.mock("@/lib/koios/provider", () => ({ currentParameters: jest.fn() }));
 import {
   MeshTxBuilder,
   DEFAULT_PROTOCOL_PARAMETERS,
@@ -230,7 +232,7 @@ describe("buildDraftTx", () => {
   });
 });
 
-const models = [
+const models: [number[], number[], number[]] = [
   DEFAULT_V1_COST_MODEL_LIST,
   DEFAULT_V2_COST_MODEL_LIST,
   DEFAULT_V3_COST_MODEL_LIST,
@@ -410,10 +412,10 @@ describe("evaluated Plutus draft builds", () => {
     jest
       .spyOn(global, "structuredClone")
       .mockImplementation((value) => rehome(clone(value)));
-    jest.spyOn(global, "fetch").mockResolvedValue({
-      ok: true,
-      json: async () => ({ cost_models_raw: freshModels }),
-    } as Response);
+    jest.mocked(currentParameters).mockResolvedValue({
+      protocol: DEFAULT_PROTOCOL_PARAMETERS,
+      models: freshModels,
+    });
   });
   afterEach(() => jest.restoreAllMocks());
 
@@ -1263,7 +1265,7 @@ describe("evaluated Plutus draft builds", () => {
         );
       if (mode === "cost models")
         jest
-          .mocked(fetch)
+          .mocked(currentParameters)
           .mockRejectedValue(new Error("cost models unavailable"));
       await expect(f.build()).rejects.toThrow(
         /unavailable|spent|verify this UTxO/,
@@ -1326,12 +1328,10 @@ describe("evaluated Plutus draft builds", () => {
     const f = plutusFixture();
     const changedV2 = [...DEFAULT_V2_COST_MODEL_LIST];
     changedV2[0] = changedV2[0]! + 1;
-    jest.mocked(fetch).mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        cost_models_raw: { ...freshModels, PlutusV2: changedV2 },
-      }),
-    } as Response);
+    jest.mocked(currentParameters).mockResolvedValue({
+      protocol: DEFAULT_PROTOCOL_PARAMETERS,
+      models: { ...freshModels, PlutusV2: changedV2 },
+    });
     const result = await f.build();
     const tx = csl.Transaction.from_hex(result.unsignedTx);
     const costs = csl.Costmdls.new();

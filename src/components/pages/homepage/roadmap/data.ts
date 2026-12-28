@@ -24,9 +24,9 @@ export const MONTHS = [
 ] as const;
 
 /** 1-based month number the plan has reached; the "today" rule sits at its right edge. */
-export const CURRENT_MONTH = 3; // July 2026
+export const CURRENT_MONTH = 8; // December 2026
 
-export type Status = "done" | "risk" | "planned";
+export type Status = "done" | "in-progress" | "risk" | "planned";
 
 export type RoadmapItem = {
   label: string;
@@ -155,6 +155,21 @@ export const TRACKS: Track[] = [
     ],
   },
   {
+    name: "Staking & delegation",
+    sub: "Pools · DReps",
+    items: [
+      {
+        label: "Delegation",
+        start: 8,
+        span: 1,
+        status: "in-progress",
+        owner: "A",
+        detail:
+          "Staking shows the current pool and withdrawable rewards. Signers can browse active DReps, delegate the multisig’s vote and see its current choice on both Staking and Governance.",
+      },
+    ],
+  },
+  {
     name: "Bot & agent platform",
     sub: "Early · M7 freed",
     items: [
@@ -219,6 +234,15 @@ export const TRACKS: Track[] = [
           "Ledger and Trezor. Their CIP-8 signData support is limited and Sign-Off approvals depend on it — scope that constraint during the Aug–Sep build, not after.",
       },
       {
+        label: "Addresses",
+        start: 8,
+        span: 1,
+        status: "in-progress",
+        owner: "A",
+        detail:
+          "New wallets sort payment keys consistently. Legacy and Summon imports keep their addresses. Signers can review alternate balances and approve staking upgrades. Preprod CI checks imports, approvals and unsigned recovery transfers.",
+      },
+      {
         label: "Invites",
         start: 10,
         span: 1,
@@ -267,6 +291,15 @@ export const TRACKS: Track[] = [
         owner: "Q",
         detail:
           "Extend Playwright to the Sign-Off flows; transaction-builder and tRPC integration tests (#255).",
+      },
+      {
+        label: "Signing",
+        start: 8,
+        span: 1,
+        status: "in-progress",
+        owner: "A",
+        detail:
+          "Check payment and stake signatures independently before submission. Pending transactions identify missing signatures and let signers retry without duplicating approvals.",
       },
     ],
   },
@@ -342,6 +375,15 @@ export const TRACKS: Track[] = [
         owner: "Q",
         detail:
           "dApp connector — external dApps request multi-sig transactions — paired with improved authentication (#135), since they are the same problem surface.",
+      },
+      {
+        label: "Koios",
+        start: 8,
+        span: 1,
+        status: "in-progress",
+        owner: "A",
+        detail:
+          "Moved wallet data, transactions, governance, scheduled jobs and CI from Blockfrost to Koios. DRep directory reads passed on preprod and mainnet. Release checks remain open.",
       },
       {
         label: "Audit",

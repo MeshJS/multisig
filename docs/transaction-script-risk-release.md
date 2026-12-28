@@ -201,7 +201,7 @@ recovery; they must not be restarted as a fresh funding run.
 docker compose -f docker-compose.playwright.yml --env-file .env.playwright --profile playwright run --rm --no-deps -e RUN_PLUTUS_PREPROD_ACCEPTANCE=1 playwright-runner npx playwright test -c e2e/playwright.config.ts e2e/tests/transaction-risk-preprod.spec.ts --workers=1 --retries=0
 ```
 
-The runner enforces testnet context and a preprod Blockfrost key and writes actual
+The runner enforces Preprod context, uses Koios and writes actual
 hashes/confirmed outputs to its Playwright `preprod-evidence.json` attachment. It
 funds 5 test ADA at the shared script plus a separate 2 test ADA collateral output,
 then uses only that recorded script output. Never run it with valuable assets or

@@ -9,7 +9,7 @@ import {
 } from "@/lib/security/requestGuards";
 import { authorizeWalletSignerForV1Tx } from "@/lib/server/v1WalletAuth";
 import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
-import { resolveWalletScriptAddress } from "@/lib/server/walletScriptAddress";
+import { resolveServerWallet } from "@/lib/server/walletScriptAddress";
 import { resolveUtxoRefsFromChain } from "@/lib/server/resolveUtxoRefsFromChain";
 import { resolveCollateralRefFromChain, type UtxoRef } from "@/lib/server/proxyUtxos";
 import { createPendingMultisigTransaction } from "@/lib/server/createPendingMultisigTransaction";
@@ -123,8 +123,9 @@ export default async function handler(
   const network = address.includes("test") ? 0 : 1;
 
   let walletAddress: string;
+  let multisigScriptCbor: string;
   try {
-    walletAddress = resolveWalletScriptAddress(wallet, address);
+    ({ address: walletAddress, scriptCbor: multisigScriptCbor } = resolveServerWallet(wallet, address));
   } catch (error) {
     return res.status(500).json({
       error:
@@ -163,7 +164,7 @@ export default async function handler(
       walletUtxos: resolvedWalletUtxos.utxos,
       walletAddress,
       collateral: resolvedCollateral.collateral,
-      multisigScriptCbor: walletRow.scriptCbor,
+      multisigScriptCbor,
       initialProxyLovelace,
     });
   } catch (error) {

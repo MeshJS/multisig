@@ -20,9 +20,7 @@ import { mapWithConcurrency } from "@/utils/concurrency";
 
 /**
  * Chain lookups in flight at once while resolving a transaction's inputs.
- * Blockfrost allows a burst of 500 and 10/s sustained; a transaction can
- * reference a few hundred UTxOs, so firing every lookup at once could spend
- * that burst on one review.
+ * Bound fan-out for reviews involving hundreds of inputs.
  */
 export const RISK_LOOKUP_CONCURRENCY = 8;
 

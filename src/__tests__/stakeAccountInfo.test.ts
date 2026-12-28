@@ -1,3 +1,4 @@
+import { KoiosError } from "@/lib/koios/contracts";
 import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createMockResponse } from "./apiTestUtils";
@@ -45,9 +46,6 @@ const TESTNET = "stake_test1uqrswpc8qurswpc8qurswpc8qurswpc8qurswpc8qurswpcjx2au
 // Script-credential reward address (header 0xf1), as a multisig wallet has.
 const MAINNET_SCRIPT = "stake17yrswpc8qurswpc8qurswpc8qurswpc8qurswpc8qurswpcuyul02";
 
-/** What Mesh's BlockfrostProvider.get rejects with (parseHttpError). */
-const meshRejection = (status: number) =>
-  JSON.stringify({ data: { status_code: status }, headers: {}, status });
 
 async function call(stakeAddress: unknown, token = "good") {
   const req = {
@@ -84,17 +82,17 @@ describe("GET /api/v1/stakeAccountInfo", () => {
     }
   });
 
-  it("answers 200 inactive for a never-registered account (Mesh's string 404)", async () => {
+  it("answers 200 inactive for a never-registered account (Koios 404)", async () => {
     // A fresh multisig wallet's stake credential has never appeared on chain;
     // that is the normal "not registered yet" answer, not a server error.
-    providerGetMock.mockRejectedValueOnce(meshRejection(404));
+    providerGetMock.mockRejectedValueOnce(new KoiosError(404));
     const res = await call(TESTNET);
     expect(res.statusCode).toBe(200);
     expect(res.json).toHaveBeenCalledWith({ active: false, poolId: null });
   });
 
   it("still answers 500 when the lookup itself fails", async () => {
-    providerGetMock.mockRejectedValueOnce(meshRejection(500));
+    providerGetMock.mockRejectedValueOnce(new KoiosError(500));
     const res = await call(TESTNET);
     expect(res.statusCode).toBe(500);
   });
@@ -109,7 +107,7 @@ describe("GET /api/v1/stakeAccountInfo", () => {
     ["a payment address", "addr_test1qrswpc8qurswpc8qurswpc8qurswpc8qurswpc8qurswpcjx2auh"],
     ["a truncated address", TESTNET.slice(0, -1)],
     ["characters outside bech32", TESTNET.replace(/q/g, "b")],
-  ])("rejects %s with 400 before calling Blockfrost", async (_label, value) => {
+  ])("rejects %s with 400 before calling Koios", async (_label, value) => {
     const res = await call(value);
     expect(res.statusCode).toBe(400);
     expect(providerGetMock).not.toHaveBeenCalled();

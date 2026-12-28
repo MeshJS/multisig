@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
 
 import {
-  MAX_PAGES,
-  PAGE_SIZE,
   TTL_MS,
   getLabel1854Registrations,
   resetLabel1854Cache,
@@ -11,19 +9,8 @@ import {
 
 /** A provider whose label holds `total` registrations, numbered from 0. */
 function providerWith(total: number) {
-  const get = jest.fn(async (path: string) => {
-    const page = Number(/page=(\d+)/.exec(path)?.[1]);
-    const start = (page - 1) * PAGE_SIZE;
-    const end = Math.min(total, start + PAGE_SIZE);
-    if (start >= total && page === 1) {
-      // eslint-disable-next-line @typescript-eslint/only-throw-error -- Exercise the provider's actual non-Error rejection shape, including identity checks.
-      throw { response: { data: { status_code: 404 } } };
-    }
-    return Array.from({ length: Math.max(0, end - start) }, (_, i) => ({
-      n: start + i,
-    }));
-  });
-  const provider: Label1854Provider = { get };
+  const get = jest.fn(async () => Array.from({ length: total }, (_, n) => ({ n })));
+  const provider: Label1854Provider = { fetchRegistrations: get };
   return { provider, get };
 }
 
@@ -32,27 +19,18 @@ beforeEach(() => {
 });
 
 describe("getLabel1854Registrations", () => {
-  it("pages until a short page and keeps the chain's oldest-first order", async () => {
+  it("keeps the chain's oldest-first order", async () => {
     const { provider, get } = providerWith(250);
 
     const { items } = await getLabel1854Registrations(0, () => provider);
 
-    expect(get).toHaveBeenCalledTimes(3);
+    expect(get).toHaveBeenCalledTimes(1);
     expect(items).toHaveLength(250);
     expect(items[0]).toEqual({ n: 0 });
     expect(items[249]).toEqual({ n: 249 });
   });
 
-  it("stops at MAX_PAGES so one sweep's upstream cost stays bounded", async () => {
-    const { provider, get } = providerWith(PAGE_SIZE * (MAX_PAGES + 5));
-
-    const { items } = await getLabel1854Registrations(0, () => provider);
-
-    expect(get).toHaveBeenCalledTimes(MAX_PAGES);
-    expect(items).toHaveLength(PAGE_SIZE * MAX_PAGES);
-  });
-
-  it("treats a 404 on the first page as an empty label, and caches it", async () => {
+  it("caches a confirmed empty label", async () => {
     const { provider, get } = providerWith(0);
 
     const { items } = await getLabel1854Registrations(0, () => provider);
@@ -73,7 +51,7 @@ describe("getLabel1854Registrations", () => {
     ]);
 
     expect(getProvider).toHaveBeenCalledTimes(1);
-    expect(get).toHaveBeenCalledTimes(2);
+    expect(get).toHaveBeenCalledTimes(1);
     expect(b.items).toBe(a.items);
     expect(c.items).toBe(a.items);
   });
@@ -114,13 +92,13 @@ describe("getLabel1854Registrations", () => {
 
   it("does not cache a failed sweep: the next caller retries", async () => {
     const get = jest
-      .fn<(path: string) => Promise<unknown>>()
-      .mockRejectedValueOnce(new Error("Blockfrost 503"))
+      .fn<() => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error("Koios 503"))
       .mockResolvedValueOnce([{ n: 0 }]);
-    const provider: Label1854Provider = { get };
+    const provider: Label1854Provider = { fetchRegistrations: get };
 
     await expect(getLabel1854Registrations(0, () => provider)).rejects.toThrow(
-      "Blockfrost 503",
+      "Koios 503",
     );
     const { items } = await getLabel1854Registrations(0, () => provider);
     expect(items).toEqual([{ n: 0 }]);
@@ -128,7 +106,7 @@ describe("getLabel1854Registrations", () => {
 
   it("rejects a non-array page instead of caching garbage", async () => {
     const provider: Label1854Provider = {
-      get: async () => ({ error: "unexpected" }),
+      fetchRegistrations: async () => ({ error: "unexpected" }),
     };
 
     await expect(getLabel1854Registrations(0, () => provider)).rejects.toThrow(
@@ -147,7 +125,7 @@ describe("getLabel1854Registrations", () => {
     let clock = 5_000;
     const now = () => clock;
     const provider: Label1854Provider = {
-      get: async () => {
+      fetchRegistrations: async () => {
         clock += 4_000; // a slow page
         return [];
       },
@@ -160,16 +138,16 @@ describe("getLabel1854Registrations", () => {
 
   it("rejects, not throws, when the provider can't be built", async () => {
     const result = getLabel1854Registrations(0, () => {
-      throw new Error("no Blockfrost key");
+      throw new Error("invalid network");
     });
 
-    await expect(result).rejects.toThrow("no Blockfrost key");
+    await expect(result).rejects.toThrow("invalid network");
   });
 
   it("drops a sweep that was in flight across a reset", async () => {
     let release: (value: unknown) => void = () => { /* Intentionally inert test double. */ };
     const slow: Label1854Provider = {
-      get: () => new Promise((resolve) => (release = resolve)),
+      fetchRegistrations: () => new Promise((resolve) => (release = resolve)),
     };
     const stale = getLabel1854Registrations(0, () => slow);
     await Promise.resolve(); // let the sweep reach its first page request

@@ -1,4 +1,5 @@
 import type { CIBootstrapContext, CIWalletType, Scenario } from "../framework/types";
+import { sharePaymentScript } from "../framework/walletScripts";
 import { getRingWalletTypes } from "./steps/helpers";
 import { createScenarioPendingAndDiscovery, createScenarioAdaRouteHealth } from "./steps/discovery";
 import { createScenarioBotIdentity } from "./steps/botIdentity";
@@ -55,8 +56,8 @@ export function getScenarioManifest(
   const shouldInclude = (id: (typeof ROUTE_SCENARIO_IDS)[number]) =>
     requested.size === 0 || requested.has(id);
 
-  const hasLegacy = ctx.wallets.some((w) => w.type === "legacy");
-  const hasSdk = ctx.wallets.some((w) => w.type === "sdk");
+  const legacy = ctx.wallets.find((w) => w.type === "legacy");
+  const sdk = ctx.wallets.find((w) => w.type === "sdk");
   let transferRuntime: { transferLegs: TransferLegRuntime[] } | undefined;
   const getTransferRuntime = () => {
     transferRuntime ??= createTransferRuntime(ctx);
@@ -77,10 +78,17 @@ export function getScenarioManifest(
   // Certificate scenarios run before the ring transfer so they use confirmed,
   // unspent UTxOs. The ring transfer spends wallet UTxOs; running certs after
   // it creates a race where the cert tx references UTxOs already in the mempool.
-  if (hasLegacy && hasSdk && shouldInclude("scenario.drep-certificates")) {
-    scenarios.push(createScenarioDRepCertificates());
+  if (legacy && sdk && shouldInclude("scenario.drep-certificates")) {
+    // CI uses the payment keys for both DReps. When signer order is already
+    // sorted, finish the first retirement before registering the same DRep again.
+    const scenario = createScenarioDRepCertificates();
+    if (sharePaymentScript(legacy.walletAddress, sdk.walletAddress) && scenario.parallelBranches) {
+      scenario.steps = scenario.parallelBranches.flatMap((branch) => branch.steps);
+      delete scenario.parallelBranches;
+    }
+    scenarios.push(scenario);
   }
-  if (hasSdk && shouldInclude("scenario.stake-certificates")) {
+  if (sdk && shouldInclude("scenario.stake-certificates")) {
     scenarios.push(createScenarioStakeCertificates());
   }
 

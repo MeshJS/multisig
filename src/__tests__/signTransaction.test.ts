@@ -107,10 +107,10 @@ jest.unstable_mockModule(
 const getProviderMock = jest.fn<(network: number) => unknown>();
 
 jest.unstable_mockModule(
-  '@/utils/get-provider',
+  '@/lib/server/koios/submission',
   () => ({
     __esModule: true,
-    getProvider: getProviderMock,
+    getKoiosSubmitter: getProviderMock,
   }),
 );
 
@@ -121,6 +121,7 @@ jest.unstable_mockModule(
   () => ({
     __esModule: true,
     addressToNetwork: addressToNetworkMock,
+    stakeKeyHash: jest.fn(),
   }),
 );
 
@@ -178,9 +179,6 @@ jest.unstable_mockModule(
   () => ({
     __esModule: true,
     resolvePaymentKeyHash: resolvePaymentKeyHashMock,
-    // The handler also imports resolveStakeKeyHash; ESM static linking requires
-    // the mock to provide it even if the tested paths don't call it.
-    resolveStakeKeyHash: jest.fn(),
   }),
 );
 
@@ -374,7 +372,13 @@ class MockTransaction {
 const calculateTxHashMock = jest.fn<(hex: string) => string>();
 const readinessMock = jest.fn<() => Promise<{ ready: boolean }>>();
 jest.unstable_mockModule('@meshsdk/core-cst', () => ({ resolveTxHash: calculateTxHashMock }));
-jest.unstable_mockModule('@/utils/transactionReadiness', () => ({ transactionReadiness: readinessMock }));
+jest.unstable_mockModule('@/lib/server/walletScriptAddress', () => ({
+  resolveServerWallet: (wallet: object) => ({ ...wallet, stakeScriptCbor: 'sdk-stake-script' }),
+}));
+jest.unstable_mockModule('@/utils/transactionReadiness', () => ({
+  transactionReadiness: readinessMock,
+  nativeScriptReadiness: () => ({ missingStakeKeyHashes: [] }),
+}));
 
 const cslMock = {
   Transaction: MockTransaction,
@@ -989,6 +993,7 @@ describe('signTransaction API route', () => {
       type: 'atLeast',
       numRequiredSigners: 1,
       signersAddresses: [address],
+      signersStakeKeys: ['stake_test1recovery'],
     });
 
     const transactionRecord = {
@@ -1046,6 +1051,7 @@ describe('signTransaction API route', () => {
     expect(submitTxWithScriptRecoveryMock).toHaveBeenCalledWith(
       expect.objectContaining({
         txHex: 'updated-tx-hex',
+        appWallet: expect.objectContaining({ stakeScriptCbor: 'sdk-stake-script' }),
         submitter: expect.objectContaining({
           submitTx: expect.any(Function),
         }),

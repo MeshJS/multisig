@@ -20,6 +20,7 @@ const aliceRow = {
 
 const db = {
   user: {
+    upsert: jest.fn<(args: any) => Promise<any>>(),
     findUnique: jest.fn<(args: any) => Promise<any>>(),
     findMany: jest.fn<(args: any) => Promise<any>>(),
   },
@@ -118,6 +119,29 @@ beforeEach(() => {
   db.user.findUnique.mockClear();
   db.user.findMany.mockClear();
   db.wallet.findMany.mockClear();
+});
+
+describe("user reward addresses", () => {
+  const hex = "e0" + "ab".repeat(28);
+  const reward = "stake_test1uz46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cwudutw";
+
+  it("normalizes both branches of the onboarding upsert", async () => {
+    db.user.upsert.mockResolvedValueOnce({ ...aliceRow, stakeAddress: reward });
+    await walletSession(ALICE).user.createUser({ address: ALICE, stakeAddress: hex });
+    expect(db.user.upsert).toHaveBeenCalledWith({
+      where: { address: ALICE },
+      create: expect.objectContaining({ stakeAddress: reward }),
+      update: expect.objectContaining({ stakeAddress: reward }),
+    });
+  });
+
+  it("normalizes previously stored hex for the owner and public lookup", async () => {
+    for (const caller of [walletSession(ALICE), anonymous()]) {
+      db.user.findUnique.mockResolvedValueOnce({ ...aliceRow, stakeAddress: hex });
+      const user = await caller.user.getUserByAddress({ address: ALICE });
+      expect(user?.stakeAddress).toBe(reward);
+    }
+  });
 });
 
 describe("user.getUserByAddress", () => {

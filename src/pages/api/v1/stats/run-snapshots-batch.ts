@@ -7,7 +7,7 @@ import { buildWallet } from "@/utils/common";
 import { getProvider } from "@/utils/get-provider";
 import { type UTxO } from "@meshsdk/core";
 import { getBalance } from "@/utils/getBalance";
-import { addressToNetwork } from "@/utils/multisigSDK";
+import { isPaymentAddress } from "@/lib/koios/contracts";
 import { Prisma, type Wallet as DbWallet } from "@prisma/client";
 import { DbWalletWithLegacy } from "@/types/wallet";
 
@@ -268,17 +268,13 @@ export default async function handler(
       try {
         console.log(`  Processing wallet: (${wallet.id.slice(0, 8)}...)`);
 
-        // Determine network from signer addresses, fallback to signer stake keys
-        let network = 1; // Default to mainnet
-        if (wallet.signersAddresses.length > 0) {
-          const signerAddr = wallet.signersAddresses[0]!;
-          network = addressToNetwork(signerAddr);
-        } else if (wallet.signersStakeKeys && wallet.signersStakeKeys.length > 0) {
-          const stakeAddr = wallet.signersStakeKeys.find((s) => !!s);
-          if (stakeAddr) {
-            network = addressToNetwork(stakeAddr);
-          }
+        const signer =
+          wallet.signersAddresses.find(Boolean) ?? wallet.signersStakeKeys?.find(Boolean);
+        const prefix = signer?.match(/^(addr|stake)(_test)?1/);
+        if (!prefix) {
+          throw new Error("Cannot determine wallet network");
         }
+        const network = prefix[2] ? 0 : 1;
 
         // This used to branch on `signersStakeKeys` and hand-assemble a
         // MultisigWallet with ordered keys for the stake-key case, falling back
@@ -303,7 +299,10 @@ export default async function handler(
           continue;
         }
 
-        // Determine which address to use
+        // Never probe another network when a wallet is empty.
+        if (!isPaymentAddress(walletAddress, network)) {
+          throw new Error("Wallet network mismatch");
+        }
         const blockchainProvider = getProvider(network);
         
         let utxos: UTxO[] = [];
@@ -325,30 +324,6 @@ export default async function handler(
           continue;
         }
         
-        // If we still have no UTxOs, try the other network as fallback
-        if (utxos.length === 0) {
-          const fallbackNetwork = network === 0 ? 1 : 0;
-          try {
-            const fallbackProvider = getProvider(fallbackNetwork);
-            utxos = await fallbackProvider.fetchAddressUTxOs(walletAddress);
-            console.log(`Successfully fetched ${utxos.length} UTxOs for wallet ${wallet.id.slice(0, 8)}... on fallback network ${fallbackNetwork}`);
-          } catch (fallbackError) {
-            const errorMessage = fallbackError instanceof Error ? fallbackError.message : 'Unknown fallback UTxO fetch error';
-            console.error(`Failed to fetch UTxOs for wallet ${wallet.id.slice(0, 8)}... on fallback network ${fallbackNetwork}:`, errorMessage);
-            
-            // Track fallback UTxO fetch failures
-            failures.push({
-              walletId: wallet.id.slice(0, 8),
-              errorType: "utxo_fetch_failed",
-              errorMessage: "Failed to fetch UTxOs from both networks",
-              walletStructure: getWalletStructure(wallet)
-            });
-            failedInBatch++;
-            continue;
-          }
-        }
-        
-        // Get balance for this wallet
         const balance = getBalance(utxos);
         
         // Calculate ADA balance

@@ -54,8 +54,7 @@ export type ProposalWithdrawal = {
 
 /**
  * One on-chain vote cast by a DRep, joined with the proposal it voted on.
- * Served by /api/governance/drepVotes (sourced from Koios, which — unlike
- * Blockfrost — exposes the vote's rationale anchor and proposal link).
+ * Includes the vote's rationale anchor and proposal link from Koios.
  */
 export type DrepVoteHistoryItem = {
   proposalId: string;
@@ -81,10 +80,7 @@ export type DrepVoteHistoryResponse = {
 /**
  * Per-transaction governance activity, served by POST
  * /api/governance/txGovernance (Koios tx_info). Lets the token-flow
- * timeline badge votes and DRep certificates on arbitrary txs — Blockfrost
- * has no per-tx endpoint for either, and cross-referencing by a known DRep
- * id misses per-run DReps (the CI wallet registers, votes with, and retires
- * a fresh DRep every run).
+ * timeline show votes and certificates even after a DRep retires.
  */
 export type TxGovernanceRequest = {
   network: string | number;
@@ -117,16 +113,20 @@ export type TxGovernanceResponse = {
   items: TxGovernanceItem[];
 };
 
-export type BlockfrostDrepInfo = {
+export type DrepInfo = {
   drep_id: string;
   hex: string;
   amount: string;
   active: boolean;
-  active_epoch: number;
+  /** Registration drives certificate decisions. Koios reports voting activity separately. */
+  is_active?: boolean;
+  drep_status?: "registered" | "not_registered" | "deregistered";
+  expires_epoch_no?: number | null;
+  active_epoch: number | null;
   has_script: boolean;
 };
 
-export type BlockfrostDrepMetadata = {
+export type DrepMetadata = {
   drep_id: string; // DRep identifier
   hex: string; // Hexadecimal representation of the DRep
   url: string; // URL linking to the DRep's metadata file

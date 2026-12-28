@@ -134,6 +134,8 @@ echo '{"name":"Me and Bot","signersAddresses":["addr1_your...","addr1_bot..."],"
 
 Optional fields: `description`, `signersDescriptions`, `signersStakeKeys`, `signersDRepKeys`, `numRequiredSigners`, `scriptType` (`atLeast`|`all`|`any`), `stakeCredentialHash`, `network` (0=testnet, 1=mainnet).
 
+New wallets sort payment key hashes lexicographically, including wallets without staking. An explicit `paymentNativeScript` keeps its original structure and order. Use the address returned by the API. To restore a previous wallet, import its original backup instead of recreating it from the signer list.
+
 ### 8. Stake certificate (SDK multisig)
 
 The bot must have **multisig:sign** and be a **cosigner** on the wallet. The server builds the same Mesh stake certificates as the UI (`register`, `deregister`, `delegate`, `register_and_delegate`). **Legacy and Summon wallets are rejected.**
@@ -155,7 +157,7 @@ export BOT_TOKEN='<token>'
 npx tsx bot-client.ts stakeCert stake.json
 ```
 
-If `numRequiredSigners > 1`, the response is a pending `Transaction` row; co-sign with `POST /api/v1/signTransaction` as usual.
+Stake and DRep certificate requests return unsigned pending transactions. The proposer still needs to sign through `POST /api/v1/signTransaction`. When the stake script needs a separate signature, include `stakeKey` and `stakeSignature` in hex alongside the payment witness. Sign the same transaction body hash with both keys. If `submitted` is false, check `pendingReason`. An existing signer can repeat the payment witness with a missing stake signature without adding another approval.
 
 ### 9. DRep certificate (register / retire)
 

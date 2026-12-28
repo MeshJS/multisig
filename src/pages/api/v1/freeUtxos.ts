@@ -19,7 +19,7 @@ import {
   isWalletAccessDenial,
   walletAccessErrorResponse,
 } from "@/lib/server/v1AccessErrors";
-import { isProviderNotFoundError } from "@/lib/server/providerErrors";
+import { isKoiosNotFound } from "@/lib/koios/contracts";
 
 export default async function handler(
   req: NextApiRequest,
@@ -151,7 +151,7 @@ export default async function handler(
         try {
           utxos = await cachedFetchAddressUTxOs(blockchainProvider, addr, network);
         } catch (cacheError) {
-          if (isProviderNotFoundError(cacheError)) {
+          if (isKoiosNotFound(cacheError)) {
             utxos = [];
           } else {
             console.warn("cached freeUtxos fetch failed; retrying without cache", {
@@ -162,7 +162,7 @@ export default async function handler(
         }
       }
     } catch (providerError) {
-      if (isProviderNotFoundError(providerError)) {
+      if (isKoiosNotFound(providerError)) {
         utxos = [];
       } else {
         throw providerError;

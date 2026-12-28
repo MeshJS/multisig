@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { db } from "@/server/db";
-import { env } from "@/env";
+import { getGovernanceReader } from "@/lib/koios/governance";
+import { fetchDrepStatus } from "@/lib/governance/drep-status";
 import { verifyJwt, isBotJwt } from "@/lib/verifyJwt";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit, applyBotRateLimit } from "@/lib/security/requestGuards";
@@ -11,17 +12,6 @@ import {
   proxyStakeCredentialFromAddress,
 } from "@/lib/server/proxyTxBuilders";
 import type { UtxoRef } from "@/lib/server/proxyUtxos";
-
-function getBlockfrostConfig(network: 0 | 1): { key: string; baseUrl: string } | null {
-  if (network === 0) {
-    const key = env.BLOCKFROST_API_KEY_PREPROD ?? env.NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD;
-    if (!key) return null;
-    return { key, baseUrl: "https://cardano-preprod.blockfrost.io/api/v0" };
-  }
-  const key = env.BLOCKFROST_API_KEY_MAINNET ?? env.NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET;
-  if (!key) return null;
-  return { key, baseUrl: "https://cardano-mainnet.blockfrost.io/api/v0" };
-}
 
 function parseParamUtxo(value: string): UtxoRef | null {
   try {
@@ -108,27 +98,9 @@ export default async function handler(
     return res.status(409).json({ error: "Stored proxy metadata does not match derived scripts" });
   }
 
-  const config = getBlockfrostConfig(network);
-  if (!config) {
-    return res.status(500).json({ error: `Missing Blockfrost API key for network ${network}` });
-  }
-
   try {
-    const response = await fetch(`${config.baseUrl}/governance/dreps/${encodeURIComponent(scripts.dRepId)}`, {
-      headers: { project_id: config.key },
-    });
-
-    if (response.status === 404) {
-      return res.status(200).json({ active: false, dRepId: scripts.dRepId });
-    }
-    if (!response.ok) {
-      const body = await response.text();
-      console.error(`proxyDRepInfo Blockfrost error ${response.status}:`, body);
-      return res.status(500).json({ error: `Blockfrost returned ${response.status}` });
-    }
-
-    const data = (await response.json()) as { active?: boolean };
-    return res.status(200).json({ active: data.active === true, dRepId: scripts.dRepId });
+    const { active } = await fetchDrepStatus(getGovernanceReader(network), scripts.dRepId);
+    return res.status(200).json({ active, dRepId: scripts.dRepId });
   } catch (error) {
     console.error("proxyDRepInfo error:", error);
     return res.status(500).json({ error: "Failed to fetch proxy DRep info" });

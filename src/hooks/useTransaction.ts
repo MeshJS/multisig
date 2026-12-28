@@ -11,9 +11,12 @@ import {
   shouldSubmitMultisigTx,
   submitTxWithScriptRecovery,
 } from "@/utils/txSignUtils";
-import { completeTxWithFreshCostModels } from "@/lib/completeTxWithFreshCostModels";
+import {
+  completeTxWithFreshCostModels,
+  verifyBuildEpoch,
+} from "@/lib/completeTxWithFreshCostModels";
 import { applyMetadataMessage } from "@/lib/tx-draft/metadata";
-import { getProvider } from "@/utils/get-provider";
+import { getBrowserKoiosSubmitter } from "@/lib/koios/provider";
 import type { DraftBuildResult } from "@/lib/tx-draft/build-draft-tx";
 import {
   hasVerifiedPaymentWitness,
@@ -194,6 +197,8 @@ export default function useTransaction() {
       // The audit is asynchronous; an account/draft switch while it runs must
       // not open a signing prompt for bytes whose review has been invalidated.
       assertCurrent();
+      await verifyBuildEpoch(data.txBuilder);
+      assertCurrent();
       // Review (including its final chain refresh) follows the asynchronous audit
       // so no audit delay separates the freshness check from the wallet prompt.
       if (data.beforeSign && !(await data.beforeSign(unsignedTx))) return false;
@@ -233,17 +238,19 @@ export default function useTransaction() {
 
       //Todo refactor to as util with Signable.
 
+      const blockchainProvider = getBrowserKoiosSubmitter(network);
+      const authorized = shouldSubmitMultisigTx(appWallet, signedAddresses.length);
       const readiness = await transactionReadiness(
         signedTx,
-        shouldSubmitMultisigTx(appWallet, signedAddresses.length),
-        getProvider(network),
+        authorized,
+        blockchainProvider,
         network,
+        appWallet,
       );
       const submitTx = readiness.ready;
       assertCurrent();
 
       if (submitTx) {
-        const blockchainProvider = getProvider(network);
         const submitResult = await submitTxWithScriptRecovery({
           txHex: signedTx,
           submitter: blockchainProvider,
@@ -269,7 +276,9 @@ export default function useTransaction() {
 
       toast({
         title: "Transaction Created",
-        description: data.toastMessage ?? "Your transaction has been created",
+        description: (authorized && readiness.nativeIssue)
+          ? `Saved as pending. ${readiness.nativeIssue}`
+          : data.toastMessage ?? "Your transaction has been created",
         duration: 10000,
       });
     },

@@ -66,7 +66,12 @@ jest.mock("@meshsdk/core-cst", () => ({
   __esModule: true,
   resolveTxHash: calculateTxHashMock,
 }));
-jest.mock("@/utils/transactionReadiness", () => ({ transactionReadiness: jest.fn(async () => ({ ready: true })) }));
+const mockReadiness = jest.fn<() => Promise<{ ready: boolean; nativeIssue?: string }>>();
+const mockNativeReadiness = jest.fn<() => { missingStakeKeyHashes: string[] }>();
+jest.mock("@/utils/transactionReadiness", () => ({
+  transactionReadiness: mockReadiness,
+  nativeScriptReadiness: mockNativeReadiness,
+}));
 
 jest.mock("@/utils/txSignUtils", () => ({
   __esModule: true,
@@ -76,14 +81,15 @@ jest.mock("@/utils/txSignUtils", () => ({
   submitTxWithScriptRecovery: submitTxWithScriptRecoveryMock,
 }));
 
-jest.mock("@/utils/get-provider", () => ({
+jest.mock("@/lib/server/koios/submission", () => ({
   __esModule: true,
-  getProvider: () => ({ submitTx: jest.fn() }),
+  getKoiosSubmitter: () => ({ submitTx: jest.fn() }),
 }));
 
 jest.mock("@/utils/multisigSDK", () => ({
   __esModule: true,
   addressToNetwork: () => 0,
+  stakeKeyHash: () => "abcd",
 }));
 
 jest.mock("@/server/db", () => ({
@@ -127,6 +133,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockReadiness.mockResolvedValue({ ready: true });
+  mockNativeReadiness.mockReturnValue({ missingStakeKeyHashes: [] });
   applyRateLimitMock.mockReturnValue(true);
   applyBotRateLimitMock.mockReturnValue(true);
   enforceBodySizeMock.mockReturnValue(true);
@@ -187,6 +195,60 @@ beforeEach(() => {
 });
 
 describe("signTransaction bot API", () => {
+  it("returns the pending reason without submitting when stake signatures are missing", async () => {
+    shouldSubmitMultisigTxMock.mockReturnValue(true);
+    mockReadiness.mockResolvedValue({ ready: false, nativeIssue: "Missing stake signatures." });
+    const res = createMockResponse();
+    await handler({
+      method: "POST", headers: makeBearerAuth(),
+      body: {
+        walletId: "wallet-1", transactionId: "tx-1", address: BOT_TEST_ADDRESS,
+        signature: "aa".repeat(64), key: "bb".repeat(32),
+      },
+    } as unknown as NextApiRequest, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+      submitted: false, pendingReason: "Missing stake signatures.",
+    }));
+    expect(submitTxWithScriptRecoveryMock).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])("only accepts a supplemental stake signature when missing (%s)", async (missing) => {
+    const pending = {
+      id: "tx-1", walletId: "wallet-1", signedAddresses: [BOT_TEST_ADDRESS],
+      rejectedAddresses: [], state: 0, txCbor: "deadbeef", txJson: "{}",
+    };
+    findTransactionMock.mockReset().mockReturnValue(pending);
+    findWalletMock
+      .mockReturnValueOnce({ id: "wallet-1", signersAddresses: [BOT_TEST_ADDRESS] })
+      .mockReturnValueOnce({ signersStakeKeys: ["stake_test"] });
+    mockNativeReadiness.mockReturnValue({ missingStakeKeyHashes: missing ? ["abcd"] : [] });
+    const witness = { publicKey: { verify: () => true }, signature: {}, witness: {} };
+    createVkeyWitnessFromHexMock
+      .mockReturnValueOnce({ ...witness, keyHashHex: "a1b2c3d4" })
+      .mockReturnValueOnce({ ...witness, keyHashHex: "abcd" });
+    if (missing) addUniqueVkeyWitnessToTxMock.mockReturnValueOnce({
+      txHex: pending.txCbor, witnessAdded: false, vkeyWitnesses: { len: () => 1 },
+    });
+    const res = createMockResponse();
+    await handler({
+      method: "POST", headers: makeBearerAuth(),
+      body: {
+        walletId: "wallet-1", transactionId: "tx-1", address: BOT_TEST_ADDRESS,
+        signature: "aa".repeat(64), key: "bb".repeat(32),
+        stakeSignature: "cc".repeat(64), stakeKey: "dd".repeat(32),
+      },
+    } as unknown as NextApiRequest, res);
+    expect(res.status).toHaveBeenCalledWith(missing ? 200 : 409);
+    if (missing) {
+      expect(updateManyTransactionMock).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ signedAddresses: { set: [BOT_TEST_ADDRESS] }, txCbor: "deadbeef-merged" }),
+      }));
+    } else {
+      expect(updateManyTransactionMock).not.toHaveBeenCalled();
+    }
+  });
+
   it("hands the before/after signer sets to the threshold notifier", async () => {
     const req = {
       method: "POST",

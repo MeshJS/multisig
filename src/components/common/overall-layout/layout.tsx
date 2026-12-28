@@ -87,8 +87,8 @@ class WalletErrorBoundary extends Component<
       return;
     }
     
-    // Handle Blockfrost/API errors
-    if (error.message.includes("Blockfrost") || error.message.includes("blockfrost") || error.message.includes("429")) {
+    // Handle Koios/API errors
+    if (error.message.includes("Koios") || error.message.includes("koios") || error.message.includes("429")) {
       console.log("[WalletErrorBoundary] API error detected, may be rate limiting");
       // Don't reload for API errors
       return;
@@ -329,7 +329,7 @@ export default function RootLayout({
         // Create or update user
         createUser({
           address: walletAddress,
-          stakeAddress,
+          stakeAddress: normalizeAddressToBech32(stakeAddress),
           drepKeyHash,
         });
       } catch (error) {

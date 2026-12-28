@@ -1,13 +1,13 @@
-/** The raw REST accessor (`BlockfrostProvider.get`), not the typed wrappers. */
+import { isKoiosNotFound } from "@/lib/koios/contracts";
+
 type AccountProvider = {
   get: (url: string) => Promise<unknown>;
 };
 
 /**
- * The DRep a stake credential currently delegates its vote to, or null when
- * it has none.
+ * Registration and current vote delegation of the wallet's stake credential.
  *
- * Reads the same Blockfrost `/accounts/{stake}` record the staking page reads
+ * Reads the same account record the staking page reads
  * for its "already delegated" check, so the v1 builder and the UI agree on
  * whether a pool delegation needs a vote delegation paired with it. Only a
  * registered (`active`) account counts: deregistration clears the ledger's
@@ -19,39 +19,28 @@ type AccountProvider = {
  * whether to overwrite a governance choice, and must not guess "none" when
  * the lookup itself failed.
  */
-export async function fetchVoteDelegation(
+export async function fetchVoteDelegationStatus(
   provider: AccountProvider,
   rewardAddress: string,
-): Promise<string | null> {
+) {
   try {
     const data = (await provider.get(`/accounts/${rewardAddress.trim()}`)) as
-      | { active?: boolean; drep_id?: string | null }
-      | null
-      | undefined;
-    if (data?.active !== true) return null;
-    const dRepId = data.drep_id;
-    return typeof dRepId === "string" && dRepId ? dRepId : null;
+      { active?: boolean; drep_id?: string | null } | null | undefined;
+    const registered = data?.active === true;
+    const id = data?.drep_id;
+    return {
+      registered,
+      dRepId: registered && typeof id === "string" && id ? id : null,
+    };
   } catch (error) {
-    if (isNotFound(error)) return null;
+    if (isKoiosNotFound(error)) return { registered: false, dRepId: null };
     throw error;
   }
 }
 
-/**
- * Mesh's `BlockfrostProvider.get` rejects with a JSON *string*
- * (`{"data":{"status_code":404,…},"headers":…,"status":404}`), not an Error,
- * so the string is parsed; object rejections are accepted too.
- */
-function isNotFound(error: unknown): boolean {
-  let value: unknown = error;
-  if (typeof value === "string") {
-    try {
-      value = JSON.parse(value);
-    } catch {
-      return false;
-    }
-  }
-  if (!value || typeof value !== "object") return false;
-  const e = value as { status?: unknown; data?: { status_code?: unknown } };
-  return e.status === 404 || e.data?.status_code === 404;
+export async function fetchVoteDelegation(
+  provider: AccountProvider,
+  rewardAddress: string,
+): Promise<string | null> {
+  return (await fetchVoteDelegationStatus(provider, rewardAddress)).dRepId;
 }
