@@ -44,6 +44,8 @@ let caller: any;
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  // Drop implementations set with mockResolvedValue so tests stay order-independent.
+  providerGet.mockReset();
   tallyFindMany.mockResolvedValue([]);
   tallyFindUnique.mockResolvedValue(null);
   tallyUpsert.mockImplementation(async ({ create }: any) => ({
@@ -112,6 +114,79 @@ describe("refreshProposalTally", () => {
 
     expect(out).toMatchObject({ yes: 3, total: 3 });
     expect(providerGet).not.toHaveBeenCalled();
+  });
+});
+
+describe("refreshProposalTally under concurrent requests", () => {
+  // Resolves the first Blockfrost page only when the test says so, keeping
+  // the first refresh in flight while the others arrive.
+  function holdBlockfrost() {
+    let release!: (items: unknown[]) => void;
+    const page = new Promise<unknown[]>((resolve) => (release = resolve));
+    providerGet.mockImplementationOnce(() => page);
+    return release;
+  }
+
+  it("walks Blockfrost once for simultaneous refreshes of the same stale tally", async () => {
+    const release = holdBlockfrost();
+
+    const requests = Array.from({ length: 5 }, () =>
+      caller.refreshProposalTally({ network: 0, proposalId: ID }),
+    );
+    // Let every request get past its cache read and reach the shared walk.
+    // Bounded, and released in `finally`, so a regression fails this test
+    // alone instead of leaving a walk in flight for the tests after it.
+    try {
+      for (let i = 0; i < 200 && tallyFindUnique.mock.calls.length < requests.length; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    } finally {
+      release([{ voter: "drep1a", vote: "yes" }]);
+    }
+    const results = await Promise.all(requests);
+
+    expect(providerGet).toHaveBeenCalledTimes(1);
+    expect(tallyUpsert).toHaveBeenCalledTimes(1);
+    for (const out of results) {
+      expect(out).toMatchObject({ proposalId: ID, yes: 1, total: 1 });
+    }
+  });
+
+  it("keeps different proposals and networks apart", async () => {
+    const other = `${"b".repeat(64)}#0`;
+    providerGet.mockResolvedValue([]);
+
+    await Promise.all([
+      caller.refreshProposalTally({ network: 0, proposalId: ID }),
+      caller.refreshProposalTally({ network: 1, proposalId: ID }),
+      caller.refreshProposalTally({ network: 0, proposalId: other }),
+    ]);
+
+    expect(providerGet).toHaveBeenCalledTimes(3);
+    expect(tallyUpsert).toHaveBeenCalledTimes(3);
+  });
+
+  it("starts a fresh walk once the previous one has finished", async () => {
+    providerGet.mockResolvedValue([]);
+
+    await caller.refreshProposalTally({ network: 0, proposalId: ID });
+    await caller.refreshProposalTally({ network: 0, proposalId: ID });
+
+    expect(providerGet).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets a failed walk be retried instead of pinning its fallback", async () => {
+    providerGet.mockRejectedValueOnce(new Error("Blockfrost down"));
+    const failed = await caller.refreshProposalTally({ network: 0, proposalId: ID });
+    expect(failed).toMatchObject({ total: 0 });
+    expect(tallyUpsert).not.toHaveBeenCalled();
+
+    providerGet.mockResolvedValueOnce([{ voter: "drep1a", vote: "no" }]);
+    const retried = await caller.refreshProposalTally({ network: 0, proposalId: ID });
+
+    expect(retried).toMatchObject({ no: 1, total: 1 });
+    expect(providerGet).toHaveBeenCalledTimes(2);
   });
 });
 

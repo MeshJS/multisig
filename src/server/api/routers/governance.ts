@@ -2,6 +2,7 @@ import { z } from "zod";
 import { createTRPCRouter, publicProcedure } from "@/server/api/trpc";
 import { getProvider } from "@/utils/get-provider";
 import { parseProposalId } from "@/lib/governance";
+import type { TRPCContext } from "@/server/api/trpc";
 
 const PAGE_SIZE = 100;
 const MAX_PAGES = 10;
@@ -70,6 +71,80 @@ const toResult = (row: TallyRow): TallyResult => ({
   updatedAt: row.updatedAt,
 });
 
+// Keyed by `${network}:${proposalId}`; an entry lives only while its walk runs.
+// Per process, which is enough: the herd it absorbs arrives at one server.
+const inFlightRefreshes = new Map<string, Promise<TallyResult>>();
+
+async function recomputeTally(
+  db: TRPCContext["db"],
+  network: number,
+  proposalId: string,
+  cached: TallyRow | null,
+): Promise<TallyResult> {
+  try {
+    const { txHash, certIndex } = parseProposalId(proposalId);
+    const provider = getProvider(network);
+
+    const latestVotes = new Map<string, TallyChoice>();
+    let capped = false;
+
+    for (let page = 1; page <= MAX_PAGES; page++) {
+      const items = (await provider.get(
+        `/governance/proposals/${txHash}/${certIndex}/votes?count=${PAGE_SIZE}&page=${page}&order=asc`,
+      )) as VoteItem[];
+
+      const list = Array.isArray(items) ? items : [];
+
+      for (const item of list) {
+        const key = item.voter_hot_id ?? item.voter ?? item.tx_hash;
+        if (!key) continue;
+        const vote = (item.vote ?? "").toLowerCase();
+        if (vote === "yes" || vote === "no" || vote === "abstain") {
+          latestVotes.set(key, vote);
+        }
+      }
+
+      if (list.length < PAGE_SIZE) {
+        break;
+      }
+
+      if (page === MAX_PAGES) {
+        capped = true;
+      }
+    }
+
+    let yes = 0;
+    let no = 0;
+    let abstain = 0;
+    for (const choice of latestVotes.values()) {
+      if (choice === "yes") yes++;
+      else if (choice === "no") no++;
+      else abstain++;
+    }
+    const total = yes + no + abstain;
+
+    const row = await db.proposalTally.upsert({
+      where: { network_proposalId: { network, proposalId } },
+      create: { network, proposalId, yes, no, abstain, total, capped },
+      update: { yes, no, abstain, total, capped },
+    });
+
+    return toResult(row);
+  } catch {
+    // Blockfrost failed — fall back to the (stale) cached row if we have one,
+    // otherwise a zeroed tally so the card just renders "no votes".
+    if (cached) return toResult(cached);
+    return {
+      proposalId,
+      yes: 0,
+      no: 0,
+      abstain: 0,
+      total: 0,
+      capped: false,
+    };
+  }
+}
+
 export const governanceRouter = createTRPCRouter({
   getProposalTallies: publicProcedure
     .input(
@@ -119,67 +194,19 @@ export const governanceRouter = createTRPCRouter({
         return toResult(cached);
       }
 
-      try {
-        const { txHash, certIndex } = parseProposalId(proposalId);
-        const provider = getProvider(network);
+      // Concurrent refreshes of the same stale tally share one Blockfrost
+      // walk. Every visitor whose list loads after the TTL lapses asks for the
+      // same ids at once, and without this each request paged through up to
+      // MAX_PAGES of votes on its own, multiplying upstream calls by the
+      // number of visitors for an identical result.
+      const key = `${network}:${proposalId}`;
+      const running = inFlightRefreshes.get(key);
+      if (running) return running;
 
-        const latestVotes = new Map<string, TallyChoice>();
-        let capped = false;
-
-        for (let page = 1; page <= MAX_PAGES; page++) {
-          const items = (await provider.get(
-            `/governance/proposals/${txHash}/${certIndex}/votes?count=${PAGE_SIZE}&page=${page}&order=asc`,
-          )) as VoteItem[];
-
-          const list = Array.isArray(items) ? items : [];
-
-          for (const item of list) {
-            const key = item.voter_hot_id ?? item.voter ?? item.tx_hash;
-            if (!key) continue;
-            const vote = (item.vote ?? "").toLowerCase();
-            if (vote === "yes" || vote === "no" || vote === "abstain") {
-              latestVotes.set(key, vote);
-            }
-          }
-
-          if (list.length < PAGE_SIZE) {
-            break;
-          }
-
-          if (page === MAX_PAGES) {
-            capped = true;
-          }
-        }
-
-        let yes = 0;
-        let no = 0;
-        let abstain = 0;
-        for (const choice of latestVotes.values()) {
-          if (choice === "yes") yes++;
-          else if (choice === "no") no++;
-          else abstain++;
-        }
-        const total = yes + no + abstain;
-
-        const row = await ctx.db.proposalTally.upsert({
-          where: { network_proposalId: { network, proposalId } },
-          create: { network, proposalId, yes, no, abstain, total, capped },
-          update: { yes, no, abstain, total, capped },
-        });
-
-        return toResult(row);
-      } catch {
-        // Blockfrost failed — fall back to the (stale) cached row if we have one,
-        // otherwise a zeroed tally so the card just renders "no votes".
-        if (cached) return toResult(cached);
-        return {
-          proposalId,
-          yes: 0,
-          no: 0,
-          abstain: 0,
-          total: 0,
-          capped: false,
-        };
-      }
+      const refresh = recomputeTally(ctx.db, network, proposalId, cached).finally(
+        () => inFlightRefreshes.delete(key),
+      );
+      inFlightRefreshes.set(key, refresh);
+      return refresh;
     }),
 });
