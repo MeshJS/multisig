@@ -9,8 +9,8 @@ import { csl } from "@meshsdk/core-csl";
 import { resolveTxHash } from "@meshsdk/core-cst";
 import { test, expect } from "../fixtures/authFixture";
 import { getWallet, loadContext } from "../helpers/contextLoader";
+import { legacyPaymentScript } from "../../scripts/ci/framework/walletScripts";
 import {
-  buildTwoOfThreeScript,
   getPendingTransactionsRest,
   trpcMutate,
 } from "../helpers/apiHelpers";
@@ -280,7 +280,7 @@ for (const scenario of plutusCases) {
           throw new Error(
             "A funding hash was already recorded. Inspect chain/pending state and recover that proposal before retrying; refusing to fund again.",
           );
-        const native = await buildTwoOfThreeScript(context.signerAddresses);
+        const native = legacyPaymentScript(wallet.signerAddresses, 2, context.networkId);
         expect(native.address).toBe(wallet.walletAddress);
         let funding:
           | Awaited<ReturnType<typeof provider.fetchAddressUTxOs>>[number]
@@ -430,7 +430,7 @@ for (const scenario of plutusCases) {
                   const stored = await new Promise<string | undefined>(
                     (resolve, reject) => {
                       const request = indexedDB.open("keyval-store");
-                      request.onerror = () => reject(request.error);
+                      request.onerror = () => reject(request.error ?? new Error("Cannot open the wallet store"));
                       request.onsuccess = () => {
                         const db = request.result;
                         const read = db
@@ -443,7 +443,7 @@ for (const scenario of plutusCases) {
                         };
                         read.onerror = () => {
                           db.close();
-                          reject(read.error);
+                          reject(read.error ?? new Error("Cannot read wallet UTxOs"));
                         };
                       };
                     },

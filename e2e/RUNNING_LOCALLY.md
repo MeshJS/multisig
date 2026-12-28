@@ -259,7 +259,9 @@ docker compose -f docker-compose.playwright.yml --env-file .env.playwright down 
 
 1. Bootstrap creates three multisig wallets (`legacy`, `hierarchical`, and `sdk`) in
    the app DB and writes their wallet IDs, script addresses, and signer addresses to
-   `ci-wallet-context.json`.
+   `ci-wallet-context.json`. Keep the original CI signer order for the funded legacy
+   and hierarchical addresses. The imported pending transaction tests also load
+   the nested script as a Summon wallet using its original address and CBOR.
 
 2. `global-setup.ts` validates env vars and caches the context JSON for the test run.
 
@@ -272,6 +274,9 @@ docker compose -f docker-compose.playwright.yml --env-file .env.playwright down 
    - Signer 0 proposes a transaction from `/wallets/{id}/transactions/new`.
    - The test verifies the pending transaction is still below threshold and only the
      proposer has signed before the second signer acts.
+   - The second signer must review a transfer to a different payment script.
+     Two addresses controlled by the same script can differ in staking details
+     and proceed directly to signing.
    - The `window.cardano.meshci` mock intercepts `signTx` and bridges to
      `MeshWallet.signTx` in Node.js using the corresponding mnemonic.
    - Signer 1 signs from `/wallets/{id}/transactions`, reaching the 2-of-3 threshold

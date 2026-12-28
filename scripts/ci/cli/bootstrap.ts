@@ -1,5 +1,6 @@
 import { BotWalletRole } from "@prisma/client";
 import { createPrismaClient } from "../framework/prismaClient";
+import { legacyPaymentScript, signerOrderScript } from "../framework/walletScripts";
 import { stringifyRedacted } from "../framework/redact";
 import { requireEnv, parseWalletTypesEnv } from "../framework/env";
 import { parseMnemonic } from "../framework/mnemonic";
@@ -202,12 +203,42 @@ async function main() {
   let sdkStakeAddress: string | undefined;
 
   for (const walletType of walletTypes) {
-    const basePayload: Record<string, unknown> = {
+    const walletFields = {
       name: `CI ${walletType} Wallet ${Date.now()}`,
       description: `CI ${walletType} wallet smoke test`,
       signersAddresses: signerAddresses,
       signersDescriptions: signerDescriptions,
       numRequiredSigners: numRequired,
+    };
+
+    // New API wallets sort payment keys. Seed the historical row directly so
+    // the legacy slot retains its funded address and its own DRep credential.
+    if (walletType === "legacy") {
+      const { address, scriptCbor } = legacyPaymentScript(signerAddresses, numRequired, networkId);
+      const legacy = await prisma.wallet.create({
+        data: {
+          ...walletFields,
+          ownerAddress: primaryBot.paymentAddress,
+          type: "atLeast",
+          scriptCbor,
+          signersStakeKeys: signerAddresses.map(() => ""),
+          signersDRepKeys: signerAddresses.map(() => ""),
+        },
+        select: { id: true },
+      });
+      await prisma.walletBotAccess.createMany({
+        data: signerBots.map(({ botId }) => ({
+          walletId: legacy.id,
+          botId,
+          role: BotWalletRole.cosigner,
+        })),
+      });
+      createdWallets.push({ type: walletType, walletId: legacy.id, walletAddress: address, signerAddresses });
+      continue;
+    }
+
+    const basePayload: Record<string, unknown> = {
+      ...walletFields,
       scriptType: "atLeast",
       network: networkId,
     };
@@ -216,13 +247,7 @@ async function main() {
       basePayload.scriptType = "all";
       basePayload.paymentNativeScript = {
         type: "all",
-        scripts: [
-          {
-            type: "atLeast",
-            required: Math.min(requiredSigners, paymentKeyHashes.length),
-            scripts: paymentKeyHashes.map((keyHash) => ({ type: "sig", keyHash })),
-          },
-        ],
+        scripts: [signerOrderScript(signerAddresses, numRequired)],
       } satisfies PaymentNativeScript;
     }
 
@@ -260,8 +285,7 @@ async function main() {
       });
     }
 
-    // "legacy" is the ring's payment-only slot. Historical imports are
-    // exercised separately in the tRPC suite. Never rewrite API metadata.
+    // Keep the API's script selection intact for newly created wallets.
     const created = await prisma.wallet.findUniqueOrThrow({
       where: { id: createWalletBody.walletId },
       select: { scriptCbor: true, rawImportBodies: true },

@@ -16,7 +16,7 @@ CI runs these stages in order:
 1. **Bootstrap** (`cli/bootstrap.ts`)
    - Derives signer payment addresses from mnemonic secrets and matching stake (reward) addresses from those base addresses.
    - Provisions one bot key per signer address.
-   - Creates test wallets (`legacy`, `hierarchical`, `sdk`).
+   - Seeds the historical `legacy` wallet in signer order and creates `hierarchical` and `sdk` wallets through the API. Keep the CI signer order stable to reuse the funded legacy address. The separate create-wallet scenario covers new payment-only wallets.
    - For **SDK** wallets, always attaches `signersStakeKeys` so the wallet matches production “SDK multisig” staking (native script role `2` alongside payment `0` and DRep `3`).
    - Grants all signer bots cosigner access to created wallets.
    - Writes a versioned context JSON consumed by all later steps.
@@ -198,7 +198,7 @@ Runs after the early discovery and ADA route-health checks, before request-heavy
 
 Runs when both `legacy` and `sdk` wallets are in context. Requires `CI_DREP_ANCHOR_URL`.
 
-For each wallet type the scenario runs a pre-hygiene step followed by two sequential phases — register then retire — leaving the wallet in its pre-test DRep state. The legacy and SDK wallet branches run in parallel because they spend from distinct multisig wallets, while each branch keeps its register-before-retire ordering:
+Each wallet needs enough spendable ADA for the DRep deposit and fees. The scenario checks for an existing registration, then registers and retires the DRep. The legacy and SDK branches run in parallel when their payment scripts differ. If signer order is already sorted, the two addresses share a DRep credential and the branches run sequentially.
 
 **Pre-hygiene step** — checks on-chain DRep state via `GET /api/v1/drepInfo`. If the DRep is already registered (e.g. from a previous incomplete run), it proposes a `retire` tx, signs with both signers, and waits for on-chain confirmation. If the broadcast is rejected with `DRepNotRegistered` or similar errors, the credential is treated as already clean (stale Koios cache false-positive) and the step succeeds silently.
 

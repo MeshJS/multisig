@@ -90,7 +90,7 @@ test.describe("staking UI", () => {
     await mockRead(page, "drep", () => details);
     await mode.selectOption({ label: "Choose a DRep (opens Governance)" });
     const directory = `/wallets/${wallet.walletId}/governance/drep`;
-    await expect(page).toHaveURL(`**${directory}`);
+    await expect(page).toHaveURL(directory);
     await expect(page.getByRole("button", { name: "Active", exact: true })).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByRole("link", { name: "active DRep 1", exact: true })).toHaveAttribute("href", `${directory}/${drepId}`);
     const next = page.getByRole("button", { name: "Next page" });
@@ -108,7 +108,7 @@ test.describe("staking UI", () => {
     await expect(dialog.getByRole("button", { name: "Register stake and delegate vote" })).toBeVisible();
     await page.keyboard.press("Escape");
     await page.getByRole("link", { name: /Back to staking/ }).click();
-    await expect(page).toHaveURL(`**/wallets/${wallet.walletId}/staking`);
+    await expect(page).toHaveURL(`/wallets/${wallet.walletId}/staking`);
   });
 
   test("active stake exposes delegate and deregister actions", async ({

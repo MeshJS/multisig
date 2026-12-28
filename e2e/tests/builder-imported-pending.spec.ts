@@ -1,10 +1,10 @@
 import { registerMockedChain, expectReads, mockRead } from "../helpers/koiosMocks";
-import { MeshTxBuilder } from "@meshsdk/core";
+import { MeshTxBuilder, serializeNativeScript } from "@meshsdk/core";
 import { csl } from "@meshsdk/core-csl";
 import superjson from "superjson";
 import { test, expect } from "../fixtures/authFixture";
 import { getWallet, loadContext } from "../helpers/contextLoader";
-import { buildTwoOfThreeScript } from "../helpers/apiHelpers";
+import { legacyPaymentScript, signerOrderScript } from "../../scripts/ci/framework/walletScripts";
 import {
   FAKE_UTXO_TX_HASH,
   mockTxFlowReads,
@@ -15,29 +15,39 @@ registerMockedChain();
 
 // Full application routes and real codecs. Pending rows and chain responses are
 // boundary fixtures: no proposal is persisted and no transaction is broadcast.
-for (const entry of [
-  "deep link",
-  "pending picker",
-  "transaction card",
+for (const [origin, entry] of [
+  ["legacy", "deep link"],
+  ["legacy", "pending picker"],
+  ["legacy", "transaction card"],
+  ["Summon", "deep link"],
 ] as const) {
-  test(`legacy imported transfer loads, edits and rebuilds via ${entry}`, async ({
+  test(`${origin} imported transfer loads, edits and rebuilds via ${entry}`, async ({
     page,
     authenticateAs,
   }) => {
     const context = loadContext();
-    const wallet = getWallet(context, "legacy");
-    const { scriptCbor, address } = await buildTwoOfThreeScript(
-      wallet.signerAddresses,
-    );
+    const summon = origin === "Summon";
+    const wallet = getWallet(context, summon ? "hierarchical" : "legacy");
+    const { scriptCbor, address } = summon
+      ? serializeNativeScript(
+          { type: "all", scripts: [signerOrderScript(wallet.signerAddresses, 2)] },
+          undefined, context.networkId, true,
+        )
+      : legacyPaymentScript(wallet.signerAddresses, 2, context.networkId);
+    if (!scriptCbor) throw new Error("Missing imported payment script");
     expect(address).toBe(wallet.walletAddress);
+    const description = summon ? "Summon imported transfer" : "Legacy imported transfer";
     const walletRecord = {
       id: wallet.walletId,
       name: "Phase 2 browser wallet",
       description: "",
-      type: "atLeast",
+      type: summon ? "all" : "atLeast",
       numRequiredSigners: 2,
       scriptCbor,
-      rawImportBodies: { paymentScriptMode: "sorted" },
+      // The nested API wallet alone would not exercise the Summon import path.
+      rawImportBodies: summon
+        ? { multisig: { address, payment_script: scriptCbor, stake_script: null } }
+        : null,
       signersAddresses: wallet.signerAddresses,
       signersDescriptions: [],
       signersStakeKeys: [],
@@ -137,7 +147,7 @@ for (const entry of [
         signedAddresses: context.signerAddresses.slice(0, 1),
         rejectedAddresses: [],
         state: 0,
-        description: "Legacy imported transfer",
+        description,
         createdAt: new Date(),
         updatedAt: new Date(),
         txHash: null,
@@ -201,7 +211,7 @@ for (const entry of [
       await picker.getByTestId(`load-pending-tx-${id}`).click();
     }
     await expect(page.getByTestId("tx-builder-editing-banner")).toContainText(
-      "Legacy imported transfer",
+      description,
     );
     await expect(
       page.locator('[data-testid^="tx-flow-node-draftout:"]'),

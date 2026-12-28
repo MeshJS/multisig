@@ -19,6 +19,7 @@ import type { CIWalletType } from "../helpers/contextLoader";
 import type { UTxO } from "@meshsdk/core";
 import { getKoiosReader } from "../../src/lib/server/koios/reader";
 import { mockRead } from "../helpers/koiosMocks";
+import { sharePaymentScript } from "../../scripts/ci/framework/walletScripts";
 import type { Page } from "@playwright/test";
 import jwt from "jsonwebtoken";
 const { sign } = jwt;
@@ -135,7 +136,7 @@ async function waitForSelectedInputUtxos(
   const selectedCount = await page
     .waitForFunction(
       () => {
-        const match = document.body.innerText.match(/Input UTxOs \((\d+)\)/);
+        const match = /Input UTxOs \((\d+)\)/.exec(document.body.innerText);
         const count = match ? Number(match[1]) : 0;
         return count > 0 ? count : false;
       },
@@ -146,7 +147,7 @@ async function waitForSelectedInputUtxos(
       await page
         .getByRole("button", { name: /select multisig utxos/i })
         .click({ timeout: 2_000 })
-        .catch(() => {});
+        .catch(() => undefined);
 
       const state = await page
         .evaluate(() => ({
@@ -331,7 +332,7 @@ test.describe("ring transfer", () => {
       await page.waitForFunction(
         () => document.querySelectorAll('[role="dialog"][data-state="open"]').length === 0,
         { timeout: 30_000 },
-      ).catch(() => {});
+      ).catch(() => undefined);
 
       // Submit — the hook calls activeWallet.signTx (bridges to meshSign) then
       // calls createTransaction tRPC mutation and redirects to transactions page.
@@ -405,21 +406,21 @@ test.describe("ring transfer", () => {
         page.locator(`[data-testid="sign-button-${transactionId}"]`),
       ).toBeVisible();
 
-      // A different wallet's script address requires an independent review by
-      // this signer before the wallet is asked to sign.
-      await page.click(`[data-testid="sign-button-${transactionId}"]`);
-      const reviewDialog = page.getByTestId("pending-risk-dialog");
-      await expect(reviewDialog).toBeVisible({ timeout: 90_000 });
-      await expect(reviewDialog).toContainText(dstWallet.walletAddress);
-      // These are multisig payments, not anyone-can-spend outputs.
-      await expect(reviewDialog.getByRole("checkbox")).toHaveCount(0);
-      const continueSigning = reviewDialog.getByRole("button", {
-        name: "Continue to signing",
-      });
-      await expect(continueSigning).toBeEnabled();
+      // Different addresses may share the same payment script. In that case
+      // signing can submit immediately, so arm the listeners before the click.
+      const sameScript = sharePaymentScript(srcWallet.walletAddress, dstWallet.walletAddress);
+      const signButton = page.getByTestId(`sign-button-${transactionId}`);
+      let submitButton = signButton;
+      if (!sameScript) {
+        await signButton.click();
+        const reviewDialog = page.getByTestId("pending-risk-dialog");
+        await expect(reviewDialog).toBeVisible({ timeout: 90_000 });
+        await expect(reviewDialog).toContainText(dstWallet.walletAddress);
+        await expect(reviewDialog.getByRole("checkbox")).toHaveCount(0);
+        submitButton = reviewDialog.getByRole("button", { name: "Continue to signing" });
+        await expect(submitButton).toBeEnabled();
+      }
 
-      // Register the response wait before continuing, and await both together
-      // so a timeout cannot leave an unhandled response-wait rejection.
       const [updateTransactionResponse] = await Promise.all([
         page.waitForResponse(
           (response) =>
@@ -427,10 +428,10 @@ test.describe("ring transfer", () => {
             response.request().method() === "POST",
           { timeout: 90_000 },
         ),
-        continueSigning.click(),
         page.waitForSelector('[data-testid="tx-broadcast-success"]', {
           timeout: 90_000,
         }),
+        submitButton.click(),
       ]);
       expect(
         updateTransactionResponse.ok(),
