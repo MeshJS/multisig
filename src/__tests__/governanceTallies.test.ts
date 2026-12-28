@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
+import type { governanceRouter } from "@/server/api/routers/governance";
+import type { TRPCContext } from "@/server/api/trpc";
 
 /**
  * The governance router's proposal tallies. Both procedures are public, and
@@ -7,13 +9,10 @@ import { beforeEach, describe, expect, it, jest } from "@jest/globals";
  * thing standing between an anonymous caller and both of those.
  */
 
-/* eslint-disable @typescript-eslint/no-explicit-any */
-type AnyAsyncMock = jest.Mock<(...args: any[]) => any>;
-
-const proposalVotes = jest.fn() as AnyAsyncMock;
-const tallyFindMany = jest.fn() as AnyAsyncMock;
-const tallyFindUnique = jest.fn() as AnyAsyncMock;
-const tallyUpsert = jest.fn() as AnyAsyncMock;
+const proposalVotes = jest.fn<(network: 0 | 1, hash: string, index: number) => Promise<unknown[]>>();
+const tallyFindMany = jest.fn<(args: object) => Promise<unknown[]>>();
+const tallyFindUnique = jest.fn<(args: object) => Promise<unknown>>();
+const tallyUpsert = jest.fn<(args: { create: object }) => Promise<object>>();
 
 // ESM-mode mocking: the router pulls superjson (ESM-only), so this suite is
 // registered in ESM_TESTS and mocks with unstable_mockModule.
@@ -39,18 +38,20 @@ function ctx() {
   };
 }
 
-let caller: any;
+let caller: ReturnType<typeof governanceRouter.createCaller>;
 
 beforeEach(async () => {
   jest.clearAllMocks();
+  // Drop implementations set with mockResolvedValue so tests stay order-independent.
+  proposalVotes.mockReset();
   tallyFindMany.mockResolvedValue([]);
   tallyFindUnique.mockResolvedValue(null);
-  tallyUpsert.mockImplementation(async ({ create }: any) => ({
+  tallyUpsert.mockImplementation(async ({ create }) => ({
     ...create,
     updatedAt: new Date(),
   }));
   const { governanceRouter } = await import("@/server/api/routers/governance");
-  caller = (governanceRouter as any).createCaller(ctx());
+  caller = governanceRouter.createCaller(ctx() as unknown as TRPCContext);
 });
 
 describe("refreshProposalTally", () => {
@@ -110,6 +111,87 @@ describe("refreshProposalTally", () => {
 
     expect(out).toMatchObject({ yes: 3, total: 3 });
     expect(proposalVotes).not.toHaveBeenCalled();
+  });
+});
+
+describe("refreshProposalTally under concurrent requests", () => {
+  it("reads Koios once for simultaneous refreshes of the same stale tally", async () => {
+    let release!: (items: unknown[]) => void;
+    const votes = new Promise<unknown[]>((resolve) => { release = resolve; });
+    proposalVotes.mockReturnValueOnce(votes);
+
+    const requests = Array.from({ length: 5 }, () =>
+      caller.refreshProposalTally({ network: 0, proposalId: ID }),
+    );
+    // Let every request get past its cache read and reach the shared refresh.
+    // Bounded, and released in `finally`, so a regression fails this test
+    // alone instead of leaving a refresh in flight for the tests after it.
+    try {
+      for (let i = 0; i < 200 && tallyFindUnique.mock.calls.length < requests.length; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    } finally {
+      release([{ voter_role: "DRep", voter_id: "a", vote: "Yes" }]);
+    }
+    const results = await Promise.all(requests);
+
+    expect(proposalVotes).toHaveBeenCalledTimes(1);
+    expect(tallyUpsert).toHaveBeenCalledTimes(1);
+    for (const out of results) {
+      expect(out).toMatchObject({ proposalId: ID, yes: 1, total: 1 });
+    }
+  });
+
+  it("keeps different proposals and networks apart", async () => {
+    const other = `${"b".repeat(64)}#0`;
+    proposalVotes.mockResolvedValue([]);
+
+    await Promise.all([
+      caller.refreshProposalTally({ network: 0, proposalId: ID }),
+      caller.refreshProposalTally({ network: 1, proposalId: ID }),
+      caller.refreshProposalTally({ network: 0, proposalId: other }),
+    ]);
+
+    expect(proposalVotes).toHaveBeenCalledTimes(3);
+    expect(tallyUpsert).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads Koios again after a completed refresh if the cache still misses", async () => {
+    proposalVotes.mockResolvedValue([]);
+
+    await caller.refreshProposalTally({ network: 0, proposalId: ID });
+    await caller.refreshProposalTally({ network: 0, proposalId: ID });
+
+    expect(proposalVotes).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the stale tally when Koios fails without overwriting it", async () => {
+    const stale = {
+      proposalId: ID, yes: 2, no: 1, abstain: 0, total: 3, capped: false,
+      updatedAt: new Date(0),
+    };
+    tallyFindUnique.mockResolvedValueOnce(stale);
+    proposalVotes.mockRejectedValueOnce(new Error("Koios down"));
+
+    const out = await caller.refreshProposalTally({ network: 1, proposalId: ID });
+
+    expect(out).toEqual(stale);
+    expect(proposalVotes).toHaveBeenCalledTimes(1);
+    expect(tallyUpsert).not.toHaveBeenCalled();
+  });
+
+  it("lets a failed refresh be retried instead of pinning its fallback", async () => {
+    proposalVotes.mockRejectedValueOnce(new Error("Koios down"));
+    const failed = await caller.refreshProposalTally({ network: 0, proposalId: ID });
+    expect(failed).toMatchObject({ total: 0 });
+    expect(tallyUpsert).not.toHaveBeenCalled();
+
+    proposalVotes.mockResolvedValueOnce([{ voter_role: "DRep", voter_id: "a", vote: "No" }]);
+    const retried = await caller.refreshProposalTally({ network: 0, proposalId: ID });
+
+    expect(retried).toMatchObject({ no: 1, total: 1 });
+    expect(proposalVotes).toHaveBeenCalledTimes(2);
   });
 });
 

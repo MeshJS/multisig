@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { createTRPCRouter, publicProcedure } from "@/server/api/trpc";
+import { createTRPCRouter, publicProcedure, type TRPCContext } from "@/server/api/trpc";
 import { proposalVotes } from "@/lib/server/koios/votes";
 import { parseProposalId } from "@/lib/governance";
 
@@ -46,6 +46,56 @@ const toResult = (row: TallyRow): TallyResult => ({
   capped: row.capped,
   updatedAt: row.updatedAt,
 });
+
+// Share the Koios read and database write per network and proposal in this process.
+const inFlightRefreshes = new Map<string, Promise<TallyResult>>();
+
+async function recomputeTally(
+  db: TRPCContext["db"],
+  network: number,
+  proposalId: string,
+  cached: TallyRow | null,
+): Promise<TallyResult> {
+  try {
+    const { txHash, certIndex } = parseProposalId(proposalId);
+    const rows = await proposalVotes(network === 0 ? 0 : 1, txHash, certIndex);
+    const latestVotes = new Map<string, TallyChoice>();
+    for (const { voter_role, voter_id, vote } of rows) {
+      latestVotes.set(`${voter_role}:${voter_id}`, vote.toLowerCase() as TallyChoice);
+    }
+    // The shared transport either completes every page or rejects the read.
+    const capped = false;
+    let yes = 0;
+    let no = 0;
+    let abstain = 0;
+    for (const choice of latestVotes.values()) {
+      if (choice === "yes") yes++;
+      else if (choice === "no") no++;
+      else abstain++;
+    }
+    const total = yes + no + abstain;
+
+    const row = await db.proposalTally.upsert({
+      where: { network_proposalId: { network, proposalId } },
+      create: { network, proposalId, yes, no, abstain, total, capped },
+      update: { yes, no, abstain, total, capped },
+    });
+
+    return toResult(row);
+  } catch {
+    // If the refresh fails, return the stale cached row when available,
+    // otherwise a zeroed tally so the card just renders "no votes".
+    if (cached) return toResult(cached);
+    return {
+      proposalId,
+      yes: 0,
+      no: 0,
+      abstain: 0,
+      total: 0,
+      capped: false,
+    };
+  }
+}
 
 export const governanceRouter = createTRPCRouter({
   getProposalTallies: publicProcedure
@@ -96,44 +146,15 @@ export const governanceRouter = createTRPCRouter({
         return toResult(cached);
       }
 
-      try {
-        const { txHash, certIndex } = parseProposalId(proposalId);
-        const rows = await proposalVotes(network === 0 ? 0 : 1, txHash, certIndex);
-        const latestVotes = new Map<string, TallyChoice>();
-        for (const { voter_role, voter_id, vote } of rows) {
-          latestVotes.set(`${voter_role}:${voter_id}`, vote.toLowerCase() as TallyChoice);
-        }
-        // The shared transport either completes every page or rejects the read.
-        const capped = false;
-        let yes = 0;
-        let no = 0;
-        let abstain = 0;
-        for (const choice of latestVotes.values()) {
-          if (choice === "yes") yes++;
-          else if (choice === "no") no++;
-          else abstain++;
-        }
-        const total = yes + no + abstain;
+      // Once the cache expires, many visitors can request the same tally at once.
+      const key = `${network}:${proposalId}`;
+      const running = inFlightRefreshes.get(key);
+      if (running) return running;
 
-        const row = await ctx.db.proposalTally.upsert({
-          where: { network_proposalId: { network, proposalId } },
-          create: { network, proposalId, yes, no, abstain, total, capped },
-          update: { yes, no, abstain, total, capped },
-        });
-
-        return toResult(row);
-      } catch {
-        // Koios failed — fall back to the (stale) cached row if we have one,
-        // otherwise a zeroed tally so the card just renders "no votes".
-        if (cached) return toResult(cached);
-        return {
-          proposalId,
-          yes: 0,
-          no: 0,
-          abstain: 0,
-          total: 0,
-          capped: false,
-        };
-      }
+      const refresh = recomputeTally(ctx.db, network, proposalId, cached).finally(
+        () => inFlightRefreshes.delete(key),
+      );
+      inFlightRefreshes.set(key, refresh);
+      return refresh;
     }),
 });
