@@ -155,6 +155,21 @@ export const TRACKS: Track[] = [
     ],
   },
   {
+    name: "Staking & delegation",
+    sub: "Pools · DReps",
+    items: [
+      {
+        label: "Delegation",
+        start: 8,
+        span: 1,
+        status: "in-progress",
+        owner: "A",
+        detail:
+          "Staking shows the current pool and withdrawable rewards. Signers can browse active DReps, delegate the multisig’s vote and see its current choice on both Staking and Governance.",
+      },
+    ],
+  },
+  {
     name: "Bot & agent platform",
     sub: "Early · M7 freed",
     items: [
@@ -277,6 +292,15 @@ export const TRACKS: Track[] = [
         detail:
           "Extend Playwright to the Sign-Off flows; transaction-builder and tRPC integration tests (#255).",
       },
+      {
+        label: "Signing",
+        start: 8,
+        span: 1,
+        status: "in-progress",
+        owner: "A",
+        detail:
+          "Check payment and stake signatures independently before submission. Pending transactions identify missing signatures and let signers retry without duplicating approvals.",
+      },
     ],
   },
   {
@@ -359,7 +383,7 @@ export const TRACKS: Track[] = [
         status: "in-progress",
         owner: "A",
         detail:
-          "Moved wallet data, transactions, governance, scheduled jobs and CI from Blockfrost to Koios. Live network checks are pending.",
+          "Moved wallet data, transactions, governance, scheduled jobs and CI from Blockfrost to Koios. DRep directory reads passed on preprod and mainnet. Release checks remain open.",
       },
       {
         label: "Audit",

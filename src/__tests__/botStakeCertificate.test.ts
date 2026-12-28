@@ -169,6 +169,11 @@ describe("botStakeCertificate delegation and the existing DRep", () => {
     await handler(stakeRequest({ action: "delegate", poolId: POOL_ID }), res);
 
     expect(res.status).toHaveBeenCalledWith(201);
+    expect(createPendingMock.mock.calls[0]?.[1]).toMatchObject({
+      proposerAddress: SIGNER,
+      initialSignedAddresses: [],
+      notificationCreatorAddress: null,
+    });
     expect(providerGetMock).toHaveBeenCalledWith(`/accounts/${REWARD_ADDRESS}`);
     expect(certificates()).toEqual([
       { method: "delegateStakeCertificate", args: [REWARD_ADDRESS, POOL_ID] },

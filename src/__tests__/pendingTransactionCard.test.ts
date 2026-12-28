@@ -23,6 +23,8 @@ const mockDecision = jest.fn(async () => ({
   acknowledged: true,
 }));
 const mockReadiness = jest.fn(async () => ({ ready: true }));
+const mockNativeReadiness = jest.fn((): { nativeIssue?: string } => ({}));
+const mockRequiredKeys = jest.fn(() => ["collateral-owner"]);
 const mockWitness = jest.fn(() => true);
 let mockCurrent = true;
 let mockSignClick: (() => Promise<void>) | undefined;
@@ -111,7 +113,8 @@ jest.mock("@/utils/txSignUtils", () => ({
 }));
 jest.mock("@/utils/transactionReadiness", () => ({
   hasVerifiedPaymentWitness: () => mockWitness(),
-  requiredSignerKeyHashes: () => ["collateral-owner"],
+  nativeScriptReadiness: () => mockNativeReadiness(),
+  requiredSignerKeyHashes: () => mockRequiredKeys(),
   transactionReadiness: () => mockReadiness(),
 }));
 // Exercise the card's actual signing path and the real guard/codec. Browser tests
@@ -175,6 +178,9 @@ function render(
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockSignClick = undefined;
+  mockRequiredKeys.mockReturnValue(["collateral-owner"]);
+  mockNativeReadiness.mockReturnValue({});
   mockCurrent = true;
   mockSign.mockResolvedValue("signed");
   mockDecision.mockResolvedValue({ accepted: true, acknowledged: true });
@@ -296,4 +302,24 @@ test("acknowledgment cannot override missing collateral witnesses", async () => 
   expect(mockUpdate).toHaveBeenCalledWith(
     expect.objectContaining({ state: 0 }),
   );
+});
+
+test("a signer can supply a missing stake signature without a second approval", async () => {
+  mockRequiredKeys.mockReturnValue([]);
+  mockNativeReadiness.mockReturnValue({ nativeIssue: "Missing stake signatures." });
+  const signer = address("key");
+  const html = render("{}", [signer]);
+  expect(html).toContain("Missing stake signatures.");
+  expect(html).not.toContain('title="Reject"');
+  await mockSignClick!();
+  expect(mockSubmit).toHaveBeenCalledTimes(1);
+  expect(mockUpdate).toHaveBeenCalledWith(
+    expect.objectContaining({ signedAddresses: [signer], state: 1 }),
+  );
+});
+
+test("a fully witnessed pending card does not invite a duplicate approval", () => {
+  mockRequiredKeys.mockReturnValue([]);
+  render("{}", [address("key")]);
+  expect(mockSignClick).toBeUndefined();
 });

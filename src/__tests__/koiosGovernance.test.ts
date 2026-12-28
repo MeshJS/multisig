@@ -108,6 +108,67 @@ it("keeps registration separate from activity and propagates an unavailable endp
   ).toBe(true);
 });
 
+it("filters the registered directory before paging and only loads visible metadata", async () => {
+  const reader = getGovernanceReader(0);
+  const ids = Array.from({ length: 80 }, (_, i) => "drep" + String(i).padStart(2, "0"));
+  const metadataIds: string[][] = [];
+  mock.mockImplementation(async (input, init) => {
+    if (typeof input !== "string") throw new Error("Expected a Koios URL");
+    const url = new URL(input);
+    if (url.pathname.endsWith("/drep_list")) {
+      expect(url.searchParams.get("registered")).toBe("eq.true");
+      expect(url.searchParams.get("order")).toBe("drep_id.asc");
+      return Response.json(ids.map((drep_id) => ({ drep_id })));
+    }
+    if (typeof init?.body !== "string") throw new Error("Expected a JSON body");
+    const batch = (JSON.parse(init.body) as { _drep_ids: string[] })._drep_ids;
+    if (url.pathname.endsWith("/drep_metadata")) {
+      metadataIds.push(batch);
+      return Response.json([]);
+    }
+    return Response.json(batch.reverse().map((drep_id) => ({
+      ...record,
+      drep_id,
+      active: drep_id >= "drep76",
+      drep_status: drep_id === "drep79" ? "deregistered" : "registered",
+      amount: drep_id === "drep00" ? "9007199254740993" : "1",
+    })));
+  });
+  const [first, second] = await Promise.all([
+    reader.directory(1, 2, "asc", "active"),
+    reader.directory(2, 2, "asc", "active"),
+  ]);
+  expect(first.counts).toEqual({ all: 79, active: 3, inactive: 76 });
+  expect(first.totalLovelace).toBe("9007199254741071");
+  expect(second.counts).toEqual(first.counts);
+  expect(first.profiles.map((p) => p.details.drep_id)).toEqual(["drep76", "drep77"]);
+  expect(second.profiles.map((p) => p.details.drep_id)).toEqual(["drep78"]);
+  expect(metadataIds).toEqual([["drep76", "drep77"], ["drep78"]]);
+  const inactive = await reader.directory(1, 1, "desc", "inactive");
+  expect(inactive.profiles[0]?.details.drep_id).toBe("drep75");
+  const all = await reader.directory(1, 1, "asc", "all");
+  expect(all.profiles[0]?.details.drep_id).toBe("drep00");
+  const urls = mock.mock.calls.map(([url]) => url);
+  expect(urls.filter((url) => typeof url === "string" && url.includes("/drep_list"))).toHaveLength(1);
+  expect(urls.filter((url) => typeof url === "string" && url.includes("/drep_info"))).toHaveLength(2);
+});
+
+it("retries an incomplete directory and distinguishes an empty filter from a failure", async () => {
+  const reader = getGovernanceReader(1);
+  mock
+    .mockResolvedValueOnce(Response.json([{ drep_id: script }]))
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(Response.json([{ drep_id: script }]))
+    .mockResolvedValueOnce(Response.json([record]));
+  await expect(reader.directory(1, 25, "asc", "active")).rejects.toMatchObject({ status: 502 });
+  await expect(reader.directory(1, 25, "asc", "active")).resolves.toEqual({
+    counts: { all: 1, active: 0, inactive: 1 },
+    totalLovelace: record.amount,
+    profiles: [],
+  });
+  expect(mock).toHaveBeenCalledTimes(4);
+});
+
 it("batches profiles by ID, tolerates missing metadata and preserves delegation amounts", async () => {
   const reader = getGovernanceReader(1);
   mock

@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import SectionTitle from "@/components/ui/section-title";
 import Pagination from "@/components/common/overall-layout/pagination";
-import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
-import { type DrepInfo, type DrepMetadata } from "@/types/governance";
+import { getGovernanceReader, type DrepFilter } from "@/lib/koios/governance";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import usePublicNetwork from "@/hooks/usePublicNetwork";
@@ -14,66 +14,24 @@ import ScriptIndicator from "./scriptIndicator";
 import { Button } from "@/components/ui/button";
 
 export default function DrepOverviewPage() {
+  const network = usePublicNetwork();
+  return <DrepDirectory key={network} network={network} />;
+}
+
+function DrepDirectory({ network }: { network: number }) {
   const router = useRouter();
   const walletId = router.pathname.startsWith("/wallets/") && typeof router.query.wallet === "string"
     ? router.query.wallet : undefined;
-  const [drepList, setDrepList] = useState<
-    Array<{ details: DrepInfo; metadata: DrepMetadata | null }>
-  >([]);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(25);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [order, setOrder] = useState<"asc" | "desc">("asc");
-  const [isLastPage, setIsLastPage] = useState<boolean>(false);
-  // Mainnet for anonymous visitors, the wallet's network once connected.
-  const network = usePublicNetwork();
-  const [filter, setFilter] = useState<"all" | "active" | "inactive">("all");
-
-  useEffect(() => {
-    // Paging or a network switch starts a new load; responses for the old one
-    // must not overwrite it when they arrive late.
-    let stale = false;
-    async function loadDrepList() {
-      setLoading(true);
-      try {
-        const profiles = await getProvider(network).profiles(currentPage, pageSize, order);
-        if (stale) return;
-        setDrepList(profiles.flatMap(({ details, metadata }) => details ? [{ details, metadata }] : []));
-        setIsLastPage(profiles.length < pageSize);
-      } catch (error) {
-        if (!stale) console.error("Error loading DREP list:", error);
-      } finally {
-        if (!stale) setLoading(false);
-      }
-    }
-
-    void loadDrepList();
-    return () => {
-      stale = true;
-    };
-  }, [currentPage, pageSize, order, network]);
-
-  const aggregate = useMemo(() => {
-    let active = 0;
-    let totalLovelace = 0;
-    for (const { details } of drepList) {
-      if (details?.is_active) active += 1;
-      const amt = details?.amount ? parseInt(details.amount, 10) : 0;
-      if (Number.isFinite(amt)) totalLovelace += amt;
-    }
-    return {
-      total: drepList.length,
-      active,
-      inactive: drepList.length - active,
-      totalAda: totalLovelace / 1_000_000,
-    };
-  }, [drepList]);
-
-  const visibleDreps = useMemo(() => {
-    if (filter === "all") return drepList;
-    if (filter === "active") return drepList.filter((d) => d.details?.is_active);
-    return drepList.filter((d) => !d.details?.is_active);
-  }, [drepList, filter]);
+  const [filter, setFilter] = useState<DrepFilter>("active");
+  const { data, isPending, isError, refetch } = useQuery({
+    queryKey: ["drepDirectory", network, filter, currentPage, pageSize, order],
+    queryFn: () => getGovernanceReader(network).directory(currentPage, pageSize, order, filter),
+    retry: 1,
+  });
+  const totalAda = data ? Number(data.totalLovelace) / 1_000_000 : undefined;
 
   return (
     <TooltipProvider>
@@ -85,34 +43,24 @@ export default function DrepOverviewPage() {
         )}
         <SectionTitle>DRep Overview</SectionTitle>
 
-        {/* Aggregate stats for current page */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-md border bg-muted/30 p-3">
-            <div className="text-xs text-muted-foreground">On this page</div>
-            <div className="mt-1 text-xl font-semibold text-foreground">
-              {aggregate.total}
+          {(["all", "active", "inactive"] as const).map((status) => (
+            <div key={status} className="rounded-md border bg-muted/30 p-3">
+              <div className="text-xs text-muted-foreground">
+                {status === "all" ? "Registered DReps" : status === "active" ? "Active" : "Inactive"}
+              </div>
+              <div className="mt-1 text-xl font-semibold text-foreground">
+                {data?.counts[status] ?? "—"}
+              </div>
             </div>
-          </div>
+          ))}
           <div className="rounded-md border bg-muted/30 p-3">
-            <div className="text-xs text-muted-foreground">Active</div>
+            <div className="text-xs text-muted-foreground">ADA delegated to registered DReps</div>
             <div className="mt-1 text-xl font-semibold text-foreground">
-              {aggregate.active}
-            </div>
-          </div>
-          <div className="rounded-md border bg-muted/30 p-3">
-            <div className="text-xs text-muted-foreground">Inactive</div>
-            <div className="mt-1 text-xl font-semibold text-foreground">
-              {aggregate.inactive}
-            </div>
-          </div>
-          <div className="rounded-md border bg-muted/30 p-3">
-            <div className="text-xs text-muted-foreground">ADA delegated</div>
-            <div className="mt-1 text-xl font-semibold text-foreground">
-              {aggregate.totalAda >= 1_000_000
-                ? `${(aggregate.totalAda / 1_000_000).toFixed(2)}M ₳`
-                : aggregate.totalAda >= 1_000
-                  ? `${(aggregate.totalAda / 1_000).toFixed(1)}k ₳`
-                  : `${aggregate.totalAda.toFixed(0)} ₳`}
+              {totalAda === undefined ? "—" : `${totalAda.toLocaleString("en", {
+                notation: "compact",
+                maximumFractionDigits: 2,
+              })} ₳`}
             </div>
           </div>
         </div>
@@ -124,7 +72,11 @@ export default function DrepOverviewPage() {
               key={f}
               size="sm"
               variant={filter === f ? "default" : "secondary"}
-              onClick={() => setFilter(f)}
+              aria-pressed={filter === f}
+              onClick={() => {
+                setFilter(f);
+                setCurrentPage(1);
+              }}
             >
               {f === "all" ? "All" : f === "active" ? "Active" : "Inactive"}
             </Button>
@@ -138,16 +90,30 @@ export default function DrepOverviewPage() {
           pageSize={pageSize}
           setPageSize={setPageSize}
           order={order}
-          setOrder={setOrder}
-          onLastPage={isLastPage}
+          setOrder={(value) => {
+            setOrder(value);
+            setCurrentPage(1);
+          }}
+          onLastPage={!data || currentPage * pageSize >= data.counts[filter]}
         />
 
         {/* DRep List */}
         <div className="flex flex-col gap-4">
-          {loading ? (
-            <p>Loading DREP information...</p>
+          {isPending ? (
+            <p role="status">Loading DReps...</p>
+          ) : isError ? (
+            <div role="alert">
+              Unable to load DReps.{" "}
+              <Button variant="outline" size="sm" onClick={() => void refetch()}>
+                Try again
+              </Button>
+            </div>
+          ) : data.profiles.length === 0 ? (
+            <p className="text-muted-foreground">
+              {filter === "all" ? "No registered DReps found." : `No ${filter} DReps found.`}
+            </p>
           ) : (
-            visibleDreps.map(({ details, metadata }) => {
+            data.profiles.map(({ details, metadata }) => {
               const drepId = details.drep_id;
               const givenName =
                 typeof metadata?.json_metadata?.body?.givenName === "object"
@@ -232,15 +198,6 @@ export default function DrepOverviewPage() {
                 </div>
               );
             })
-          )}
-
-          {!loading && drepList.length === 0 && (
-            <p className="text-muted-foreground">No DREP information available.</p>
-          )}
-          {!loading && drepList.length > 0 && visibleDreps.length === 0 && (
-            <p className="text-gray-500">
-              No DReps match the {filter} filter on this page.
-            </p>
           )}
         </div>
       </div>

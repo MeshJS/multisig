@@ -3,6 +3,7 @@ import { KoiosError, transactionHash } from "../../koios/contracts";
 import type { GovernanceRequest } from "../../koios/governance";
 import { normalizeProposalType } from "../../governance/koios";
 import { koiosBase, koiosRows } from "./transport";
+import { mapWithConcurrency } from "../../../utils/concurrency";
 
 const integer = z.number().int().nonnegative().safe();
 const coins = z.string().regex(/^\d+$/);
@@ -116,15 +117,22 @@ function mapMetadata(d: z.infer<typeof metadata>) {
   };
 }
 
+// Keep the JSON body under Koios' 5 KiB request limit.
+const INFO_BATCH_SIZE = 75;
+
 async function drepBatch<T extends { drep_id: string }>(
   base: string,
   ids: string[],
   endpoint: "drep_info" | "drep_metadata",
   schema: z.ZodType<T>,
+  concurrency = 1,
 ) {
   const result = new Map<string, T>();
-  for (let i = 0; i < ids.length; i += 25) {
-    const batch = ids.slice(i, i + 25);
+  const size = endpoint === "drep_info" ? INFO_BATCH_SIZE : 25;
+  const batches: string[][] = [];
+  for (let i = 0; i < ids.length; i += size)
+    batches.push(ids.slice(i, i + size));
+  await mapWithConcurrency(batches, concurrency, async (batch) => {
     const rows = await koiosRows(base, {
       endpoint,
       body: { _drep_ids: batch },
@@ -135,8 +143,59 @@ async function drepBatch<T extends { drep_id: string }>(
         throw new KoiosError(502, "Unexpected DRep");
       result.set(row.drep_id, row);
     }
-  }
+  });
   return result;
+}
+
+async function loadDirectory(base: string) {
+  // drep_list only knows registration. Resolve voting activity before paging.
+  const list = z.array(z.object({ drep_id: z.string() })).parse(
+    await koiosRows(base, {
+      endpoint: "drep_list",
+      query: { registered: "eq.true", select: "drep_id", order: "drep_id.asc" },
+    }),
+  );
+  const ids = list.map((row) => row.drep_id);
+  if (new Set(ids).size !== ids.length)
+    throw new KoiosError(502, "Duplicate DRep in directory");
+
+  // Leave capacity in the shared Koios transport for other wallet reads.
+  const details = await drepBatch(base, ids, "drep_info", info, 4);
+  const records: ReturnType<typeof mapDrep>[] = [];
+  let active = 0;
+  let total = 0n;
+  // Use list order even when the detail requests complete out of order.
+  for (const id of ids) {
+    const row = details.get(id);
+    if (!row) throw new KoiosError(502, "Missing DRep profile");
+    if (row.drep_status !== "registered") continue;
+    records.push(mapDrep(row));
+    if (row.active) active++;
+    total += BigInt(row.amount ?? "0");
+  }
+  const all = records.length;
+  return {
+    records,
+    counts: { all, active, inactive: all - active },
+    totalLovelace: total.toString(),
+  };
+}
+
+// Share a single refresh across pages, filters and concurrent requests per network.
+const directories = new Map<string, {
+  expires: number;
+  data: ReturnType<typeof loadDirectory>;
+}>();
+function getDirectory(base: string) {
+  const existing = directories.get(base);
+  if (existing && existing.expires > Date.now()) return existing.data;
+  const entry = { expires: Infinity, data: loadDirectory(base) };
+  directories.set(base, entry);
+  void entry.data.then(
+    () => { entry.expires = Date.now() + 5 * 60_000; },
+    () => directories.delete(base),
+  );
+  return entry.data;
 }
 
 export async function readGovernance(r: GovernanceRequest) {
@@ -196,6 +255,26 @@ export async function readGovernance(r: GovernanceRequest) {
     case "drepMetadata": {
       const data = await drepBatch(base, [r.drep], "drep_metadata", metadata);
       return mapMetadata(one([...data.values()]));
+    }
+    case "drepDirectory": {
+      const { records, counts, totalLovelace } = await getDirectory(base);
+      const matching = records.filter(
+        (row) => r.filter === "all" || row.is_active === (r.filter === "active"),
+      );
+      if (r.order === "desc") matching.reverse();
+      const offset = (r.page - 1) * r.count;
+      const page = matching.slice(offset, offset + r.count);
+      const profiles = await drepBatch(
+        base, page.map((row) => row.drep_id), "drep_metadata", metadata,
+      ).catch(() => null);
+      return {
+        counts,
+        totalLovelace,
+        profiles: page.map((details) => {
+          const meta = profiles?.get(details.drep_id);
+          return { details, metadata: meta ? mapMetadata(meta) : null };
+        }),
+      };
     }
     case "dreps": {
       const list = z

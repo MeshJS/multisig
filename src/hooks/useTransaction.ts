@@ -239,11 +239,13 @@ export default function useTransaction() {
       //Todo refactor to as util with Signable.
 
       const blockchainProvider = getBrowserKoiosSubmitter(network);
+      const authorized = shouldSubmitMultisigTx(appWallet, signedAddresses.length);
       const readiness = await transactionReadiness(
         signedTx,
-        shouldSubmitMultisigTx(appWallet, signedAddresses.length),
+        authorized,
         blockchainProvider,
         network,
+        appWallet,
       );
       const submitTx = readiness.ready;
       assertCurrent();
@@ -274,7 +276,9 @@ export default function useTransaction() {
 
       toast({
         title: "Transaction Created",
-        description: data.toastMessage ?? "Your transaction has been created",
+        description: (authorized && readiness.nativeIssue)
+          ? `Saved as pending. ${readiness.nativeIssue}`
+          : data.toastMessage ?? "Your transaction has been created",
         duration: 10000,
       });
     },

@@ -96,6 +96,7 @@ import {
 } from "@/utils/txSignUtils";
 import {
   hasVerifiedPaymentWitness,
+  nativeScriptReadiness,
   requiredSignerKeyHashes,
   transactionReadiness,
 } from "@/utils/transactionReadiness";
@@ -301,6 +302,19 @@ export default function TransactionCard({
       return true;
     }
   }, [transaction.txCbor]);
+  // A recorded approval may contain only the payment signature. Keep the
+  // transaction actionable after quorum until the actual scripts are satisfied.
+  const nativeIssue = useMemo(() => {
+    if (
+      !appWallet || transaction.state !== 0 ||
+      !shouldSubmitMultisigTx(appWallet, transaction.signedAddresses.length)
+    ) return;
+    try {
+      return nativeScriptReadiness(transaction.txCbor, appWallet).nativeIssue;
+    } catch {
+      return "Unable to verify this transaction’s script requirements. Review the transaction before signing.";
+    }
+  }, [appWallet, transaction.state, transaction.signedAddresses.length, transaction.txCbor]);
   const blockchainProvider = useMemo(() => getProvider(network), [network]);
   const editorContext = usePendingEditorContext();
   const editor = usePendingEditor(
@@ -561,9 +575,14 @@ export default function TransactionCard({
         shouldSubmitMultisigTx(appWallet, signedAddresses.length),
         submitter,
         network,
+        appWallet,
       );
       const submitTx = readiness.ready;
       assertCurrent();
+
+      if (readiness.nativeIssue && signedTx === transaction.txCbor) {
+        throw new Error(`No new signature was added. ${readiness.nativeIssue}`);
+      }
 
       if (submitTx) {
         const submitResult = await submitTxWithScriptRecovery({
@@ -778,6 +797,7 @@ export default function TransactionCard({
   const requiredCount = getRequiredCount();
   const isComplete =
     signedCount >= requiredCount &&
+    !nativeIssue &&
     (!hasExtraKeyRequirements ||
       (extraReadiness?.txHex === transaction.txCbor &&
         extraReadiness.network === network &&
@@ -1352,10 +1372,15 @@ export default function TransactionCard({
           onReadiness={setExtraReadiness}
         />
       )}
+      {nativeIssue && (
+        <p role="status" className="mx-4 mb-3 rounded-md border p-3 text-sm">
+          Transaction pending. {nativeIssue}
+        </p>
+      )}
       {transaction.state === 0 &&
         userAddress &&
         (!transaction.signedAddresses.includes(userAddress) ||
-          (transaction.state === 0 && hasExtraKeyRequirements)) &&
+          hasExtraKeyRequirements || nativeIssue) &&
         !transaction.rejectedAddresses.includes(userAddress) && (
           <CardFooter className="flex items-center gap-2 border-t bg-muted/50 px-4 py-3 sm:px-6">
             <Button
@@ -1381,7 +1406,7 @@ export default function TransactionCard({
                 "Approve & Sign"
               )}
             </Button>
-            {!loading && (
+            {!loading && !transaction.signedAddresses.includes(userAddress) && (
               <Button
                 variant="destructive"
                 onClick={() => rejectTx()}

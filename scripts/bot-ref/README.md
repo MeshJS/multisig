@@ -157,7 +157,7 @@ export BOT_TOKEN='<token>'
 npx tsx bot-client.ts stakeCert stake.json
 ```
 
-If `numRequiredSigners > 1`, the response is a pending `Transaction` row; co-sign with `POST /api/v1/signTransaction` as usual.
+Stake and DRep certificate requests return unsigned pending transactions. The proposer still needs to sign through `POST /api/v1/signTransaction`. When the stake script needs a separate signature, include `stakeKey` and `stakeSignature` in hex alongside the payment witness. Sign the same transaction body hash with both keys. If `submitted` is false, check `pendingReason`. An existing signer can repeat the payment witness with a missing stake signature without adding another approval.
 
 ### 9. DRep certificate (register / retire)
 

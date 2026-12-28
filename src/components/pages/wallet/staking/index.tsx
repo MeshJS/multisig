@@ -8,8 +8,7 @@ import { getProvider } from "@/utils/get-provider";
 import StakingInfoCard, { type StakingInfo } from "./stakingInfoCard";
 import PoolSelector from "./poolSelector";
 import useAppWallet from "@/hooks/useAppWallet";
-import { AUTO_ABSTAIN_DREP } from "@/lib/tx-draft/drep";
-import { NO_CONFIDENCE_DREP } from "@/utils/stakingCertificates";
+import { AUTO_ABSTAIN_DREP, votePresets } from "@/lib/staking/vote-choices";
 import { Input } from "@/components/ui/input";
 import { isCurrentPool } from "@/utils/normalizePoolId";
 
@@ -48,18 +47,18 @@ export default function PageStaking() {
         balance: data.controlled_amount,
         rewards: data.withdrawable_amount,
         withdrawals: data.withdrawals_sum,
-        dRepId: data.drep_id,
+        dRepId: data.active ? data.drep_id : null,
       };
     },
   });
 
   if (isError) return <p role="alert">Staking details are unavailable. Refresh to try again.</p>;
-  if (!stakingInfo) return <p>Loading staking info...</p>;
+  if (!stakingInfo || !appWallet) return <p>Loading staking info...</p>;
 
   return (
     <div>
       <div className="p-4">
-        <StakingInfoCard stakingInfo={stakingInfo} />
+        <StakingInfoCard stakingInfo={stakingInfo} walletId={appWallet.id} network={network} />
       </div>
 
       <div className="mt-4 p-4">
@@ -91,7 +90,7 @@ export default function PageStaking() {
       {!stakingInfo.dRepId && appWallet && (
         <div className="mt-4 p-4">
           <label htmlFor="staking-drep-mode" className="mb-1 block text-sm font-medium text-foreground">
-            Governance vote delegation (DRep) — required when staking
+            Governance vote delegation for this pool transaction
           </label>
           <select
             id="staking-drep-mode"
@@ -107,11 +106,13 @@ export default function PageStaking() {
             }}
             className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-base text-foreground shadow-sm [color-scheme:light] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:[color-scheme:dark] sm:text-sm"
           >
-            <option value={AUTO_ABSTAIN_DREP}>Auto-Abstain</option>
-            <option value={NO_CONFIDENCE_DREP}>No-Confidence</option>
+            {votePresets.map(({ choice, label }) => (
+              <option key={choice} value={choice}>{label}</option>
+            ))}
             <option value="directory">Choose a DRep (opens Governance)</option>
           </select>
           <p id="staking-drep-help" className="mt-2 text-sm text-muted-foreground">
+            Select Auto-Abstain or No-Confidence to include that choice with your pool delegation.{" "}
             “Choose a DRep” takes you to this wallet’s Governance page to browse DReps and delegate your vote.
             You can return here to finish staking.
           </p>

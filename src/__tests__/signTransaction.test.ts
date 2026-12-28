@@ -375,7 +375,10 @@ jest.unstable_mockModule('@meshsdk/core-cst', () => ({ resolveTxHash: calculateT
 jest.unstable_mockModule('@/lib/server/walletScriptAddress', () => ({
   resolveServerWallet: (wallet: object) => ({ ...wallet, stakeScriptCbor: 'sdk-stake-script' }),
 }));
-jest.unstable_mockModule('@/utils/transactionReadiness', () => ({ transactionReadiness: readinessMock }));
+jest.unstable_mockModule('@/utils/transactionReadiness', () => ({
+  transactionReadiness: readinessMock,
+  nativeScriptReadiness: () => ({ missingStakeKeyHashes: [] }),
+}));
 
 const cslMock = {
   Transaction: MockTransaction,

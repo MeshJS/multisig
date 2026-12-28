@@ -5,8 +5,7 @@ type AccountProvider = {
 };
 
 /**
- * The DRep a stake credential currently delegates its vote to, or null when
- * it has none.
+ * Registration and current vote delegation of the wallet's stake credential.
  *
  * Reads the same account record the staking page reads
  * for its "already delegated" check, so the v1 builder and the UI agree on
@@ -20,20 +19,28 @@ type AccountProvider = {
  * whether to overwrite a governance choice, and must not guess "none" when
  * the lookup itself failed.
  */
+export async function fetchVoteDelegationStatus(
+  provider: AccountProvider,
+  rewardAddress: string,
+) {
+  try {
+    const data = (await provider.get(`/accounts/${rewardAddress.trim()}`)) as
+      { active?: boolean; drep_id?: string | null } | null | undefined;
+    const registered = data?.active === true;
+    const id = data?.drep_id;
+    return {
+      registered,
+      dRepId: registered && typeof id === "string" && id ? id : null,
+    };
+  } catch (error) {
+    if (isKoiosNotFound(error)) return { registered: false, dRepId: null };
+    throw error;
+  }
+}
+
 export async function fetchVoteDelegation(
   provider: AccountProvider,
   rewardAddress: string,
 ): Promise<string | null> {
-  try {
-    const data = (await provider.get(`/accounts/${rewardAddress.trim()}`)) as
-      | { active?: boolean; drep_id?: string | null }
-      | null
-      | undefined;
-    if (data?.active !== true) return null;
-    const dRepId = data.drep_id;
-    return typeof dRepId === "string" && dRepId ? dRepId : null;
-  } catch (error) {
-    if (isKoiosNotFound(error)) return null;
-    throw error;
-  }
+  return (await fetchVoteDelegationStatus(provider, rewardAddress)).dRepId;
 }

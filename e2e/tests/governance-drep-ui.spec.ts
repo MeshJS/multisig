@@ -1,4 +1,4 @@
-import { registerMockedChain, expectReads } from "../helpers/koiosMocks";
+import { registerMockedChain, expectReads, mockRead } from "../helpers/koiosMocks";
 // Phase 3 item 7: DRep and governance UI.
 //
 // Proves governance actions can be initiated from the browser without
@@ -26,7 +26,7 @@ import { test, expect } from "../fixtures/authFixture";
 import type { Page } from "@playwright/test";
 import { loadContext } from "../helpers/contextLoader";
 import { createThrowawayWallet, trpcMutate } from "../helpers/apiHelpers";
-import { mockWalletUtxos, mockGovernanceState, MOCK_PROPOSAL_TITLE } from "../helpers/phase3Mocks";
+import { mockAccountState, mockWalletUtxos, mockGovernanceState, MOCK_PROPOSAL_TITLE } from "../helpers/phase3Mocks";
 
 registerMockedChain();
 
@@ -115,9 +115,29 @@ test.describe("governance and DRep UI", () => {
     );
     await mockWalletUtxos(page);
     await mockGovernanceState(page);
-    expectReads(page, "drep", "proposals");
+    const dRepId = "drep1ygqgayvx8yzsaj9hprja3l6jy3v4px9z3u8uvecuvm3f92ce7mckx";
+    await mockAccountState(page, { active: true, dRepId });
+    await mockRead(page, "drepMetadata", ({ drep }) => drep === dRepId
+      ? { json_metadata: { body: { givenName: { "@value": "Example DRep" } } } }
+      : null);
+    expectReads(page, "account", "drep", "drepMetadata", "proposals");
 
     await page.goto(`/wallets/${wallet.walletId}/governance`);
+
+    // Outgoing delegation is independent of the wallet's own registration.
+    const delegation = page.getByRole("group", { name: "Wallet vote delegation" });
+    await expect(delegation.getByRole("link", { name: /Delegated to Example DRep/ }))
+      .toHaveAttribute("href", `/wallets/${wallet.walletId}/governance/drep/${dRepId}`, { timeout: 60_000 });
+    await expect(delegation).toContainText(dRepId);
+    for (const choice of ["Auto-Abstain", "No-Confidence"]) {
+      await delegation.getByRole("button", { name: choice }).click();
+      const voteDialog = page.getByRole("dialog", { name: `Switch to ${choice}?` });
+      await expect(voteDialog).toContainText("Your stake pool stays the same.");
+      await expect(voteDialog.getByRole("button", { name: "Delegate vote", exact: true })).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(voteDialog).toHaveCount(0);
+    }
+    await expect(delegation).toContainText(dRepId);
 
     // DRep info card renders with a derived DRep ID.
     await expect(page.getByRole("heading", { name: "DRep Information" })).toBeVisible({
@@ -205,7 +225,7 @@ test.describe("governance and DRep UI", () => {
       });
     } finally {
       if (ballotId) {
-        await trpcMutate(page, "ballot.delete", { ballotId }).catch(() => {});
+        await trpcMutate(page, "ballot.delete", { ballotId }).catch(() => undefined);
       }
     }
   });

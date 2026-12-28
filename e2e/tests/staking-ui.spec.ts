@@ -51,6 +51,7 @@ test.describe("staking UI", () => {
     // Staking info loads from the mocked account state.
     await expect(page.getByRole("heading", { name: "Staking Info", exact: true })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText("Inactive", { exact: true })).toBeVisible();
+    await expect(page.getByRole("group", { name: "Wallet vote delegation" })).toContainText("No vote delegation");
 
     // No staking actions are offered until a pool is chosen.
     await expect(page.getByRole("heading", { name: "Staking Actions" })).toHaveCount(0);
@@ -78,12 +79,29 @@ test.describe("staking UI", () => {
 
     const drepId = "drep1ygqgayvx8yzsaj9hprja3l6jy3v4px9z3u8uvecuvm3f92ce7mckx";
     const details = { drep_id: drepId, drep_status: "registered", is_active: true, amount: "1000000" };
-    await mockRead(page, "dreps", () => [{ details, metadata: null }]);
+    await mockRead(page, "drepDirectory", ({ filter, page }) => ({
+      counts: { all: 27, active: 26, inactive: 1 },
+      totalLovelace: "27000000",
+      profiles: [{
+        details: { ...details, is_active: filter !== "inactive" },
+        metadata: { json_metadata: { body: { givenName: `${filter} DRep ${page}` } } },
+      }],
+    }));
     await mockRead(page, "drep", () => details);
     await mode.selectOption({ label: "Choose a DRep (opens Governance)" });
     const directory = `/wallets/${wallet.walletId}/governance/drep`;
     await expect(page).toHaveURL(`**${directory}`);
-    await expect(page.getByRole("link", { name: "Unknown Name" })).toHaveAttribute("href", `${directory}/${drepId}`);
+    await expect(page.getByRole("button", { name: "Active", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("link", { name: "active DRep 1", exact: true })).toHaveAttribute("href", `${directory}/${drepId}`);
+    const next = page.getByRole("button", { name: "Next page" });
+    await next.click();
+    await expect(page.getByRole("link", { name: "active DRep 2" })).toBeVisible();
+    await expect(next).toBeDisabled();
+    await page.getByRole("button", { name: "Inactive", exact: true }).click();
+    await expect(page.getByRole("link", { name: "inactive DRep 1" })).toBeVisible();
+    await expect(next).toBeDisabled();
+    await page.getByRole("button", { name: "Active", exact: true }).click();
+    await expect(page.getByRole("link", { name: "active DRep 1", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Delegate", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: /Delegate this wallet/ });
     await expect(dialog).toContainText(drepId);
@@ -112,11 +130,24 @@ test.describe("staking UI", () => {
     await mockPoolList(page);
     await mockAccountState(page, {
       active: true, poolId: resolvePoolId(poolHex), rewards: "9000000", withdrawable: "3000000",
+      dRepId: "drep_always_abstain",
     });
 
     await page.goto(`/wallets/${wallet.walletId}/staking`);
     await expect(page.getByRole("heading", { name: "Staking Info", exact: true })).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText("Active", { exact: true })).toBeVisible();
+    const delegation = page.getByRole("group", { name: "Wallet vote delegation" });
+    await expect(delegation).toContainText("Auto-Abstain");
+    await expect(delegation.getByRole("button", { name: "Auto-Abstain" })).toHaveCount(0);
+    await delegation.getByRole("button", { name: "No-Confidence" }).click();
+    const voteDialog = page.getByRole("dialog", { name: "Switch to No-Confidence?" });
+    await expect(voteDialog.getByRole("button", { name: "Delegate vote", exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(voteDialog).toHaveCount(0);
+    await expect(delegation).toContainText("Auto-Abstain");
+    await expect(delegation.getByRole("link", { name: "Browse DReps" })).toHaveAttribute(
+      "href", `/wallets/${wallet.walletId}/governance/drep`,
+    );
     await expect(page.getByText("₳ 3", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Withdrawal" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Delegate", exact: true })).toHaveCount(0);

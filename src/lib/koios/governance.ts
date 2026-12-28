@@ -33,6 +33,13 @@ export function drep129(value: string): string {
 }
 
 const networkId = z.union([z.literal(0), z.literal(1)]);
+const directoryFilter = z.enum(["all", "active", "inactive"]);
+export type DrepFilter = z.infer<typeof directoryFilter>;
+type DirectoryPage = {
+  profiles: Array<DrepProfile & { details: NonNullable<DrepProfile["details"]> }>;
+  counts: Record<DrepFilter, number>;
+  totalLovelace: string;
+};
 const paging = {
   page: z.number().int().min(1).max(10000),
   count: z.number().int().min(1).max(100),
@@ -73,6 +80,14 @@ export const governanceRequest = z.discriminatedUnion("operation", [
       operation: z.literal("dreps"),
       ...paging,
       metadata: z.boolean(),
+    })
+    .strict(),
+  z
+    .object({
+      network: networkId,
+      operation: z.literal("drepDirectory"),
+      ...paging,
+      filter: directoryFilter,
     })
     .strict(),
   z.object({ network: networkId, operation: z.literal("drep"), drep }).strict(),
@@ -236,6 +251,16 @@ export function getGovernanceReader(id: number) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     get<T = any>(path: string) {
       return lookup(path) as Promise<T>;
+    },
+    directory(page: number, count: number, order: "asc" | "desc", filter: DrepFilter) {
+      return read<DirectoryPage>({
+        network,
+        operation: "drepDirectory",
+        page,
+        count,
+        order,
+        filter,
+      });
     },
     profiles(page: number, count: number, order: "asc" | "desc") {
       return read<DrepProfile[]>({

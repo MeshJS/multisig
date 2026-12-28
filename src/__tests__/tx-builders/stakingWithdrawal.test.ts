@@ -11,6 +11,7 @@ import {
   buildWalletVoteDelegation,
 } from "@/utils/stakingCertificates";
 import {
+  nativeScriptReadiness,
   transactionReadiness,
   verifiedWitnessKeyHashes,
 } from "@/utils/transactionReadiness";
@@ -129,6 +130,66 @@ describe("wallet DRep directory", () => {
       ),
     ).toThrow(/inputs from this multisig/);
   });
+
+  it.each([
+    ["Always Abstain", csl.DRepKind.AlwaysAbstain],
+    ["Always No Confidence", csl.DRepKind.AlwaysNoConfidence],
+  ] as const)("builds %s without a pool certificate", async (choice, kind) => {
+    for (const registered of [true, false]) {
+      const builder = new MeshTxBuilder().setNetwork("preprod");
+      buildWalletVoteDelegation(builder, wallet, [input], choice, registered);
+      const tx = csl.Transaction.from_hex(await builder.complete());
+      const certificates = tx.body().certs()!;
+      expect(certificates.len()).toBe(registered ? 1 : 2);
+      if (!registered)
+        expect(certificates.get(0).as_stake_registration()).toBeDefined();
+      const vote = certificates
+        .get(certificates.len() - 1)
+        .as_vote_delegation()!;
+      expect(vote.drep().kind()).toBe(kind);
+      expect(vote.stake_credential().to_scripthash()?.to_hex()).toBe(stakeHash);
+      expect(tx.body().outputs().get(0).address().to_bech32()).toBe(
+        wallet.address,
+      );
+      const partial = sign(sign(tx.to_hex(), 0), 1, "payment");
+      expect(nativeScriptReadiness(partial, wallet).nativeSatisfied).toBe(
+        false,
+      );
+      expect(
+        nativeScriptReadiness(sign(partial, 1, "stake"), wallet)
+          .nativeSatisfied,
+      ).toBe(true);
+    }
+  });
+
+  it("rejects unrecognized delegation choices", () => {
+    expect(() =>
+      buildWalletVoteDelegation(
+        new MeshTxBuilder(),
+        wallet,
+        [input],
+        "invalid",
+        true,
+      ),
+    ).toThrow(/valid DRep/);
+  });
+
+  it("requires the stake script for vote delegation even without withdrawals", async () => {
+    const builder = new MeshTxBuilder().setNetwork("preprod");
+    buildWalletVoteDelegation(builder, wallet, [input], drepId, true);
+    const partial = sign(sign(await builder.complete(), 0), 1, "payment");
+    const status = nativeScriptReadiness(partial, wallet);
+    expect(status.nativeIssue).toMatch(/missing stake signatures/i);
+    expect(status.missingStakeKeyHashes).toContain(
+      members[1]!.stake.to_public().hash().to_hex(),
+    );
+    expect(status.missingStakeKeyHashes).not.toContain(
+      members[0]!.stake.to_public().hash().to_hex(),
+    );
+    expect(
+      nativeScriptReadiness(sign(partial, 1, "stake"), wallet).nativeSatisfied,
+    ).toBe(true);
+  });
 });
 
 async function withdrawal() {
@@ -151,11 +212,11 @@ async function withdrawal() {
   return txBuilder.changeAddress(wallet.address).complete();
 }
 
-function sign(txHex: string, index: number) {
+function sign(txHex: string, index: number, only?: "payment" | "stake") {
   const member = members[index]!;
   const witnesses = csl.TransactionWitnessSet.new();
   const keys = csl.Vkeywitnesses.new();
-  for (const key of [member.payment, member.stake]) {
+  for (const key of only ? [member[only]] : [member.payment, member.stake]) {
     keys.add(
       csl.Vkeywitness.new(
         csl.Vkey.new(key.to_public()),
@@ -185,6 +246,65 @@ function expectBothScripts(hex: string) {
 }
 
 describe("SDK multisig reward withdrawal", () => {
+  it("checks a legacy withdrawal before restoring its omitted stake script", async () => {
+    const partial = sign(sign(await withdrawal(), 0), 1, "payment");
+    const legacy = replaceNativeScriptWitness(partial, wallet.scriptCbor);
+    expect(nativeScriptReadiness(legacy, wallet).nativeIssue).toMatch(
+      /missing stake signatures/i,
+    );
+    expect(
+      nativeScriptReadiness(sign(legacy, 1, "stake"), wallet).nativeSatisfied,
+    ).toBe(true);
+  });
+
+  it("accepts different sets of signers satisfying each threshold", async () => {
+    const partial = sign(sign(await withdrawal(), 0), 1, "payment");
+    // Four valid signatures alone do not establish both thresholds.
+    const wrongRole = sign(partial, 2, "payment");
+    expect(verifiedWitnessKeyHashes(wrongRole).size).toBe(4);
+    expect(nativeScriptReadiness(wrongRole, wallet).nativeSatisfied).toBe(
+      false,
+    );
+    const complete = sign(partial, 2, "stake");
+    expect(nativeScriptReadiness(complete, wallet).nativeSatisfied).toBe(true);
+  });
+
+  it.each(["payment", "stake"] as const)(
+    "keeps a withdrawal pending until the missing %s signature is added",
+    async (missing) => {
+      const unsigned = await withdrawal();
+      const provider = {
+        fetchAddressUTxOs: async () => [],
+        fetchUTxOs: async () => [],
+      };
+      const partial = sign(
+        sign(unsigned, 0),
+        1,
+        missing === "stake" ? "payment" : "stake",
+      );
+      expect(verifiedWitnessKeyHashes(partial).size).toBe(3);
+      const status = await transactionReadiness(
+        partial,
+        true,
+        provider,
+        0,
+        wallet,
+      );
+      expect(status).toMatchObject({
+        ready: false,
+        nativeSatisfied: false,
+        missingKeyHashes: [],
+        nativeIssue: expect.stringContaining(missing),
+      });
+      const complete = sign(partial, 1, missing);
+      expect(resolveTxHash(complete)).toBe(resolveTxHash(unsigned));
+      expectBothScripts(complete);
+      expect(
+        await transactionReadiness(complete, true, provider, 0, wallet),
+      ).toMatchObject({ ready: true, nativeSatisfied: true });
+    },
+  );
+
   it.each([
     [0, 1],
     [1, 0],
