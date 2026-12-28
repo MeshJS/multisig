@@ -6,7 +6,10 @@ import { bech32 } from "@scure/base";
 import type { DbWalletWithLegacy } from "@/types/wallet";
 import { buildWallet } from "@/utils/common";
 import { scriptHashFromCbor } from "@/utils/nativeScriptUtils";
-import { buildStakingActionConfigs } from "@/utils/stakingCertificates";
+import {
+  buildStakingActionConfigs,
+  buildWalletVoteDelegation,
+} from "@/utils/stakingCertificates";
 import {
   transactionReadiness,
   verifiedWitnessKeyHashes,
@@ -67,6 +70,66 @@ const rewardAddress = wallet.capabilities!.stakeAddress!;
 const paymentHash = scriptHashFromCbor(wallet.scriptCbor)!;
 const stakeHash = scriptHashFromCbor(wallet.stakeScriptCbor)!;
 const rewards = "137135815";
+
+describe("wallet DRep directory", () => {
+  const drepId = "drep1ygqgayvx8yzsaj9hprja3l6jy3v4px9z3u8uvecuvm3f92ce7mckx";
+  const input = {
+    input: { txHash: "11".repeat(32), outputIndex: 0 },
+    output: {
+      amount: [{ unit: "lovelace", quantity: "9000000" }],
+      address: wallet.address,
+    },
+  };
+
+  it.each([true, false])(
+    "delegates only the multisig vote (stake registered = %s)",
+    async (registered) => {
+      const builder = new MeshTxBuilder().setNetwork("preprod");
+      buildWalletVoteDelegation(builder, wallet, [input], drepId, registered);
+      const tx = csl.Transaction.from_hex(await builder.complete());
+      const certificates = tx.body().certs()!;
+      expect(certificates.len()).toBe(registered ? 1 : 2);
+      if (!registered) {
+        const registration = certificates.get(0).as_stake_registration()!;
+        expect(registration.stake_credential().to_scripthash()?.to_hex()).toBe(
+          stakeHash,
+        );
+      }
+      const delegation = certificates
+        .get(certificates.len() - 1)
+        .as_vote_delegation()!;
+      expect(delegation.stake_credential().to_scripthash()?.to_hex()).toBe(
+        stakeHash,
+      );
+      expect(delegation.drep().to_key_hash()?.to_hex()).toBe(
+        "008e918639050ec8b708e5d8ff5224595098a28f0fc6671c66e292ab",
+      );
+      expect(tx.body().outputs().get(0).address().to_bech32()).toBe(
+        wallet.address,
+      );
+      const scripts = tx.witness_set().native_scripts()!;
+      expect(
+        [scripts.get(0).hash().to_hex(), scripts.get(1).hash().to_hex()].sort(),
+      ).toEqual([paymentHash, stakeHash].sort());
+    },
+  );
+
+  it("rejects inputs belonging to the personal signer", () => {
+    const personal = {
+      ...input,
+      output: { ...input.output, address: wallet.signersAddresses[0]! },
+    };
+    expect(() =>
+      buildWalletVoteDelegation(
+        new MeshTxBuilder(),
+        wallet,
+        [personal],
+        drepId,
+        true,
+      ),
+    ).toThrow(/inputs from this multisig/);
+  });
+});
 
 async function withdrawal() {
   const txBuilder = new MeshTxBuilder().setNetwork("preprod");

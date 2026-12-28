@@ -1,4 +1,5 @@
-import type { MeshTxBuilder } from "@meshsdk/core";
+import type { MeshTxBuilder, UTxO } from "@meshsdk/core";
+import type { Wallet } from "@/types/wallet";
 import { AUTO_ABSTAIN_DREP, isValidDrepId } from "@/lib/tx-draft/drep";
 
 /** Draft value for the protocol Always-No-Confidence DRep. */
@@ -15,6 +16,31 @@ function toMeshDRep(choice: StakingDRepChoice) {
   if (choice === AUTO_ABSTAIN_DREP) return { alwaysAbstain: null };
   if (choice === NO_CONFIDENCE_DREP) return { alwaysNoConfidence: null };
   return { dRepId: choice };
+}
+
+/** Delegate voting power independently of stake-pool delegation. */
+export function buildWalletVoteDelegation(
+  builder: MeshTxBuilder,
+  wallet: Wallet,
+  inputs: UTxO[],
+  dRepId: string,
+  registered: boolean,
+) {
+  const reward = wallet.capabilities?.stakeAddress;
+  const stakeScript = wallet.stakeScriptCbor;
+  if (!reward || !stakeScript || !wallet.scriptCbor)
+    throw new Error("This wallet needs a staking credential to delegate.");
+  if (!dRepId.startsWith("drep1") || !isValidDrepId(dRepId))
+    throw new Error("Select a valid DRep.");
+  if (!inputs.length || inputs.some(({ output }) => output.address !== wallet.address))
+    throw new Error("Select inputs from this multisig wallet.");
+  for (const { input, output } of inputs) {
+    builder.txIn(input.txHash, input.outputIndex, output.amount, output.address)
+      .txInScript(wallet.scriptCbor);
+  }
+  if (!registered) builder.registerStakeCertificate(reward).certificateScript(stakeScript);
+  builder.voteDelegationCertificate({ dRepId }, reward).certificateScript(stakeScript);
+  builder.changeAddress(wallet.address);
 }
 
 export type StakingActionApi =

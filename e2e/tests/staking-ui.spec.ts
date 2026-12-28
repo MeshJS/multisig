@@ -15,6 +15,7 @@
 
 import { test, expect } from "../fixtures/authFixture";
 import { resolvePoolId } from "@meshsdk/core";
+import { mockRead } from "../helpers/koiosMocks";
 import { loadContext } from "../helpers/contextLoader";
 import { createThrowawayWallet, trpcMutate } from "../helpers/apiHelpers";
 import {
@@ -67,6 +68,29 @@ test.describe("staking UI", () => {
     await expect(
       page.getByRole("button", { name: "Delegate", exact: true }),
     ).toHaveCount(0);
+
+    const mode = page.getByLabel(/Governance vote delegation/);
+    await expect(mode).toHaveAccessibleDescription(/takes you to .*Governance page/);
+    await mode.selectOption({ label: "No-Confidence" });
+    await expect(mode).toHaveValue("Always No Confidence");
+    await mode.selectOption({ label: "Auto-Abstain" });
+    await expect(mode).toHaveValue("Always Abstain");
+
+    const drepId = "drep1ygqgayvx8yzsaj9hprja3l6jy3v4px9z3u8uvecuvm3f92ce7mckx";
+    const details = { drep_id: drepId, drep_status: "registered", is_active: true, amount: "1000000" };
+    await mockRead(page, "dreps", () => [{ details, metadata: null }]);
+    await mockRead(page, "drep", () => details);
+    await mode.selectOption({ label: "Choose a DRep (opens Governance)" });
+    const directory = `/wallets/${wallet.walletId}/governance/drep`;
+    await expect(page).toHaveURL(`**${directory}`);
+    await expect(page.getByRole("link", { name: "Unknown Name" })).toHaveAttribute("href", `${directory}/${drepId}`);
+    await page.getByRole("button", { name: "Delegate", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: /Delegate this wallet/ });
+    await expect(dialog).toContainText(drepId);
+    await expect(dialog.getByRole("button", { name: "Register stake and delegate vote" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: /Back to staking/ }).click();
+    await expect(page).toHaveURL(`**/wallets/${wallet.walletId}/staking`);
   });
 
   test("active stake exposes delegate and deregister actions", async ({

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useRouter } from "next/router";
 import { useQuery } from "@tanstack/react-query";
 import StakingActionCard from "./StakingActions/stakingActionCard";
 import useMultisigWallet from "@/hooks/useMultisigWallet";
@@ -8,11 +9,9 @@ import StakingInfoCard, { type StakingInfo } from "./stakingInfoCard";
 import PoolSelector from "./poolSelector";
 import useAppWallet from "@/hooks/useAppWallet";
 import { AUTO_ABSTAIN_DREP } from "@/lib/tx-draft/drep";
-import { NO_CONFIDENCE_DREP, isValidStakingDRep } from "@/utils/stakingCertificates";
+import { NO_CONFIDENCE_DREP } from "@/utils/stakingCertificates";
 import { Input } from "@/components/ui/input";
 import { isCurrentPool } from "@/utils/normalizePoolId";
-
-type DRepMode = "abstain" | "noConfidence" | "custom";
 
 type StakeAccount = {
   pool_id: string | null;
@@ -24,24 +23,14 @@ type StakeAccount = {
 };
 
 export default function PageStaking() {
+  const router = useRouter();
   const { multisigWallet } = useMultisigWallet();
   const { appWallet } = useAppWallet();
   const network = useSiteStore((state) => state.network);
 
   const [selectedPoolHex, setSelectedPoolHex] = useState<string | null>(null);
 
-  const [dRepMode, setDRepMode] = useState<DRepMode>("abstain");
-  const [customDRep, setCustomDRep] = useState("");
-
-  // Staking always pairs the pool with a DRep; undefined keeps the actions disabled.
-  const dRep: string | undefined =
-    dRepMode === "abstain"
-      ? AUTO_ABSTAIN_DREP
-      : dRepMode === "noConfidence"
-        ? NO_CONFIDENCE_DREP
-        : isValidStakingDRep(customDRep.trim())
-          ? customDRep.trim()
-          : undefined;
+  const [dRep, setDRep] = useState(AUTO_ABSTAIN_DREP);
 
   const address = appWallet?.capabilities?.stakeAddress;
 
@@ -99,35 +88,34 @@ export default function PageStaking() {
           )}
         </div>
       )}
-      {!stakingInfo.dRepId && (
-      <div className="mt-4 p-4">
-        <label htmlFor="staking-drep-mode" className="mb-1 block text-sm font-medium text-foreground">
-          Governance vote delegation (DRep) — required when staking:
-        </label>
-        <select
-          id="staking-drep-mode"
-          value={dRepMode}
-          onChange={(e) => setDRepMode(e.target.value as DRepMode)}
-          className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-base text-foreground shadow-sm [color-scheme:light] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:[color-scheme:dark] sm:text-sm"
-        >
-          <option value="abstain">Auto-Abstain</option>
-          <option value="noConfidence">No-Confidence</option>
-          <option value="custom">Choose a DRep (drep1...)</option>
-        </select>
-        {dRepMode === "custom" && (
-          <Input
-            type="text"
-            value={customDRep}
-            onChange={(e) => setCustomDRep(e.target.value)}
-            placeholder="drep1..."
-            aria-label="Custom DRep ID"
-            className="mt-2"
-          />
-        )}
-        {dRepMode === "custom" && !dRep && customDRep && (
-          <p className="mt-1 text-xs text-red-600 dark:text-red-400">Not a valid DRep id.</p>
-        )}
-      </div>
+      {!stakingInfo.dRepId && appWallet && (
+        <div className="mt-4 p-4">
+          <label htmlFor="staking-drep-mode" className="mb-1 block text-sm font-medium text-foreground">
+            Governance vote delegation (DRep) — required when staking
+          </label>
+          <select
+            id="staking-drep-mode"
+            aria-describedby="staking-drep-help"
+            value={dRep}
+            onChange={(event) => {
+              const choice = event.target.value;
+              if (choice === "directory") {
+                void router.push(`/wallets/${appWallet.id}/governance/drep`);
+                return;
+              }
+              setDRep(choice);
+            }}
+            className="h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-base text-foreground shadow-sm [color-scheme:light] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring dark:[color-scheme:dark] sm:text-sm"
+          >
+            <option value={AUTO_ABSTAIN_DREP}>Auto-Abstain</option>
+            <option value={NO_CONFIDENCE_DREP}>No-Confidence</option>
+            <option value="directory">Choose a DRep (opens Governance)</option>
+          </select>
+          <p id="staking-drep-help" className="mt-2 text-sm text-muted-foreground">
+            “Choose a DRep” takes you to this wallet’s Governance page to browse DReps and delegate your vote.
+            You can return here to finish staking.
+          </p>
+        </div>
       )}
       <br/>
       {appWallet && multisigWallet && (selectedPoolHex || Number(stakingInfo.rewards) > 0) && (

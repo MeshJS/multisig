@@ -4,6 +4,7 @@ import Pagination from "@/components/common/overall-layout/pagination";
 import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
 import { type DrepInfo, type DrepMetadata } from "@/types/governance";
 import Link from "next/link";
+import { useRouter } from "next/router";
 import usePublicNetwork from "@/hooks/usePublicNetwork";
 import DelegateButton from "./id/delegate-slot";
 import RowLabelInfo from "@/components/common/row-label-info";
@@ -13,6 +14,9 @@ import ScriptIndicator from "./scriptIndicator";
 import { Button } from "@/components/ui/button";
 
 export default function DrepOverviewPage() {
+  const router = useRouter();
+  const walletId = router.pathname.startsWith("/wallets/") && typeof router.query.wallet === "string"
+    ? router.query.wallet : undefined;
   const [drepList, setDrepList] = useState<
     Array<{ details: DrepInfo; metadata: DrepMetadata | null }>
   >([]);
@@ -74,7 +78,12 @@ export default function DrepOverviewPage() {
   return (
     <TooltipProvider>
       <div className="flex flex-col gap-8 p-4 text-foreground md:p-8">
-        <SectionTitle>DREP Overview</SectionTitle>
+        {walletId && (
+          <Link href={`/wallets/${walletId}/staking`} className="w-fit text-sm text-primary hover:underline">
+            ← Back to staking
+          </Link>
+        )}
+        <SectionTitle>DRep Overview</SectionTitle>
 
         {/* Aggregate stats for current page */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -185,7 +194,7 @@ export default function DrepOverviewPage() {
                       <ActiveIndicator isActive={isActive} />
                       {/* DRep Name */}
                       <Link
-                        href={`/governance/drep/${drepId}`}
+                        href={`${walletId ? `/wallets/${walletId}` : ""}/governance/drep/${drepId}`}
                         passHref
                         className="min-w-0"
                       >

@@ -18,7 +18,9 @@ import VoteHistory from "./voteHistory";
 
 export default function DrepDetailPage() {
   const router = useRouter();
-  const { id } = router.query;
+  const { id, wallet } = router.query;
+  const listPath = router.pathname.startsWith("/wallets/") && typeof wallet === "string"
+    ? `/wallets/${wallet}/governance/drep` : "/governance/drep";
   const [drepInfo, setDrepInfo] = useState<DrepInfo | null>(null);
   const [drepMetadata, setDrepMetadata] =
     useState<DrepMetadata | null>(null);
@@ -88,7 +90,7 @@ export default function DrepDetailPage() {
         
         {/*  Top Action Buttons */}
         <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
-          <Button variant="ghost" onClick={() => router.push("/governance/drep")}>
+          <Button variant="ghost" onClick={() => router.push(listPath)}>
             ← Back to DRep List
           </Button>
           <DelegateButton drepid={drep_id} />
