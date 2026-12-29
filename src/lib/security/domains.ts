@@ -1,35 +1,27 @@
-// Allow-list of trusted domains for dApp OpenGraph fetching and image proxying
-export const ALLOWED_DOMAINS = [
-  'fluidtokens.com',
-  'aquarium-qa.fluidtokens.com',
-  'minswap-multisig-dev.fluidtokens.com',
-  // Add more trusted domains as needed
-];
+const DAPP_ORIGINS = [
+  "https://fluidtokens.com",
+  "https://aquarium-qa.fluidtokens.com",
+  "https://minswap-multisig-dev.fluidtokens.com",
+] as const;
 
-// Strict hostname allow-list for CodeQL SSRF protection
-// This is a duplicate of ALLOWED_DOMAINS but kept separate for static analysis
-export const ALLOWED_HOSTNAMES = [
-  'fluidtokens.com',
-  'aquarium-qa.fluidtokens.com',
-  'minswap-multisig-dev.fluidtokens.com',
-  // Add more trusted hostnames as needed
-];
-
-export function isAllowedDomain(url: string): boolean {
+/** Resolve card metadata and images against the same exact HTTPS origins. */
+export function dappUrl(input: string, base?: URL): URL | null {
+  let parsed: URL;
   try {
-    const parsed = new URL(url);
-    
-    // Only allow HTTP and HTTPS protocols
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
-      return false;
-    }
-    
-    // Check if hostname is in allow-list
-    const hostname = parsed.hostname.toLowerCase();
-    return ALLOWED_DOMAINS.some(domain => 
-      hostname === domain || hostname.endsWith('.' + domain)
-    );
+    parsed = new URL(input, base);
   } catch {
-    return false;
+    return null;
   }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    return null;
+  }
+
+  // The origin includes any non-default port. Only use the configured value
+  // as the destination, even when the requested path starts with "//".
+  const origin = DAPP_ORIGINS.find((allowed) => allowed === parsed.origin);
+  if (!origin) return null;
+  const target = new URL(origin);
+  target.pathname = parsed.pathname;
+  target.search = parsed.search;
+  return target;
 }

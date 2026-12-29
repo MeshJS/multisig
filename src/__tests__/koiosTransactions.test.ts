@@ -186,6 +186,36 @@ it("preserves parent quantities, inline datum and reference bytes as exact Ogmio
     },
   });
 });
+it.each(["__proto__", "ab".repeat(28) + "__proto__"])(
+  "rejects invalid policy or asset keys before evaluation (%s)",
+  async (unit) => {
+    const input = {
+      ...scriptInput,
+      output: {
+        ...scriptInput.output,
+        amount: [...scriptInput.output.amount, { unit, quantity: "1" }],
+      },
+    };
+    const res = createMockResponse();
+    await handler(
+      makeApiRequest({
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: {
+          operation: "evaluate",
+          network: 0,
+          tx: contractReviewTransaction(),
+          utxos: [input],
+          txs: [],
+        },
+      }),
+      res,
+    );
+    expect(res.statusCode).toBe(400);
+    expect(mock).not.toHaveBeenCalled();
+  },
+);
+
 it("rejects RPC errors on HTTP success and incomplete, duplicated or unrelated budgets", async () => {
   for (const response of [
     Response.json({ jsonrpc: "2.0", error: { code: 3010 }, id: "evaluate" }),

@@ -210,6 +210,37 @@ describe("isImageContentType", () => {
   });
 });
 
+describe("dApp request destinations", () => {
+  it.each([
+    "http://fluidtokens.com/",
+    "https://fluidtokens.com:8443/",
+    "https://user:pass@fluidtokens.com/",
+    "https://other.fluidtokens.com/",
+    "blob:https://fluidtokens.com/image",
+    "invalid",
+  ])("rejects %s on both routes before fetching", async (url) => {
+    expect((await callProxy(url)).statusCode).toBe(400);
+    expect((await callOg(url)).statusCode).toBe(400);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "fluidtokens.com",
+    "aquarium-qa.fluidtokens.com",
+    "minswap-multisig-dev.fluidtokens.com",
+  ])("keeps paths and queries on the configured HTTPS origin for %s", async (host) => {
+    fetchMock.mockResolvedValue(
+      new Response(bytes(10), { headers: { "content-type": "image/png" } }),
+    );
+    const path = "//cdn.example/image.png?size=32&v=a%2Fb";
+    const res = await callProxy(`https://${host}:443${path}#preview`);
+    expect(res.statusCode).toBe(200);
+    expect(fetchMock.mock.calls[0]?.[0]).toMatchObject({
+      href: `https://${host}${path}`,
+    });
+  });
+});
+
 describe("/api/local/proxy", () => {
   it("relays an image with a sandbox CSP, so an SVG opened directly cannot script", async () => {
     fetchMock.mockResolvedValue(
@@ -273,6 +304,20 @@ describe("/api/local/proxy", () => {
 });
 
 describe("/api/local/og", () => {
+  it("omits disallowed preview images and falls back to a local favicon", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(`<meta property="og:image" content="//other.example/og.jpg">
+        <link rel="icon" href="https://fluidtokens.com:8443/icon.png">`),
+    );
+    const res = await callOg("https://fluidtokens.com/");
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({
+      image: null,
+      favicon: `/api/local/proxy?src=${encodeURIComponent("https://fluidtokens.com/favicon.ico")}`,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("returns the page's metadata with images routed through the proxy", async () => {
     fetchMock.mockResolvedValue(
       new Response(

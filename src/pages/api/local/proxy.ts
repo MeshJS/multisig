@@ -1,7 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { checkRateLimit, getClientIP } from "@/lib/security/rateLimit";
 import { validateOrigin, validateUrlParameter } from "@/lib/security/validation";
-import { isAllowedDomain, ALLOWED_HOSTNAMES } from "@/lib/security/domains";
 import { cappedFetch, CappedFetchError, isImageContentType } from "@/lib/security/cappedFetch";
 
 // This endpoint exists to show dApp og:images and favicons. Passing through
@@ -33,39 +32,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(429).json({ error: 'Too many requests' });
   }
   
-  const src = req.query.src as string | undefined;
-  const srcValidation = validateUrlParameter(src, 'src');
+  const srcValidation = validateUrlParameter(req.query.src, "src");
   if (!srcValidation.isValid) {
     return res.status(400).json({ error: srcValidation.error });
   }
-  
-  // At this point, src is guaranteed to be a string
-  const validatedSrc = src!;
-  
-  if (!isAllowedDomain(validatedSrc)) {
-    return res.status(400).json({ error: "Domain not allowed" });
-  }
-  
-  // Additional inline SSRF protection for CodeQL
-  let targetHostname: string;
+
   try {
-    const parsedUrl = new URL(validatedSrc);
-    targetHostname = parsedUrl.hostname.toLowerCase();
-    
-    // Only allow HTTP/HTTPS protocols
-    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-      return res.status(400).json({ error: "Invalid protocol" });
-    }
-  } catch {
-    return res.status(400).json({ error: "Invalid URL format" });
-  }
-  
-  // Strict hostname allow-list check
-  if (!ALLOWED_HOSTNAMES.includes(targetHostname)) {
-    return res.status(400).json({ error: "Domain not allowed" });
-  }
-  try {
-    const { contentType, body } = await cappedFetch(validatedSrc, {
+    const { contentType, body } = await cappedFetch(srcValidation.url, {
       maxBytes: MAX_IMAGE_BYTES,
       timeoutMs: 10000,
       overflow: "reject",
@@ -90,6 +63,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(504).json({ error: "Upstream timed out" });
     }
     if (error instanceof CappedFetchError) {
+      if (error.reason === "destination") {
+        return res.status(400).json({ error: error.message });
+      }
       return res.status(502).json({ error: error.message });
     }
     res.status(500).json({ error: "Proxy fetch failed" });
