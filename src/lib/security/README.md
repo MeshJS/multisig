@@ -73,43 +73,11 @@ if (!validation.isValid) {
 - Supports comma-separated list of origins
 - Supports subdomain matching (e.g., `*.yourdomain.com`)
 
-### Domain Management (`domains.ts`)
+### dApp destinations (`domains.ts`)
 
-Centralized allow-list for trusted domains to prevent SSRF attacks.
-
-**Exports:**
-- `ALLOWED_DOMAINS` - Array of trusted domain names (with subdomain support)
-- `ALLOWED_HOSTNAMES` - Array of exact hostnames for CodeQL compliance
-- `isAllowedDomain(url)` - Check if URL domain is in allow-list
-
-**Usage:**
-```typescript
-import { isAllowedDomain, ALLOWED_DOMAINS, ALLOWED_HOSTNAMES } from "@/lib/security/domains";
-
-// Check domain (with subdomain support)
-if (!isAllowedDomain(url)) {
-  return res.status(400).json({ error: "Domain not allowed" });
-}
-
-// Strict hostname check (CodeQL compliant)
-const hostname = new URL(url).hostname.toLowerCase();
-if (!ALLOWED_HOSTNAMES.includes(hostname)) {
-  return res.status(400).json({ error: "Domain not allowed" });
-}
-
-// Add new domain
-ALLOWED_DOMAINS.push('newdomain.com');
-ALLOWED_HOSTNAMES.push('newdomain.com');
-```
-
-**Current Allowed Domains:**
-- `fluidtokens.com`
-- `aquarium-qa.fluidtokens.com`
-- `minswap-multisig-dev.fluidtokens.com`
-
-**Domain vs Hostname:**
-- **`ALLOWED_DOMAINS`**: Supports subdomain matching (e.g., `*.fluidtokens.com`)
-- **`ALLOWED_HOSTNAMES`**: Exact hostname matching only (CodeQL compliant)
+`dappUrl(input, base?)` returns a URL on an approved HTTPS origin or `null`.
+The optional base resolves relative image and favicon references from a card.
+Both routes use `cappedFetch`, which checks the destination before sending a request.
 
 ### Security Middleware (`index.ts`)
 
@@ -173,11 +141,8 @@ Proxies images from trusted domains to avoid CORS issues.
 ## Security Features
 
 ### 1. SSRF Protection
-- **Domain Allow-List**: Only approved domains can be accessed
-- **Strict Hostname Validation**: CodeQL-compliant exact hostname matching
-- **Protocol Restriction**: Only HTTP/HTTPS allowed
-- **Private IP Blocking**: Prevents access to internal networks
-- **Multi-Layer Validation**: Both flexible domain matching and strict hostname checking
+- Build the URL from an approved origin and copy only the parsed path and query.
+- Reject credentials, nonstandard ports and redirects.
 
 ### 2. Rate Limiting
 - **Per-IP Limits**: Prevents abuse from individual IPs
@@ -198,24 +163,7 @@ Proxies images from trusted domains to avoid CORS issues.
 
 ### Adding New Domains
 
-1. Edit `src/lib/security/domains.ts`:
-```typescript
-export const ALLOWED_DOMAINS = [
-  'fluidtokens.com',
-  'aquarium-qa.fluidtokens.com',
-  'minswap-multisig-dev.fluidtokens.com',
-  'newdomain.com', // Add your domain here
-];
-
-export const ALLOWED_HOSTNAMES = [
-  'fluidtokens.com',
-  'aquarium-qa.fluidtokens.com',
-  'minswap-multisig-dev.fluidtokens.com',
-  'newdomain.com', // Add your hostname here (must match ALLOWED_DOMAINS)
-];
-```
-
-**Important:** Always update both arrays when adding new domains to maintain consistency.
+Add each approved HTTPS origin to `DAPP_ORIGINS` in `src/lib/security/domains.ts`. Use the exact hostname without a path or trailing slash. List each trusted subdomain separately.
 
 ### Updating Allowed Origins
 

@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { checkRateLimit, getClientIP } from "@/lib/security/rateLimit";
 import { validateOrigin, validateUrlParameter } from "@/lib/security/validation";
-import { isAllowedDomain, ALLOWED_HOSTNAMES } from "@/lib/security/domains";
+import { dappUrl } from "@/lib/security/domains";
 import { cappedFetch, CappedFetchError } from "@/lib/security/cappedFetch";
 
 const MAX_HTML_BYTES = 1024 * 1024;
@@ -70,49 +70,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(429).json({ error: 'Too many requests' });
   }
   
-  const url = req.query.url as string | undefined;
-  const urlValidation = validateUrlParameter(url, 'url');
+  const urlValidation = validateUrlParameter(req.query.url, "url");
   if (!urlValidation.isValid) {
     return res.status(400).json({ error: urlValidation.error });
-  }
-  
-  // At this point, url is guaranteed to be a string
-  const validatedUrl = url!;
-  
-  if (!isAllowedDomain(validatedUrl)) {
-    return res.status(400).json({ error: "Domain not allowed" });
-  }
-  
-  // Additional inline SSRF protection for CodeQL
-  let targetHostname: string;
-  try {
-    const parsedUrl = new URL(validatedUrl);
-    targetHostname = parsedUrl.hostname.toLowerCase();
-    
-    // Only allow HTTP/HTTPS protocols
-    if (!['http:', 'https:'].includes(parsedUrl.protocol)) {
-      return res.status(400).json({ error: "Invalid protocol" });
-    }
-  } catch {
-    return res.status(400).json({ error: "Invalid URL format" });
-  }
-  
-  // Strict hostname allow-list check
-  if (!ALLOWED_HOSTNAMES.includes(targetHostname)) {
-    return res.status(400).json({ error: "Domain not allowed" });
   }
 
   try {
     // OG and icon tags live in <head>, so the first MiB is plenty; a bigger
     // page is read that far and no further rather than buffered whole.
-    const { body } = await cappedFetch(validatedUrl, {
+    const { body, url: base } = await cappedFetch(urlValidation.url, {
       maxBytes: MAX_HTML_BYTES,
       timeoutMs: 8000,
       overflow: "truncate",
       headers: { "user-agent": "Mozilla/5.0" },
     });
     const html = body.toString("utf-8");
-    const base = new URL(validatedUrl);
 
     const ogImageRaw = extractMeta(html, "og:image") ?? extractTwitterMeta(html, "image");
     const faviconRaw =
@@ -121,20 +93,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const title = extractTitle(html);
     const description = extractDescription(html);
 
-    const resolveUrl = (u: string | null): string | null => {
-      if (!u) return null;
-      try {
-        return new URL(u, base).toString();
-      } catch {
-        return null;
-      }
-    };
-
-    const resolvedImage = resolveUrl(ogImageRaw);
-    const resolvedFavicon = resolveUrl(faviconRaw) ?? `${base.origin}/favicon.ico`;
+    const resolvedImage = ogImageRaw ? dappUrl(ogImageRaw, base)?.href : null;
+    const resolvedFavicon =
+      (faviconRaw ? dappUrl(faviconRaw, base)?.href : null) ?? `${base.origin}/favicon.ico`;
 
     const proxiedImage = resolvedImage ? `/api/local/proxy?src=${encodeURIComponent(resolvedImage)}` : null;
-    const proxiedFavicon = resolvedFavicon ? `/api/local/proxy?src=${encodeURIComponent(resolvedFavicon)}` : null;
+    const proxiedFavicon = `/api/local/proxy?src=${encodeURIComponent(resolvedFavicon)}`;
 
     // Set cache headers for OG metadata (1 hour cache)
     res.setHeader(
@@ -154,6 +118,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(504).json({ error: "Upstream timed out" });
     }
     if (error instanceof CappedFetchError) {
+      if (error.reason === "destination") {
+        return res.status(400).json({ error: error.message });
+      }
       return res.status(502).json({ error: `Failed to fetch target: ${error.message}` });
     }
     return res.status(500).json({ error: "Unable to fetch OpenGraph data" });

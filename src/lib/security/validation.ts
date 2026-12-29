@@ -43,7 +43,10 @@ export function validateOrigin(req: any): boolean {
   return false;
 }
 
-export function validateUrlParameter(url: string | undefined, paramName: string): { isValid: boolean; error?: string } {
+export function validateUrlParameter(
+  url: unknown,
+  paramName: string,
+): { isValid: true; url: string } | { isValid: false; error: string } {
   if (!url) {
     return { isValid: false, error: `Missing ${paramName} parameter` };
   }
@@ -52,5 +55,5 @@ export function validateUrlParameter(url: string | undefined, paramName: string)
     return { isValid: false, error: `Invalid ${paramName} parameter` };
   }
   
-  return { isValid: true };
+  return { isValid: true, url };
 }
