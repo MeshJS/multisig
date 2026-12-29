@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import type { Prisma, Wallet as DbWallet } from "@prisma/client";
 import type { UTxO } from "@meshsdk/core";
@@ -129,7 +130,7 @@ async function checkAvailability(
         ))
     );
   });
-  if (shared) return "shared" as const;
+  if (shared) return { blocked: "shared" } as const;
 
   // Include just-submitted transfers while the indexer still returns their inputs.
   const pending = await db.transaction.findMany({
@@ -141,13 +142,17 @@ async function checkAvailability(
       ],
       ...(excludeId ? { id: { not: excludeId } } : {}),
     },
-    select: { txCbor: true },
+    select: { id: true, state: true, txCbor: true },
+    orderBy: { state: "asc" },
   });
   const live = new Set(inputs.map((u) => utxoRefKey(u.input)));
   for (const tx of pending) {
     const body = csl.Transaction.from_hex(tx.txCbor).body();
     if (refs(body.inputs()).some((input) => live.has(utxoRefKey(input))))
-      return "pending" as const;
+      return {
+        blocked: "pending",
+        pendingId: tx.state === 0 ? tx.id : null,
+      } as const;
   }
   return null;
 }
@@ -236,8 +241,15 @@ async function load(ctx: AuthCtx, input: Request) {
     route.source,
   );
   if (!inputs.length) return null;
-  const blocked = await checkAvailability(ctx.db, wallet, route, inputs);
-  return { wallet, signer, route, inputs, blocked };
+  const conflict = await checkAvailability(ctx.db, wallet, route, inputs);
+  return {
+    wallet,
+    signer,
+    route,
+    inputs,
+    blocked: conflict?.blocked ?? null,
+    pendingId: conflict?.blocked === "pending" ? conflict.pendingId : null,
+  };
 }
 
 async function prepare(network: number, route: Route, inputs: UTxO[]) {
@@ -261,7 +273,7 @@ export async function originalFunds(
 ) {
   const result = await load(ctx, input);
   if (!result) return null;
-  const { inputs, route, blocked } = result;
+  const { inputs, route, blocked, pendingId } = result;
   const transfer =
     input.review && !blocked
       ? await prepare(input.network, route, inputs)
@@ -271,6 +283,12 @@ export async function originalFunds(
     destination: route.destination,
     assets: walletAmounts(inputs),
     blocked,
+    pendingId,
+    // A fresh deposit should resurface even if it replaces the same balance.
+    // Persist only this identifier in the browser, never the asset list.
+    noticeVersion: createHash("sha256")
+      .update(JSON.stringify(inputs.map((u) => utxoRefKey(u.input)).sort()))
+      .digest("hex"),
     review: transfer ? { hash: transfer.hash, fee: transfer.fee } : null,
   };
 }

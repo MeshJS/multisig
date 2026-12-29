@@ -35,9 +35,9 @@ export default function CardBalance({ appWallet }: { appWallet: Wallet }) {
             + {nonAdaAssets.length} asset{nonAdaAssets.length > 1 ? "s" : ""}
           </p>
         )}
-        {balance <= 0 && (
+        {utxos && balance <= 0 && (
           <p className="mb-2 text-sm text-muted-foreground">
-            Please deposit fund to this script address before continuing
+            Your current address has no ADA.
           </p>
         )}
         <div className="flex flex-col sm:flex-row gap-2 sm:space-x-2 sm:space-y-0">
