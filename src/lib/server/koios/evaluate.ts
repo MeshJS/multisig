@@ -82,13 +82,15 @@ function script(output: UTxO["output"]) {
 function ogmiosOutput({ input, output }: UTxO, network: Network) {
   if (!isPaymentAddress(output.address, network))
     throw new Error("Additional input network mismatch");
-  const value: Record<string, Record<string, bigint>> = {};
+  // Neither level of the asset dictionary should inherit properties.
+  type Tokens = Record<string, bigint>;
+  const value = Object.create(null) as Record<string, Tokens>;
   for (const { unit, quantity } of output.amount) {
     const [policy, name] =
       unit === "lovelace"
         ? (["ada", "lovelace"] as const)
         : ([unit.slice(0, 56), unit.slice(56)] as const);
-    const tokens = (value[policy] ??= {});
+    const tokens = (value[policy] ??= Object.create(null) as Tokens);
     if (tokens[name] !== undefined || BigInt(quantity) > 18446744073709551615n)
       throw new Error("Invalid additional input value");
     tokens[name] = BigInt(quantity);

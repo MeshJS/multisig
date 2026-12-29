@@ -2,14 +2,13 @@
  * Server-side fetch of an allow-listed URL with the limits a public endpoint
  * needs: no redirects, a byte cap, and one deadline for headers AND body.
  *
- * Used by the dApp card endpoints (`/api/local/og`, `/api/local/proxy`). They
- * check the target host against an allow-list, so the fetch itself must not
- * follow a redirect: `fetch` follows up to 20 by default, and one 302 from an
- * allowed host would land the request on a host nobody checked. The same rule
- * already holds in `/api/v1/og`.
+ * Both dApp card endpoints use this boundary. Redirects could change the
+ * checked origin, so reject them before reading the body.
  */
+import { dappUrl } from "./domains";
 
 export type CappedFetchFailure =
+  | "destination"
   | "redirect"
   | "status"
   | "content_type"
@@ -48,15 +47,19 @@ export interface CappedFetchOptions {
 }
 
 export interface CappedFetchResult {
+  url: URL;
   contentType: string;
   body: Buffer;
   truncated: boolean;
 }
 
 export async function cappedFetch(
-  url: string,
+  input: string,
   options: CappedFetchOptions,
 ): Promise<CappedFetchResult> {
+  const url = dappUrl(input);
+  if (!url) throw new CappedFetchError("destination", "Domain not allowed");
+
   const controller = new AbortController();
   // The deadline covers the body too. Clearing it once headers arrive (as the
   // old handlers did) let an upstream that trickles its body hold the function
@@ -120,6 +123,7 @@ export async function cappedFetch(
     }
 
     return {
+      url,
       contentType,
       body: Buffer.concat(chunks, received),
       truncated,
