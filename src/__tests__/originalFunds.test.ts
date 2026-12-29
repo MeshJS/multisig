@@ -89,7 +89,7 @@ function setup(wallet: Wallet = row) {
   });
   const other = jest.fn<() => Promise<Wallet[]>>().mockResolvedValue([]);
   const pending = jest
-    .fn<() => Promise<{ txCbor: string }[]>>()
+    .fn<() => Promise<{ id: string; state: number; txCbor: string }[]>>()
     .mockResolvedValue([]);
   const insert = jest
     .fn<({ data }: { data: { txCbor: string } }) => Promise<unknown>>()
@@ -237,6 +237,18 @@ describe("original address transfers", () => {
     expect(() => originalRoute(row, 1)).toThrow(/verified/);
   });
 
+  it("ignores reordered inputs but resurfaces a deposit replacing the same balance", async () => {
+    const { check, read } = setup();
+    const first = await check();
+    expect(first?.noticeVersion).toMatch(/^[a-f0-9]{64}$/);
+    read.mockResolvedValueOnce([input(1), input(0)]);
+    expect((await check())?.noticeVersion).toBe(first?.noticeVersion);
+    read.mockResolvedValueOnce([input(0), input(2)]);
+    const replacement = await check();
+    expect(replacement?.assets).toEqual(first?.assets);
+    expect(replacement?.noticeVersion).not.toBe(first?.noticeVersion);
+  });
+
   it("requires a signer session before looking up funds", async () => {
     const { ctx, read, check } = setup();
     ctx.sessionWallets = ["other"];
@@ -360,10 +372,19 @@ describe("original address transfers", () => {
     const preview = (await check(true))!.review!;
     await propose(preview.hash);
     const txCbor = insert.mock.calls[0]![0].data.txCbor;
-    pending.mockResolvedValueOnce([]).mockResolvedValue([{ txCbor }]);
+    pending
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ id: "existing", state: 0, txCbor }]);
     await expect(propose(preview.hash)).rejects.toThrow(/another proposal/);
     expect(await check(true)).toMatchObject({
       blocked: "pending",
+      pendingId: "existing",
+      review: null,
+    });
+    pending.mockResolvedValueOnce([{ id: "submitted", state: 1, txCbor }]);
+    expect(await check(true)).toMatchObject({
+      blocked: "pending",
+      pendingId: null,
       review: null,
     });
   });
