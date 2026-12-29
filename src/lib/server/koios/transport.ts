@@ -42,6 +42,7 @@ type Read = {
   query: Record<string, string>;
   body?: Record<string, unknown>;
   retry?: boolean;
+  timeoutMs?: number;
   window?: { offset: number; count: number };
 };
 
@@ -173,7 +174,7 @@ export async function koiosRows<T>(base: string, read: Read): Promise<T[]> {
   if (base !== bases[0] && base !== bases[1])
     throw new KoiosError(400, "Invalid Koios network");
   const network = base === bases[0] ? 0 : 1;
-  const deadline = Date.now() + TIMEOUT_MS;
+  const deadline = Date.now() + Math.min(read.timeoutMs ?? TIMEOUT_MS, TIMEOUT_MS);
   const result: T[] = [];
   let total: number | undefined;
   for (let page = 0; page < MAX_PAGES; page++) {

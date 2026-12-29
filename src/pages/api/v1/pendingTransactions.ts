@@ -6,6 +6,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { applyRateLimit, applyBotRateLimit } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
 import { getBotWalletAccess } from "@/lib/auth/botAccess";
+import { reconcileSubmissions } from "@/lib/server/koios/reconciliation";
 import {
   isWalletAccessDenial,
   walletAccessErrorResponse,
@@ -76,7 +77,8 @@ export default async function handler(
       const pendingTransactions = await db.transaction.findMany({
         where: { walletId, state: 0 },
       });
-      return res.status(200).json(pendingTransactions);
+      const checked = await reconcileSubmissions(db, pendingTransactions);
+      return res.status(200).json(checked.filter((tx) => tx.state !== 1));
     }
 
     const caller = createCaller({

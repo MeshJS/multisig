@@ -6,7 +6,7 @@ import {
 
 describe("route-chain pending transaction selection", () => {
   it("only retries signTransaction rate-limit responses", () => {
-    expect(SIGN_TRANSACTION_REQUEST_OPTIONS).toEqual({ retryStatuses: [429] });
+    expect(SIGN_TRANSACTION_REQUEST_OPTIONS).toEqual({ retryStatuses: [429], retryNetworkErrors: false });
   });
 
   it("selects the preferred transaction when present", () => {

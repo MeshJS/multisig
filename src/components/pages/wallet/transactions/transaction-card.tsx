@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { SubmissionUnknown, submissionState } from "@/lib/koios/transactions";
 import { useRouter } from "next/router";
 
 import { checkSignature, generateNonce } from "@meshsdk/core";
@@ -261,6 +262,8 @@ export default function TransactionCard({
       return null;
     }
   }, [transaction.txJson]);
+  const awaitingConfirmation = transaction.state === 0 &&
+    submissionState(transaction.txJson).status === "unknown";
   const router = useRouter();
   // Proposal titles for the Votes section, so signers can see what
   // governance action each vote targets.
@@ -374,10 +377,12 @@ export default function TransactionCard({
 
   const { mutate: updateTransaction } =
     api.transaction.updateTransaction.useMutation({
-      onSuccess: async () => {
+      onSuccess: async (_, input) => {
         toast({
-          title: "Transaction Updated",
-          description: "Your transaction has been updated",
+          title: input.uncertainHash ? "Waiting for confirmation" : "Transaction Updated",
+          description: input.uncertainHash
+            ? "Your signature is saved. You don’t need to sign again."
+            : "Your transaction has been updated",
           duration: 5000,
         });
         setLoading(false);
@@ -476,6 +481,7 @@ export default function TransactionCard({
 
   const reviewOpener = useRef<Element | null>(null);
   async function signTx() {
+    if (awaitingConfirmation) return;
     reviewOpener.current =
       typeof document === "undefined" ? null : document.activeElement;
     if (!isAnyWalletConnected) {
@@ -584,16 +590,22 @@ export default function TransactionCard({
         throw new Error(`No new signature was added. ${readiness.nativeIssue}`);
       }
 
+      let uncertainHash: string | undefined;
       if (submitTx) {
-        const submitResult = await submitTxWithScriptRecovery({
-          txHex: signedTx,
-          submitter,
-          appWallet,
-          network,
-        });
-        txHash = submitResult.txHash;
-        signedTx = submitResult.txHex;
-        setBroadcastDone(true);
+        try {
+          const submitResult = await submitTxWithScriptRecovery({
+            txHex: signedTx,
+            submitter,
+            appWallet,
+            network,
+          });
+          txHash = submitResult.txHash;
+          signedTx = submitResult.txHex;
+          setBroadcastDone(true);
+        } catch (error) {
+          if (!(error instanceof SubmissionUnknown)) throw error;
+          uncertainHash = error.hash;
+        }
       }
 
       updateTransaction({
@@ -601,8 +613,8 @@ export default function TransactionCard({
         txCbor: signedTx,
         signedAddresses: signedAddresses,
         rejectedAddresses: transaction.rejectedAddresses,
-        state: submitTx ? 1 : 0,
-        txHash: txHash,
+        state: submitTx && !uncertainHash ? 1 : 0,
+        ...(uncertainHash ? { uncertainHash } : { txHash }),
       });
     } catch (e) {
       console.error(e);
@@ -868,7 +880,7 @@ export default function TransactionCard({
                   Copy Tx CBOR
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                {transaction.state === 0 && (
+                {transaction.state === 0 && !awaitingConfirmation && (
                   <DropdownMenuItem
                     disabled={editor.loading}
                     data-testid={`edit-in-builder-${transaction.id}`}
@@ -1372,12 +1384,18 @@ export default function TransactionCard({
           onReadiness={setExtraReadiness}
         />
       )}
-      {nativeIssue && (
+      {awaitingConfirmation && (
+        <p role="status" className="mx-4 mb-3 rounded-md border p-3 text-sm">
+          Waiting for network confirmation. The signatures are saved. No further action is needed.
+        </p>
+      )}
+      {!awaitingConfirmation && nativeIssue && (
         <p role="status" className="mx-4 mb-3 rounded-md border p-3 text-sm">
           Transaction pending. {nativeIssue}
         </p>
       )}
       {transaction.state === 0 &&
+        !awaitingConfirmation &&
         userAddress &&
         (!transaction.signedAddresses.includes(userAddress) ||
           hasExtraKeyRequirements || nativeIssue) &&

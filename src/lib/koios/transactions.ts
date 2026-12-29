@@ -97,6 +97,35 @@ export const actions = z.array(
   }),
 ) satisfies z.ZodType<Awaited<ReturnType<IEvaluator["evaluateTx"]>>>;
 export class LedgerRejection extends Error {}
+type SubmissionSnapshot = {
+  multisig?: {
+    submissionStatus?: string;
+    submissionError?: string | null;
+    expectedTxHash?: string;
+  };
+};
+
+// Prior versions only stored the text of SubmissionUnknown.
+const legacyUnknown = /^Submission outcome unknown\. Check transaction ([a-f0-9]{64}) on chain before trying again\.$/i;
+
+export function submissionState(txJson: string) {
+  if (!txJson?.includes("submission")) return { status: "pending" } as const;
+  try {
+    const { multisig } = JSON.parse(txJson) as SubmissionSnapshot;
+    const expected = multisig?.submissionStatus === "unknown"
+      ? multisig.expectedTxHash
+      : legacyUnknown.exec(multisig?.submissionError ?? "")?.[1];
+    if (expected) {
+      const hash = transactionHash.safeParse(expected);
+      if (hash.success) return { status: "unknown", hash: hash.data } as const;
+    }
+    if (multisig?.submissionStatus === "rejected") return { status: "rejected" } as const;
+  } catch {
+    // Older transactions need not have a multisig snapshot.
+  }
+  return { status: "pending" } as const;
+}
+
 export class SubmissionUnknown extends Error {
   constructor(readonly hash: string) {
     super(
