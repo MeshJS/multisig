@@ -214,11 +214,12 @@ const timingMiddleware = t.middleware(async ({ next, path }) => {
  * In production, swap the in-memory store with a distributed cache.
  */
 import { checkRateLimit } from "@/lib/security/rateLimit";
+import { TRPC_RATE_LIMIT_WINDOW_MS } from "@/lib/server/trpcRateLimit";
 
 const rateLimitMiddleware = t.middleware(({ ctx, path, next }) => {
   const ip = ctx.ip ?? "unknown";
   const key = `${ip}:${path}`;
-  const windowMs = 60 * 1000;
+  const windowMs = TRPC_RATE_LIMIT_WINDOW_MS;
   const max = t._config.isDev ? 120 : 60;
 
   if (!checkRateLimit(key, max, windowMs)) {

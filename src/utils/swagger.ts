@@ -350,7 +350,7 @@ This API uses **Bearer Token** authentication (JWT).
           tags: ["V1"],
           summary: "Build stake certificate transaction (SDK multisig)",
           description:
-            "Server builds register/delegate/deregister stake transactions using Mesh (same as UI). Requires wallet signer JWT; bots need cosigner access and multisig:sign scope. Body must include utxoRefs (txHash + outputIndex) resolved from chain; use GET /api/v1/freeUtxos to pick inputs. poolId is required for delegate and register_and_delegate (bech32 pool1... or 56-char hex). Delegation also adds a vote delegation to dRep (optional: \"Always Abstain\" default, \"Always No Confidence\", or drep1...).",
+            "Server builds register/delegate/deregister stake transactions using Mesh (same as UI). Requires wallet signer JWT; bots need cosigner access and multisig:sign scope. Body must include utxoRefs (txHash + outputIndex) resolved from chain; use GET /api/v1/freeUtxos to pick inputs. poolId is required for delegate and register_and_delegate (bech32 pool1... or 56-char hex). Delegation also adds a vote delegation to dRep (optional: \"Always Abstain\", \"Always No Confidence\", or drep1...). Without dRep, delegate keeps an existing vote delegation and otherwise uses \"Always Abstain\"; register_and_delegate always uses \"Always Abstain\".",
           requestBody: {
             required: true,
             content: {
@@ -385,12 +385,13 @@ This API uses **Bearer Token** authentication (JWT).
             },
           },
           responses: {
-            201: { description: "Transaction created or submitted (same shape as addTransaction)" },
+            201: { description: "Unsigned stake transaction created. The proposer can sign through signTransaction." },
             400: { description: "Invalid input, wallet type, or staking not enabled" },
             401: { description: "Unauthorized" },
             403: { description: "Forbidden or insufficient bot scope" },
             405: { description: "Method not allowed" },
             500: { description: "Internal server error" },
+            502: { description: "delegate without dRep: the current DRep delegation could not be read" },
           },
         },
       },
@@ -431,7 +432,7 @@ This API uses **Bearer Token** authentication (JWT).
             },
           },
           responses: {
-            201: { description: "Transaction created or submitted" },
+            201: { description: "Unsigned DRep transaction created. The proposer can sign through signTransaction." },
             400: { description: "Invalid input or unsupported wallet" },
             401: { description: "Unauthorized" },
             403: { description: "Forbidden or insufficient bot scope" },
@@ -526,7 +527,7 @@ This API uses **Bearer Token** authentication (JWT).
             403: { description: "Forbidden" },
             404: { description: "Wallet or proxy not found" },
             409: { description: "Stored proxy metadata mismatch" },
-            500: { description: "Blockfrost or server error" },
+            500: { description: "Koios or server error" },
           },
         },
       },
@@ -730,7 +731,7 @@ This API uses **Bearer Token** authentication (JWT).
           tags: ["V1", "Bot"],
           summary: "Build a proxy DRep vote transaction",
           description:
-            "Builds a governance vote as the proxy DRep through the pending multisig flow with no initial signed addresses. proposalId must use <txHash>#<certIndex>. Requires an auth-token UTxO. Bots need multisig:sign and cosigner access.",
+            "Builds a governance vote as the proxy DRep through the pending multisig flow with no initial signed addresses. proposalId must use <txHash>#<certIndex> (64-character hex txHash, certIndex 0-65535); each governance action may appear only once per request, at most 256 votes. Requires an auth-token UTxO. Bots need multisig:sign and cosigner access.",
           requestBody: {
             required: true,
             content: {
@@ -743,10 +744,15 @@ This API uses **Bearer Token** authentication (JWT).
                     proxyId: { type: "string" },
                     votes: {
                       type: "array",
+                      minItems: 1,
+                      maxItems: 256,
                       items: {
                         type: "object",
                         properties: {
-                          proposalId: { type: "string" },
+                          proposalId: {
+                            type: "string",
+                            pattern: "^[0-9a-fA-F]{64}#[0-9]{1,5}$",
+                          },
                           voteKind: { type: "string", enum: ["Yes", "No", "Abstain"] },
                           metadata: {},
                         },
@@ -856,7 +862,7 @@ This API uses **Bearer Token** authentication (JWT).
           tags: ["V1"],
           summary: "Get pending transactions for a wallet",
           description:
-            "Returns all pending multisig transactions awaiting signatures for the specified wallet and address.",
+            "Checks uncertain submissions against the chain and returns transactions still pending for this wallet. Do not sign again while multisig.submissionStatus is unknown.",
           parameters: [
             {
               in: "query",
@@ -915,11 +921,42 @@ This API uses **Bearer Token** authentication (JWT).
         },
       },
       "/api/v1/signTransaction": {
+        get: {
+          tags: ["V1"],
+          summary: "Check the status of a signed transaction",
+          description:
+            "Checks an uncertain submission on the wallet's network without broadcasting. Requires signer access. A submitted result can reflect either a provider acknowledgement or later on-chain confirmation. Compare txHash with the signed transaction body hash.",
+          parameters: ["walletId", "transactionId", "address"].map((name) => ({
+            in: "query", name, required: true, schema: { type: "string" },
+          })),
+          responses: {
+            200: {
+              description: "Current submission status",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      submitted: { type: "boolean" },
+                      submissionStatus: { type: "string", enum: ["pending", "unknown", "submitted", "rejected"] },
+                      txHash: { type: "string", nullable: true },
+                      expectedTxHash: { type: "string" },
+                    },
+                  },
+                },
+              },
+            },
+            400: { description: "Missing query parameter" },
+            401: { description: "Invalid authentication" },
+            403: { description: "Wallet or transaction access denied" },
+            404: { description: "Wallet or transaction not found" },
+          },
+        },
         post: {
           tags: ["V1"],
           summary: "Sign an existing transaction",
           description:
-            "Records a witness for an existing multisig transaction and optionally submits it if the signing threshold is met.",
+            "Records a witness and optionally submits when signer, script and collateral requirements are satisfied. A signer who already approved can repeat the payment credentials with a missing stake witness for the same pending transaction. This does not count as another approval.",
           requestBody: {
             required: true,
             content: {
@@ -932,6 +969,8 @@ This API uses **Bearer Token** authentication (JWT).
                     address: { type: "string" },
                     signature: { type: "string" },
                     key: { type: "string" },
+                    stakeKey: { type: "string", description: "Hex stake verification key. Include with stakeSignature." },
+                    stakeSignature: { type: "string", description: "Hex stake signature over the same transaction body hash." },
                     broadcast: { type: "boolean" },
                   },
                   required: [
@@ -977,6 +1016,7 @@ This API uses **Bearer Token** authentication (JWT).
                         },
                       },
                       submitted: { type: "boolean" },
+                      pendingReason: { type: "string", description: "Unmet native script requirements when broadcast is deferred after signer approval." },
                       txHash: { type: "string", nullable: true },
                     },
                   },
@@ -992,7 +1032,7 @@ This API uses **Bearer Token** authentication (JWT).
             },
             502: {
               description:
-                "Witness stored but submission to the network failed",
+                "Witness stored. If submissionStatus is unknown, poll GET /api/v1/signTransaction for expectedTxHash. Do not repeat the POST.",
               content: {
                 "application/json": {
                   schema: {
@@ -1024,6 +1064,8 @@ This API uses **Bearer Token** authentication (JWT).
                       submitted: { type: "boolean" },
                       txHash: { type: "string", nullable: true },
                       submissionError: { type: "string" },
+                      submissionStatus: { type: "string", enum: ["unknown", "rejected"] },
+                      expectedTxHash: { type: "string" },
                     },
                   },
                 },
@@ -1100,8 +1142,12 @@ This API uses **Bearer Token** authentication (JWT).
                 },
               },
             },
-            400: { description: "Missing required fields" },
-            401: { description: "Unauthorized" },
+            400: {
+              description:
+                "Missing or malformed fields: signature and key must be hex (COSE_Sign1 / COSE_Key), callbackUrl, if given, an http(s) URL",
+            },
+            401: { description: "Unauthorized, or the signature does not verify" },
+            403: { description: "Address mismatch, or not a signer of the wallet" },
             405: { description: "Method not allowed" },
             500: { description: "Internal server error" },
           },
@@ -1198,7 +1244,7 @@ This API uses **Bearer Token** authentication (JWT).
           summary:
             "Resolve the native script(s) of a CIP-0146 registration transaction",
           description:
-            "Reads the transaction's UTxO addresses and returns every script-credential address seen, with its script hash, stake credential and timelock JSON. Public, unauthenticated.",
+            "Reads the transaction's UTxO addresses and returns the script-credential addresses seen (outputs first, at most 8 distinct scripts), with their script hash, stake credential and timelock JSON. `truncated` is true when the transaction held more scripts than were looked up. Public, unauthenticated.",
           parameters: [
             {
               name: "txHash",
@@ -1239,6 +1285,7 @@ This API uses **Bearer Token** authentication (JWT).
                           },
                         },
                       },
+                      truncated: { type: "boolean" },
                     },
                   },
                 },
@@ -1406,11 +1453,13 @@ This API uses **Bearer Token** authentication (JWT).
                     name: { type: "string", minLength: 1, maxLength: 100 },
                     paymentAddress: {
                       type: "string",
-                      minLength: 20,
                       description:
-                        "Optional. Omit on first registration; the bot binds its address at first botAuth.",
+                        "Optional. Omit on first registration; the bot binds its address at first botAuth. If provided: canonical bech32 with a key-hash payment credential (script/stake addresses are rejected).",
                     },
-                    stakeAddress: { type: "string" },
+                    stakeAddress: {
+                      type: "string",
+                      description: "Optional key-based stake address on the same network as paymentAddress.",
+                    },
                     requestedScopes: {
                       type: "array",
                       items: {
@@ -1513,7 +1562,7 @@ This API uses **Bearer Token** authentication (JWT).
             401: { description: "Unauthorized (human JWT required)" },
             404: { description: "Pending bot not found or expired" },
             405: { description: "Method not allowed" },
-            409: { description: "Invalid claim code, already claimed, or claim locked" },
+            409: { description: "Invalid claim code (each counts toward the limit of 3 attempts), already claimed, claim locked, or the bot's address is already registered to another bot (address_already_registered)" },
             429: { description: "Too many requests" },
             500: { description: "Internal server error" },
           },
@@ -1525,7 +1574,7 @@ This API uses **Bearer Token** authentication (JWT).
           security: [],
           summary: "Retrieve one-time bot secret after claim",
           description:
-            "Returns bot credentials exactly once after a successful claim. Requires pendingBotId query parameter.",
+            "Returns bot credentials exactly once after a successful claim. Requires pendingBotId query parameter. Collect the secret promptly: pickup closes 24 hours after the registration's claim deadline (claimExpiresAt), after which the staged secret is discarded.",
           parameters: [
             {
               in: "query",
@@ -1553,7 +1602,10 @@ This API uses **Bearer Token** authentication (JWT).
             400: { description: "Missing or invalid pendingBotId" },
             404: { description: "Pending bot not found or not yet claimed" },
             405: { description: "Method not allowed" },
-            410: { description: "Secret already picked up" },
+            410: {
+              description:
+                "Gone: already_picked_up (secret already collected), registration_expired (never claimed before claimExpiresAt; register again) or pickup_expired (pickup window closed; revoke the key and register again)",
+            },
             429: { description: "Too many requests" },
             500: { description: "Internal server error" },
           },
@@ -1578,9 +1630,12 @@ This API uses **Bearer Token** authentication (JWT).
                     paymentAddress: {
                       type: "string",
                       description:
-                        "Cardano payment address for this bot. Required on first auth (binds the address); optional afterwards and must match the bound address if provided.",
+                        "Cardano payment address for this bot: canonical bech32 with a key-hash payment credential. Required on first auth (binds the address permanently); optional afterwards and must match the bound address if provided.",
                     },
-                    stakeAddress: { type: "string", description: "Optional stake address" },
+                    stakeAddress: {
+                      type: "string",
+                      description: "Optional key-based stake address on the same network as the bound payment address.",
+                    },
                   },
                   required: ["botKeyId", "secret"],
                 },
@@ -1602,7 +1657,7 @@ This API uses **Bearer Token** authentication (JWT).
                 },
               },
             },
-            400: { description: "Missing or invalid botKeyId/secret, or paymentAddress missing on first auth" },
+            400: { description: "Missing botKeyId/secret, paymentAddress missing on first auth, or an invalid paymentAddress/stakeAddress" },
             401: { description: "Invalid bot key" },
             403: { description: "Insufficient scope" },
             409: {
@@ -1653,7 +1708,7 @@ This API uses **Bearer Token** authentication (JWT).
           tags: ["V1", "Bot"],
           summary: "Create multisig wallet with bot JWT",
           description:
-            "Creates a multisig wallet from signer payment/stake/DRep inputs. Requires bot JWT and multisig:create scope.",
+            "Creates a multisig wallet from signer payment/stake/DRep inputs. Generated payment scripts sort key hashes lexicographically, including payment-only wallets. Explicit paymentNativeScript trees retain their supplied order. Requires bot JWT and multisig:create scope.",
           requestBody: {
             required: true,
             content: {

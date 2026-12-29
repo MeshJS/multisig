@@ -2,18 +2,28 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
-const Table = React.forwardRef<
-  HTMLTableElement,
-  React.HTMLAttributes<HTMLTableElement>
->(({ className, ...props }, ref) => (
-  <div className="relative w-full overflow-auto">
+type TableProps = React.HTMLAttributes<HTMLTableElement> & {
+  /**
+   * Props for the scrolling wrapper. A table that can overflow and holds no
+   * links or buttons needs `tabIndex` here, or keyboard users cannot scroll it.
+   */
+  containerProps?: React.HTMLAttributes<HTMLDivElement>;
+};
+
+const Table = React.forwardRef<HTMLTableElement, TableProps>(
+  ({ className, containerProps, ...props }, ref) => (
+  <div
+    {...containerProps}
+    className={cn("relative w-full overflow-auto", containerProps?.className)}
+  >
     <table
       ref={ref}
       className={cn("w-full caption-bottom text-sm", className)}
       {...props}
     />
   </div>
-))
+  ),
+)
 Table.displayName = "Table"
 
 const TableHeader = React.forwardRef<

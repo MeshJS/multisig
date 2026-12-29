@@ -12,7 +12,7 @@ const verifyJwtMock: jest.Mock = jest.fn();
 const isBotJwtMock: jest.Mock = jest.fn();
 const authorizeWalletSignerForV1TxMock: jest.Mock = jest.fn();
 const loadActiveProxyForWalletMock: jest.Mock = jest.fn();
-const resolveWalletScriptAddressMock: jest.Mock = jest.fn();
+const resolveServerWalletMock: jest.Mock = jest.fn();
 const resolveUtxoRefsFromChainMock: jest.Mock = jest.fn();
 const resolveCollateralRefFromChainMock: jest.Mock = jest.fn();
 const resolveSingleUtxoRefFromChainMock: jest.Mock = jest.fn();
@@ -82,7 +82,7 @@ jest.mock("@/lib/server/proxyAccess", () => ({
 
 jest.mock("@/lib/server/walletScriptAddress", () => ({
   __esModule: true,
-  resolveWalletScriptAddress: resolveWalletScriptAddressMock,
+  resolveServerWallet: resolveServerWalletMock,
 }));
 
 jest.mock("@/lib/server/resolveUtxoRefsFromChain", () => ({
@@ -149,7 +149,7 @@ beforeEach(() => {
     wallet: { scriptCbor: "script", numRequiredSigners: 2, type: "all" },
   });
   (loadActiveProxyForWalletMock as any).mockResolvedValue(proxy);
-  resolveWalletScriptAddressMock.mockReturnValue("addr_test_wallet");
+  resolveServerWalletMock.mockReturnValue({ address: "addr_test_wallet", scriptCbor: "script" });
   (resolveUtxoRefsFromChainMock as any).mockResolvedValue({ utxos: [{ input: { txHash: "bb", outputIndex: 1 } }] });
   (resolveCollateralRefFromChainMock as any).mockResolvedValue({ collateral: { input: { txHash: "dd", outputIndex: 3 } } });
   requireAuthTokenUtxoMock.mockReturnValue({ input: { txHash: "bb", outputIndex: 1 } });

@@ -25,7 +25,7 @@ export {
   meshCertificateToBadge,
   meshVoteToBadge,
   draftVoteToBadge,
-  blockfrostCertBadges,
+  stakeCertBadges,
   buildTxGovernanceBadgeMap,
   txGovernanceToBadges,
   type CertBadge,

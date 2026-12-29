@@ -102,9 +102,9 @@ export default function PageDocumentReview() {
   if (appWallet === undefined || isLoading) return <WalletDetailSkeleton />;
   if (!data) {
     return (
-      <main className="mx-auto w-full max-w-3xl p-8">
+      <div className="mx-auto w-full max-w-3xl p-8">
         <p className="text-sm text-muted-foreground">Version not found.</p>
-      </main>
+      </div>
     );
   }
 
@@ -112,7 +112,7 @@ export default function PageDocumentReview() {
   const pending = busy || submit.isPending;
 
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
+    <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
       <PageHeader
         pageTitle={`Review v${version.versionNumber}`}
         backUrl={`/wallets/${walletId}/documents/${documentId}`}
@@ -219,6 +219,6 @@ export default function PageDocumentReview() {
           </CardContent>
         </Card>
       )}
-    </main>
+    </div>
   );
 }

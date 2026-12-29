@@ -8,7 +8,8 @@ import {
   enforceBodySize,
 } from "@/lib/security/requestGuards";
 import { authorizeWalletSignerForV1Tx } from "@/lib/server/v1WalletAuth";
-import { BotAccessError, botHasScope } from "@/lib/auth/botAccess";
+import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
+import { botHasScope } from "@/lib/auth/botAccess";
 import { buildMultisigWallet, buildWallet, getWalletType } from "@/utils/common";
 import { getTxBuilder } from "@/utils/get-tx-builder";
 import {
@@ -17,6 +18,8 @@ import {
   type StakingActionApi,
 } from "@/utils/stakingCertificates";
 import { AUTO_ABSTAIN_DREP } from "@/lib/tx-draft/drep";
+import { fetchVoteDelegation } from "@/lib/staking/vote-delegation";
+import { getProvider } from "@/utils/get-provider";
 import { normalizePoolIdForDelegation } from "@/utils/normalizePoolId";
 import { resolveWalletScriptAddress } from "@/lib/server/walletScriptAddress";
 import { resolveUtxoRefsFromChain } from "@/lib/server/resolveUtxoRefsFromChain";
@@ -78,12 +81,13 @@ export default async function handler(
     return res.status(403).json({ error: "Insufficient scope: multisig:sign required" });
   }
 
-  const body = req.body as {
+  // A JSON `null` body would otherwise throw on the first property read (500).
+  const body = (req.body && typeof req.body === "object" ? req.body : {}) as {
     walletId?: string;
     address?: string;
     action?: string;
     poolId?: string;
-    /** "Always Abstain" (default), "Always No Confidence" or drep1... — used when delegating. */
+    /** "Always Abstain", "Always No Confidence" or drep1... — used when delegating; see the default below. */
     dRep?: string;
     utxoRefs?: { txHash: string; outputIndex: number }[];
     description?: string;
@@ -113,11 +117,14 @@ export default async function handler(
   ) {
     return res.status(400).json({ error: "poolId is required for this action" });
   }
-  // Optional for backwards compatibility; delegation always pairs a DRep, defaulting to Auto-Abstain.
-  const dRep =
+  // Optional for backwards compatibility. A delegation leaves the credential
+  // with a DRep, as the staking page does, so an omitted dRep means
+  // Auto-Abstain — unless the credential already has one, see below.
+  const dRepRequested =
     typeof body.dRep === "string" && body.dRep.trim()
       ? body.dRep.trim()
-      : AUTO_ABSTAIN_DREP;
+      : undefined;
+  const dRep = dRepRequested ?? AUTO_ABSTAIN_DREP;
   if (
     (action === "delegate" || action === "register_and_delegate") &&
     !isValidStakingDRep(dRep)
@@ -131,17 +138,8 @@ export default async function handler(
   try {
     await authorizeWalletSignerForV1Tx(payload, walletId, address);
   } catch (err) {
-    if (err instanceof BotAccessError) {
-      // Convention: 404 = unknown wallet, 403 = known but not permitted.
-      return res.status(err.status).json({ error: err.message });
-    }
-    const code = (err as { code?: string }).code;
-    if (code === "INSUFFICIENT_SCOPE") {
-      return res.status(403).json({ error: (err as Error).message });
-    }
-    return res.status(403).json({
-      error: err instanceof Error ? err.message : "Not authorized for this wallet",
-    });
+    const failure = walletAccessErrorResponse(err, "v1/botStakeCertificate");
+    return res.status(failure.status).json(failure.body);
   }
 
   const walletRow = await db.wallet.findUnique({ where: { id: walletId } });
@@ -173,6 +171,29 @@ export default async function handler(
     return res.status(400).json({
       error: "Could not derive reward address or staking script for this wallet",
     });
+  }
+
+  // A pool re-delegation that names no DRep keeps the existing vote delegation,
+  // exactly as the staking page does (`dRepAlreadyDelegated`). Pairing the
+  // Auto-Abstain default unconditionally would silently replace a wallet's
+  // chosen DRep with Abstain on a call that only meant to change pools — and
+  // bots written before `dRep` existed send exactly that call. An explicit
+  // dRep is the caller's decision and is always applied. register_and_delegate
+  // needs no lookup: an unregistered credential has no vote delegation.
+  let dRepAlreadyDelegated = false;
+  if (action === "delegate" && !dRepRequested) {
+    try {
+      dRepAlreadyDelegated =
+        (await fetchVoteDelegation(getProvider(network), rewardAddress)) !==
+        null;
+    } catch (e) {
+      // Keep upstream error details out of the response.
+      console.error("botStakeCertificate DRep delegation lookup failed:", e);
+      return res.status(502).json({
+        error:
+          "Could not check the wallet's current DRep delegation; pass dRep explicitly or retry",
+      });
+    }
   }
 
   let spendAddress: string;
@@ -224,6 +245,7 @@ export default async function handler(
     stakingScript,
     poolHex,
     dRep,
+    dRepAlreadyDelegated,
   });
   certActions[action].execute();
   txBuilder.changeAddress(mWallet.getScript().address);
@@ -243,7 +265,9 @@ export default async function handler(
   const description =
     typeof body.description === "string" && body.description.trim()
       ? body.description.trim()
-      : certActions[action].description;
+      : dRepAlreadyDelegated
+        ? "Delegate stake."
+        : certActions[action].description;
 
   try {
     const newTx = await createPendingMultisigTransaction(db, {
@@ -253,6 +277,9 @@ export default async function handler(
         type: walletRow.type,
       },
       proposerAddress: address,
+      // The server built the body. The proposer still needs to sign it.
+      initialSignedAddresses: [],
+      notificationCreatorAddress: null,
       txCbor: txHex,
       txJson,
       description,

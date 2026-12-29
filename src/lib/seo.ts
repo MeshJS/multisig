@@ -90,6 +90,13 @@ export const routeSeo: Record<string, RouteSeo> = {
   "/": {
     description: DEFAULT_DESCRIPTION,
   },
+  "/getting-started": { title: "Getting Started", description: "Create or import a shared Cardano wallet, invite signers, and review your first transaction." },
+  "/about": { title: "About", description: DEFAULT_DESCRIPTION },
+  "/docs/mcp": {
+    title: "MCP setup guide",
+    description:
+      "Connect an AI client to Mesh Multisig, choose permissions, and manage wallet access. Agents cannot sign or broadcast transactions.",
+  },
   "/features": {
     title: "Features",
     image: OG_CARD.features,
@@ -187,6 +194,14 @@ export const routeSeo: Record<string, RouteSeo> = {
     title: "Your Profile",
     noindex: true,
   },
+  // Error pages render at whatever URL failed, so without these they went out
+  // as the homepage: its title, "index, follow", and a canonical pointing at the
+  // broken URL. Search engines drop 404/500 responses anyway, but social
+  // scrapers and link previews read the head regardless of status. The static
+  // 404 is built once, so its canonical is /404 for every unknown URL.
+  "/404": { title: "Page Not Found", noindex: true },
+  "/500": { title: "Something Went Wrong", noindex: true },
+  "/_error": { title: "Something Went Wrong", noindex: true },
 };
 
 /**
@@ -241,6 +256,9 @@ export type SitemapRoute = {
 
 /** Static, indexable routes emitted into /sitemap.xml. */
 export const INDEXABLE_ROUTES: SitemapRoute[] = [
+  { path: "/getting-started", changefreq: "monthly", priority: 0.7 },
+  { path: "/about", changefreq: "monthly", priority: 0.8 },
+  { path: "/docs/mcp", changefreq: "monthly", priority: 0.7 },
   { path: "/", changefreq: "weekly", priority: 1.0 },
   { path: "/features", changefreq: "monthly", priority: 0.8 },
   { path: "/roadmap", changefreq: "monthly", priority: 0.6 },

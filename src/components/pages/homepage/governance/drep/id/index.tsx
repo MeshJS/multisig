@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from "react";
 import { useRouter } from "next/router";
 import SectionTitle from "@/components/ui/section-title";
-import { getProvider } from "@/utils/get-provider";
-import { BlockfrostDrepInfo, BlockfrostDrepMetadata } from "@/types/governance";
+import { getGovernanceReader as getProvider } from "@/lib/koios/governance";
+import { type DrepInfo, type DrepMetadata } from "@/types/governance";
+import { fetchDrepProfile } from "@/lib/governance/drep-profile";
 import Metadata from "./metadata";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Loader } from "lucide-react";
@@ -12,55 +13,47 @@ import usePublicNetwork from "@/hooks/usePublicNetwork";
 import RowLabelInfo from "@/components/common/row-label-info";
 import { extractJsonLdValue } from "@/utils/jsonLdParser";
 import { Button } from "@/components/ui/button";
-import DelegateButton from "./delegateButton";
+import DelegateButton from "./delegate-slot";
 import VoteHistory from "./voteHistory";
 
 export default function DrepDetailPage() {
   const router = useRouter();
-  const { id } = router.query;
-  const [drepInfo, setDrepInfo] = useState<BlockfrostDrepInfo | null>(null);
+  const { id, wallet } = router.query;
+  const listPath = router.pathname.startsWith("/wallets/") && typeof wallet === "string"
+    ? `/wallets/${wallet}/governance/drep` : "/governance/drep";
+  const [drepInfo, setDrepInfo] = useState<DrepInfo | null>(null);
   const [drepMetadata, setDrepMetadata] =
-    useState<BlockfrostDrepMetadata | null>(null);
+    useState<DrepMetadata | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   // Mainnet for anonymous visitors, the wallet's network once connected.
   const network = usePublicNetwork();
 
   useEffect(() => {
-    if (id) fetchDrepData(id as string);
-  }, [id, network]);
-
-  async function fetchDrepData(drepId: string) {
+    if (typeof id !== "string" || !id) return;
+    // A wallet connecting mid-load switches the network; without this the
+    // slower, older response could land last and show the wrong network's data.
+    let stale = false;
     setLoading(true);
-    try {
-      const blockchainProvider = getProvider(network);
-      const details = await blockchainProvider.get(
-        `/governance/dreps/${drepId}`,
-      );
-
-      let metadata: BlockfrostDrepMetadata | null = null;
-      try {
-        metadata = await blockchainProvider.get(
-          `/governance/dreps/${drepId}/metadata/`,
-        );
-      } catch (err: any) {
-        // 404 is expected if metadata doesn't exist - silently ignore
-        const is404 = err?.response?.status === 404 || err?.data?.status_code === 404;
-        if (!is404) {
-          console.warn("No metadata found for DRep %s:", drepId, err);
-        }
-      }
-
-      setDrepInfo(details || null);
-      setDrepMetadata(metadata || null);
-    } catch (error: any) {
-      const is404 = error?.response?.status === 404 || error?.data?.status_code === 404;
-      if (!is404) {
-        console.error("Failed to fetch DRep %s details:", drepId, error);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }
+    Promise.resolve()
+      .then(() => fetchDrepProfile(getProvider(network), id))
+      .then(({ details, metadata }) => {
+        if (stale) return;
+        setDrepInfo(details);
+        setDrepMetadata(metadata);
+      })
+      .catch((error) => {
+        if (stale) return;
+        console.error("Failed to fetch DRep %s details:", id, error);
+        setDrepInfo(null);
+        setDrepMetadata(null);
+      })
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [id, network]);
 
   if (loading) {
     return (
@@ -77,7 +70,7 @@ export default function DrepDetailPage() {
   }
 
   // Extract Data with JSON-LD Parsing
-  const { drep_id, amount, active, has_script } = drepInfo;
+  const { drep_id, amount, is_active, has_script } = drepInfo;
   const givenName = extractJsonLdValue(
     drepMetadata?.json_metadata?.body?.givenName,
     "Unknown Name",
@@ -93,11 +86,11 @@ export default function DrepDetailPage() {
 
   return (
     <TooltipProvider>
-      <main className="flex flex-col gap-4 p-4 text-foreground md:p-8">
+      <div className="flex flex-col gap-4 p-4 text-foreground md:p-8">
         
         {/*  Top Action Buttons */}
         <div className="flex flex-col sm:flex-row justify-between items-center gap-4">
-          <Button variant="ghost" onClick={() => router.push("/governance/drep")}>
+          <Button variant="ghost" onClick={() => router.push(listPath)}>
             ← Back to DRep List
           </Button>
           <DelegateButton drepid={drep_id} />
@@ -134,7 +127,7 @@ export default function DrepDetailPage() {
           <div className="flex flex-col space-y-2 min-w-0">
             {/* Name, Status, and Indicators */}
             <div className="flex flex-wrap items-center space-x-2">
-              <ActiveIndicator isActive={active} />
+              <ActiveIndicator isActive={!!is_active} />
               <span className="text-lg font-semibold text-foreground">{givenName}</span>
               {has_script && <ScriptIndicator hasScript={has_script} />}
             </div>
@@ -167,7 +160,7 @@ export default function DrepDetailPage() {
 
         {/* On-chain votes with rationales + CSV export */}
         <VoteHistory drepId={drep_id} network={network} />
-      </main>
+      </div>
     </TooltipProvider>
   );
 }

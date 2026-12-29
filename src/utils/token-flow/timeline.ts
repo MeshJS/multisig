@@ -22,7 +22,7 @@ export type TimelineTxRef = {
   description?: string | null;
   /**
    * Inputs/outputs already held by the wallet store. When present the
-   * timeline renders the tx from this immediately (no Blockfrost round-trip)
+   * timeline renders the tx from this immediately (no Koios round-trip)
    * and upgrades to the full flow (fees, protocol edges, per-UTxO ports)
    * once the detail fetch lands.
    */
@@ -61,7 +61,7 @@ export function timelineTxsFromOnChain(
 
 /**
  * Basic TokenFlow from store-held inputs/outputs alone — the instant
- * fallback rendered before (or instead of) the full Blockfrost detail.
+ * fallback rendered before (or instead of) the full Koios detail.
  * Edges aggregate per address (the store drops source-UTxO refs and
  * collateral flags); no fee/deposit/withdrawal/mint edges, since those need
  * the tx info endpoint. Node ids match `onChainTxToTokenFlow` exactly, so

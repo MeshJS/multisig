@@ -10,12 +10,17 @@ import type { UTxO } from "@meshsdk/core";
 import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
 import { verifyJwt, isBotJwt } from "@/lib/verifyJwt";
-import { DbWalletWithLegacy } from "@/types/wallet";
+import { type DbWalletWithLegacy } from "@/types/wallet";
 import { applyRateLimit, applyBotRateLimit } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
 import { assertBotWalletAccess, getBotWalletAccess } from "@/lib/auth/botAccess";
 import { resolveWalletScriptAddress } from "@/lib/server/walletScriptAddress";
-import { isProviderNotFoundError } from "@/lib/server/providerErrors";
+import {
+  isWalletAccessDenial,
+  walletAccessErrorResponse,
+} from "@/lib/server/v1AccessErrors";
+import { isKoiosNotFound } from "@/lib/koios/contracts";
+import { submissionState } from "@/lib/koios/transactions";
 
 export default async function handler(
   req: NextApiRequest,
@@ -96,16 +101,26 @@ export default async function handler(
       const result = await assertBotWalletAccess(db, walletId, payload, false);
       walletFetch = result.wallet as DbWallet;
     } else {
-      pendingTxsResult = await caller.transaction.getPendingTransactions({
-        walletId,
-      });
-      if (!pendingTxsResult) {
-        return res.status(500).json({ error: "Wallet could not fetch pending Txs" });
+      // The tRPC procedures throw TRPCError NOT_FOUND / FORBIDDEN when the
+      // caller may not read this wallet. Answer those 404/403 like the bot
+      // path does; the catch-all below would report them as a 500, which
+      // bots and MCP clients treat as transient and retry.
+      try {
+        pendingTxsResult = await caller.transaction.getPendingTransactions({
+          walletId,
+        });
+        if (!pendingTxsResult) {
+          return res.status(500).json({ error: "Wallet could not fetch pending Txs" });
+        }
+        walletFetch = await caller.wallet.getWallet({
+          walletId,
+          address,
+        });
+      } catch (error) {
+        if (!isWalletAccessDenial(error)) throw error;
+        const { status, body } = walletAccessErrorResponse(error, "v1/freeUtxos");
+        return res.status(status).json(body);
       }
-      walletFetch = await caller.wallet.getWallet({
-        walletId,
-        address,
-      });
     }
 
     if (!walletFetch) {
@@ -137,7 +152,7 @@ export default async function handler(
         try {
           utxos = await cachedFetchAddressUTxOs(blockchainProvider, addr, network);
         } catch (cacheError) {
-          if (isProviderNotFoundError(cacheError)) {
+          if (isKoiosNotFound(cacheError)) {
             utxos = [];
           } else {
             console.warn("cached freeUtxos fetch failed; retrying without cache", {
@@ -148,7 +163,7 @@ export default async function handler(
         }
       }
     } catch (providerError) {
-      if (isProviderNotFoundError(providerError)) {
+      if (isKoiosNotFound(providerError)) {
         utxos = [];
       } else {
         throw providerError;
@@ -162,9 +177,8 @@ export default async function handler(
             inputs: { txIn: { txHash: string; txIndex: number } }[];
             multisig?: { submissionError?: string | null };
           } = JSON.parse(m.txJson);
-          // A tx that was broadcast but rejected by the node has a submissionError.
-          // Its inputs are still unspent on-chain — don't block them.
-          if (txJson.multisig?.submissionError) return [];
+          // An unknown submission may still spend these inputs.
+          if (txJson.multisig?.submissionError && submissionState(m.txJson).status !== "unknown") return [];
           return txJson.inputs.map((n) => ({
             hash: n.txIn.txHash,
             index: n.txIn.txIndex,

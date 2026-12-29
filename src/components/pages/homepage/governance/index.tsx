@@ -74,7 +74,7 @@ export default function PageGovernance() {
   ];
 
   return (
-    <main className="flex flex-col gap-8 p-4 md:p-8">
+    <div className="flex flex-col gap-8 p-4 md:p-8">
       <SectionTitle>Governance in Mesh Multi-Sig Wallet</SectionTitle>
       <p className="text-muted-foreground">
         Learn how the Mesh Multi-Sig Wallet integrates governance principles to
@@ -86,7 +86,7 @@ export default function PageGovernance() {
 
       {governanceFeatures.map((feature, index) => (
         <React.Fragment key={index}>
-          <CardUI title={feature.title} cardClassName="w-full">
+          <CardUI title={feature.title} cardClassName="w-full" headingLevel={2}>
             {feature.description}
           </CardUI>
 
@@ -94,6 +94,7 @@ export default function PageGovernance() {
           {index === 0 && (
             <CardUI
               title="Find a Delegated Representative (DRep)"
+              headingLevel={2}
               description="DReps are trusted representatives who can vote on governance proposals on your behalf. If you prefer not to vote directly, delegating your ADA to a DRep ensures your voice is still represented in Cardano's governance."
               cardClassName="w-full"
             >
@@ -121,6 +122,6 @@ export default function PageGovernance() {
         </a>
         .
       </footer>
-    </main>
+    </div>
   );
 }

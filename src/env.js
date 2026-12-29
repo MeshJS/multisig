@@ -31,8 +31,7 @@ export const env = createEnv({
      * moving its public half here rather than deleting it.
      */
     DOCUMENT_ATTESTATION_PRIOR_PUBLIC_KEYS: z.string().optional(),
-    BLOCKFROST_API_KEY_PREPROD: z.string().optional(),
-    BLOCKFROST_API_KEY_MAINNET: z.string().optional(),
+    KOIOS_TOKEN: z.string().optional(),
     /**
      * Base URL for the Ekklesia / Intersect Hydra voting API that the
      * `/api/ekklesia/*` proxy forwards to. Defaults to the Intersect mainnet
@@ -90,8 +89,6 @@ export const env = createEnv({
    * `NEXT_PUBLIC_`.
    */
   client: {
-    NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET: z.string(),
-    NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD: z.string(),
     NEXT_PUBLIC_UTXOS_PROJECT_ID: z.string().optional(),
     NEXT_PUBLIC_NETWORK_ID: z.string().default("0"),
     /**
@@ -130,10 +127,6 @@ export const env = createEnv({
     // NEXTAUTH_URL: process.env.NEXTAUTH_URL,
     // DISCORD_CLIENT_ID: process.env.DISCORD_CLIENT_ID,
     // DISCORD_CLIENT_SECRET: process.env.DISCORD_CLIENT_SECRET,
-    NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET:
-      process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET,
-    NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD:
-      process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD,
     NEXT_PUBLIC_UTXOS_PROJECT_ID: process.env.NEXT_PUBLIC_UTXOS_PROJECT_ID,
     NEXT_PUBLIC_NETWORK_ID: process.env.NEXT_PUBLIC_NETWORK_ID ?? "0",
     NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
@@ -146,8 +139,7 @@ export const env = createEnv({
     DOCUMENT_ATTESTATION_KEY: process.env.DOCUMENT_ATTESTATION_KEY,
     DOCUMENT_ATTESTATION_PRIOR_PUBLIC_KEYS:
       process.env.DOCUMENT_ATTESTATION_PRIOR_PUBLIC_KEYS,
-    BLOCKFROST_API_KEY_PREPROD: process.env.BLOCKFROST_API_KEY_PREPROD,
-    BLOCKFROST_API_KEY_MAINNET: process.env.BLOCKFROST_API_KEY_MAINNET,
+    KOIOS_TOKEN: process.env.KOIOS_TOKEN,
     EKKLESIA_API_BASE: process.env.EKKLESIA_API_BASE,
     OG_ALLOWED_HOSTS: process.env.OG_ALLOWED_HOSTS,
     RESEND_API_KEY: process.env.RESEND_API_KEY,

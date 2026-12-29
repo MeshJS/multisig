@@ -5,6 +5,7 @@ import { toast } from "@/hooks/use-toast";
 import { getTxBuilder } from "@/utils/get-tx-builder";
 import useAppWallet from "@/hooks/useAppWallet";
 import { api } from "@/utils/api";
+import useWalletContacts from "@/hooks/useWalletContacts";
 import useTransaction from "@/hooks/useTransaction";
 import ProxyOverview from "./ProxyOverview";
 import ProxySetup from "./ProxySetup";
@@ -24,7 +25,7 @@ import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { AlertCircle, ChevronDown, ChevronUp, Wallet, TrendingUp, Info } from "lucide-react";
-import useUTXOS from "@/hooks/useUTXOS";
+
 
 interface ProxyOutput {
   address: string;
@@ -140,10 +141,7 @@ export default function ProxyControl() {
     [appWallet?.signersAddresses, appWallet?.signersDescriptions],
   );
 
-  const { data: walletContacts } = api.contact.getAll.useQuery(
-    { walletId: appWallet?.id ?? "" },
-    { enabled: !!appWallet?.id && membersProxyId !== null },
-  );
+  const { data: walletContacts } = useWalletContacts(appWallet?.id, membersProxyId !== null);
 
   const contactSuggestions = useMemo(
     () =>
@@ -523,7 +521,7 @@ export default function ProxyControl() {
 
       // Get DRep ID and status
       const drepId = tempContract.getDrepId();
-      const status = tempContract.getDrepStatus();
+      const status = await tempContract.getDrepStatus();
       
       return { drepId, status };
     } catch (error) {

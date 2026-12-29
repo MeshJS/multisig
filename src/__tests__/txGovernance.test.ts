@@ -10,9 +10,11 @@ jest.mock("@/lib/security/requestGuards", () => ({
 }));
 
 let handler: (req: NextApiRequest, res: NextApiResponse) => Promise<void | NextApiResponse>;
+let resetProposalTitleCache: () => void;
 
 beforeAll(async () => {
   ({ default: handler } = await import("../pages/api/governance/txGovernance"));
+  ({ resetProposalTitleCache } = await import("@/lib/governance/koios"));
 });
 
 const VOTE_TX = "ab".repeat(32);
@@ -54,6 +56,8 @@ function govRequest(body: Record<string, unknown> = {}): NextApiRequest {
 beforeEach(() => {
   jest.clearAllMocks();
   applyRateLimitMock.mockReturnValue(true);
+  // The title sweep is cached per server instance; each case starts cold.
+  resetProposalTitleCache();
 });
 
 describe("txGovernance API", () => {
@@ -248,6 +252,227 @@ describe("txGovernance API", () => {
       voteKind: "No",
       proposalTitle: null,
     });
+  });
+
+  it("reuses the title sweep across timeline requests", async () => {
+    const voteRow = {
+      tx_hash: VOTE_TX,
+      certificates: [],
+      voting_procedures: [
+        {
+          vote: "no",
+          voter: DREP_ID,
+          voter_role: "DRep",
+          proposal_index: 3,
+          proposal_tx_hash: PROPOSAL_TX,
+        },
+      ],
+    };
+    mockKoios({
+      "/tx_info": [voteRow],
+      "/proposal_list": [
+        {
+          proposal_id: "gov_action1aaa",
+          proposal_type: "InfoAction",
+          title: "Cached title",
+          proposal_tx_hash: PROPOSAL_TX,
+          proposal_index: 3,
+        },
+      ],
+    });
+
+    await handler(govRequest({ txHashes: [VOTE_TX] }), createMockResponse());
+    const res = createMockResponse();
+    await handler(govRequest({ txHashes: [VOTE_TX] }), res);
+
+    const urls = (global.fetch as jest.Mock).mock.calls.map((c) => String(c[0]));
+    expect(urls.filter((u) => u.includes("/tx_info"))).toHaveLength(2);
+    expect(urls.filter((u) => u.includes("/proposal_list"))).toHaveLength(1);
+    const body = (res.json as jest.Mock).mock.calls[0]?.[0] as {
+      items: Array<Record<string, any>>;
+    };
+    expect(body.items[0]!.votes[0].proposalTitle).toBe("Cached title");
+  });
+
+  it("re-sweeps titles for a vote on a proposal the cached snapshot lacks", async () => {
+    const clock = jest.spyOn(Date, "now").mockReturnValue(1_000_000);
+    try {
+      let titleSweeps = 0;
+      mockKoios({
+        "/tx_info": [
+          {
+            tx_hash: VOTE_TX,
+            certificates: [],
+            voting_procedures: [
+              {
+                vote: "yes",
+                voter: DREP_ID,
+                voter_role: "DRep",
+                proposal_index: 0,
+                proposal_tx_hash: PROPOSAL_TX,
+              },
+            ],
+          },
+        ],
+        "/proposal_list": () =>
+          titleSweeps++ === 0
+            ? []
+            : [
+                {
+                  proposal_id: "gov_action1new",
+                  proposal_type: "InfoAction",
+                  title: "New",
+                  proposal_tx_hash: PROPOSAL_TX,
+                  proposal_index: 0,
+                },
+              ],
+      });
+
+      await handler(govRequest({ txHashes: [VOTE_TX] }), createMockResponse());
+      expect(titleSweeps).toBe(1);
+
+      clock.mockReturnValue(1_060_000);
+      const res = createMockResponse();
+      await handler(govRequest({ txHashes: [VOTE_TX] }), res);
+      expect(titleSweeps).toBe(2);
+      const body = (res.json as jest.Mock).mock.calls[0]?.[0] as {
+        items: Array<Record<string, any>>;
+      };
+      expect(body.items[0]!.votes[0].proposalTitle).toBe("New");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("starts the title sweep alongside tx_info, not after it", async () => {
+    // tx_info is held open until the test releases it: if the handler waited
+    // for it before sweeping titles, proposal_list would not be requested yet.
+    let releaseTxInfo!: () => void;
+    const txInfoHeld = new Promise<void>((resolve) => {
+      releaseTxInfo = resolve;
+    });
+    const requested: string[] = [];
+    global.fetch = jest.fn(async (input: unknown) => {
+      const url = String(input);
+      requested.push(url);
+      if (url.includes("/tx_info")) {
+        await txInfoHeld;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              tx_hash: VOTE_TX,
+              certificates: [],
+              voting_procedures: [
+                {
+                  vote: "yes",
+                  voter: DREP_ID,
+                  voter_role: "DRep",
+                  proposal_index: 3,
+                  proposal_tx_hash: PROPOSAL_TX,
+                },
+              ],
+            },
+          ],
+        };
+      }
+      if (url.includes("/proposal_list")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            {
+              proposal_id: "gov_action1aaa",
+              proposal_type: "InfoAction",
+              title: "Parallel title",
+              proposal_tx_hash: PROPOSAL_TX,
+              proposal_index: 3,
+            },
+          ],
+        };
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    }) as never;
+    const res = createMockResponse();
+
+    const done = handler(govRequest({ txHashes: [VOTE_TX] }), res);
+    for (let i = 0; i < 20 && requested.length < 2; i++) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(requested.some((u) => u.includes("/tx_info"))).toBe(true);
+    expect(requested.some((u) => u.includes("/proposal_list"))).toBe(true);
+    expect(res.status).not.toHaveBeenCalled();
+
+    releaseTxInfo();
+    await done;
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const body = (res.json as jest.Mock).mock.calls[0]?.[0] as {
+      items: Array<Record<string, any>>;
+    };
+    expect(body.items[0]!.votes[0].proposalTitle).toBe("Parallel title");
+    // One sweep served the join; no second proposal_list request.
+    expect(requested.filter((u) => u.includes("/proposal_list"))).toHaveLength(1);
+  });
+
+  it("stays quiet about a failed title sweep when no transaction carries a vote", async () => {
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      global.fetch = jest.fn(async (input: unknown) => {
+        const url = String(input);
+        if (url.includes("/tx_info")) {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => [
+              {
+                tx_hash: CERT_TX,
+                certificates: [
+                  { index: 0, type: "drep_registration", info: { drep_id: DREP_ID } },
+                ],
+                voting_procedures: [],
+              },
+            ],
+          };
+        }
+        return { ok: false, status: 500, json: async () => ({}) };
+      }) as never;
+      const res = createMockResponse();
+
+      await handler(govRequest({ txHashes: [CERT_TX] }), res);
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      const body = (res.json as jest.Mock).mock.calls[0]?.[0] as {
+        items: Array<Record<string, any>>;
+      };
+      expect(body.items).toEqual([
+        { txHash: CERT_TX, certs: [{ type: "drep_registration", drepId: DREP_ID }], votes: [] },
+      ]);
+      // The titles were never needed, so their failure is not reported.
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("answers 502 without an unhandled rejection when tx_info and the sweep both fail", async () => {
+    // Jest fails the test on its own if a rejection is left unhandled.
+    const error = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      global.fetch = jest.fn(async () => ({
+        ok: false,
+        status: 500,
+        json: async () => ({}),
+      })) as never;
+      const res = createMockResponse();
+
+      await handler(govRequest({ txHashes: [VOTE_TX] }), res);
+
+      expect(res.status).toHaveBeenCalledWith(502);
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it("returns 502 when Koios is unreachable", async () => {

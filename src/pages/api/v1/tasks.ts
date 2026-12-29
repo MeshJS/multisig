@@ -6,6 +6,7 @@ import { addCorsCacheBustingHeaders, cors } from "@/lib/cors";
 import { getClientIP } from "@/lib/security/rateLimit";
 import { applyBotRateLimit, applyRateLimit } from "@/lib/security/requestGuards";
 import { serializeTask, trpcErrorToHttp } from "@/lib/task-payout/serialize";
+import { sendTrpcRateLimited } from "@/lib/server/trpcRateLimit";
 import { isBotJwt, verifyJwt } from "@/lib/verifyJwt";
 import { createCaller } from "@/server/api/root";
 import { listWalletTasks, TASK_STATUSES, type AnnotatedTask } from "@/server/api/routers/tasks";
@@ -114,9 +115,14 @@ export default async function handler(
       payableCount,
     });
   } catch (error) {
+    // Router refusals are answers; a wrapped server fault (5xx) falls through
+    // so it is logged here rather than only answered.
     if (error instanceof TRPCError) {
+      if (error.code === "TOO_MANY_REQUESTS") return sendTrpcRateLimited(res);
       const mapped = trpcErrorToHttp(error);
-      return res.status(mapped.status).json(mapped.body);
+      if (mapped.status < 500) {
+        return res.status(mapped.status).json(mapped.body);
+      }
     }
     console.error("Error in tasks handler", {
       message: (error as Error)?.message,

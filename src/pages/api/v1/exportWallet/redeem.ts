@@ -1,10 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { createHash } from "crypto";
 import { db } from "@/server/db";
-import { checkSignature, DataSignature } from "@meshsdk/core";
+import { checkSignature, type DataSignature } from "@meshsdk/core";
 import { publicCors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit, enforceBodySize } from "@/lib/security/requestGuards";
 import { normalizeAddressToBech32 } from "@/utils/addressCompatibility";
+import { portableMetadata } from "@/utils/walletAddressMode";
 import { nonceKey } from "./getNonce";
 
 /**
@@ -106,7 +107,7 @@ export default async function handler(
     scriptCbor: wallet.scriptCbor,
     stakeCredentialHash: wallet.stakeCredentialHash ?? null,
     type: wallet.type,
-    rawImportBodies: wallet.rawImportBodies ?? null,
+    rawImportBodies: portableMetadata(wallet),
   };
 
   return res.status(200).json({

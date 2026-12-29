@@ -1,8 +1,9 @@
-import ConnectWallet from "@/components/common/cardano-objects/connect-wallet";
+import ConnectWalletSlot from "@/components/common/connect-wallet-slot";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { Background } from "@/components/ui/background";
 import { useAppearanceStore } from "@/lib/zustand/appearance";
+import { useGraphicsTier } from "@/hooks/useGraphicsTier";
 import { MarbleField } from "@/components/ui/marble-field";
 import { FeatureIcon } from "@/components/pages/homepage/feature-icons";
 import { MultisigSigningExplainer } from "@/components/pages/homepage/multisig-explainer";
@@ -28,11 +29,12 @@ import {
   DRepPreview,
   StakingPreview,
 } from "@/components/pages/homepage/previews";
-import { MCP_TOOL_SUMMARIES } from "@/data/mcp-tools";
+
 // Import-free module: the scope catalogue is safe in a client bundle, unlike
 // the tool registry it describes.
-import { MCP_SCOPES } from "@/lib/mcp/scopes";
+
 import { SITE_URL } from "@/lib/seo";
+import { scrollableRegion } from "@/components/common/scrollable-blocks";
 
 /**
  * The endpoint a user pastes into their client.
@@ -97,10 +99,15 @@ function DappCard({ title, description, url }: { title: string; description: str
   return (
     <a href={url} target="_blank" rel="noopener noreferrer" className="hover:no-underline">
       <CardUI title="" cardClassName="hover:border-zinc-400 transition-colors">
+        {/* Both branches are exactly h-48 including their bottom border, so the
+            card keeps its height when the OG lookup resolves after first paint.
+            (The divider used to be a border-t on the body below, added only
+            once an image arrived, which pushed every later section — and a
+            reader parked on #developers-and-bots — down 1px per card.) */}
         {shouldShowImageArea ? (
-          <div className="overflow-hidden bg-muted relative w-full h-48">
+          <div className="overflow-hidden bg-muted relative w-full h-48 border-b">
             <Image
-              src={ogImage as string}
+              src={ogImage!}
               alt={title}
               fill
               className={`object-cover transition-opacity ${imageLoaded ? "opacity-100" : "opacity-0"}`}
@@ -137,7 +144,7 @@ function DappCard({ title, description, url }: { title: string; description: str
           </div>
         )}
 
-        <div className={`p-6 ${shouldShowImageArea ? "border-t" : ""}`}>
+        <div className="p-6">
           <h3 className="font-semibold text-lg flex items-center gap-2 mb-2">
             {favicon && (
               <Image
@@ -172,15 +179,15 @@ export function PageHomepage() {
   const auroraRef = useRef<HTMLDivElement>(null);
   const meshRef = useRef<HTMLDivElement>(null);
 
-  // The homepage hero background follows the same appearance setting as the rest
-  // of the app. Default-show until mounted so the SSR markup and first client
-  // paint agree (avoids a hydration mismatch on the persisted preference).
-  const backgroundEnabled = useAppearanceStore((s) => s.backgroundEnabled);
+  // The homepage hero background follows the same capability tier as the rest of
+  // the app: the aurora degrades to a static gradient on weak hardware, and the
+  // WebGL marble field only mounts where a real GPU was detected and the device
+  // is holding frame budget. Gated on `resolved` so the SSR markup and the first
+  // client paint agree (no hydration mismatch, no canvas mounted then dropped).
   const backgroundPreset = useAppearanceStore((s) => s.backgroundPreset);
-  const [appearanceMounted, setAppearanceMounted] = useState(false);
-  useEffect(() => setAppearanceMounted(true), []);
-  const heroBackgroundOn = !appearanceMounted || backgroundEnabled;
-  const heroPreset = appearanceMounted ? backgroundPreset : "aurora";
+  const { features: gfx, resolved: gfxResolved } = useGraphicsTier();
+  const heroBackgroundOn = gfxResolved && gfx.background;
+  const heroPreset = backgroundPreset;
 
   useEffect(() => {
     if (!heroBackgroundOn) return;
@@ -246,17 +253,25 @@ export function PageHomepage() {
           {/* Aurora Background — opacity is driven per-frame via the rAF scroll
               effect above (ref), not React state, so scrolling stays smooth. */}
           <div ref={auroraRef} className="fixed inset-0 -z-10" style={{ opacity: 0.35 }}>
-            <Background variant="aurora" preset={heroPreset} />
+            <Background
+              variant="aurora"
+              preset={heroPreset}
+              animated={gfx.auroraAnimated}
+              parallax={gfx.auroraParallax}
+            />
           </div>
 
           {/* Marble swirls under a soft wash, above the aurora. The wash is a
               plain translucent fill (no backdrop-filter): blurring the live
               canvas every frame was a major scroll cost, and the marble is now
-              rendered low-res, so it already reads soft. */}
-          <div ref={meshRef} className="fixed inset-0 -z-10" style={{ opacity: 0.9 }}>
-            <MarbleField />
-            <div className="absolute inset-0 bg-white/30 dark:bg-zinc-900/30" />
-          </div>
+              rendered low-res, so it already reads soft. Full-viewport fragment
+              shader — high tier only. */}
+          {gfx.webglBackdrop && (
+            <div ref={meshRef} className="fixed inset-0 -z-10" style={{ opacity: 0.9 }}>
+              <MarbleField />
+              <div className="absolute inset-0 bg-white/30 dark:bg-zinc-900/30" />
+            </div>
+          )}
         </>
       )}
 
@@ -289,15 +304,15 @@ export function PageHomepage() {
             {user ? (
               <>
                 <Button size="lg" asChild>
-                  <Link href="/wallets/new-wallet-flow/save">Create Multisig Wallet</Link>
+                  <Link prefetch={false} href="/wallets/new-wallet-flow/save">Create Multisig Wallet</Link>
                 </Button>
                 <Button size="lg" variant="outline" asChild>
-                  <Link href="/wallets">Your Wallets</Link>
+                  <Link prefetch={false} href="/wallets">Your Wallets</Link>
                 </Button>
               </>
             ) : (
               <>
-                <ConnectWallet />
+                <ConnectWalletSlot anchor="hero" />
                 <Button size="lg" variant="outline" asChild>
                   <Link href="/features">Explore features</Link>
                 </Button>
@@ -307,7 +322,7 @@ export function PageHomepage() {
                 entry point, not a developer footnote, and it is the one thing
                 you can set up before owning a wallet. */}
             <Button size="lg" variant="outline" asChild>
-              <Link href="#connect-mcp">
+              <Link href="/docs/mcp">
                 <Plug className="mr-2 h-4 w-4" />
                 Connect via MCP
               </Link>
@@ -355,7 +370,7 @@ export function PageHomepage() {
                     the panel alongside. Wrapping self-corrects at every width. */}
                 <div className="mt-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
                   <Button asChild size="lg">
-                    <Link href="#connect-mcp">
+                    <Link href="/docs/mcp">
                       <Plug className="mr-2 h-4 w-4" />
                       MCP setup guide
                     </Link>
@@ -381,7 +396,13 @@ export function PageHomepage() {
                   <div className="mt-4 border-t border-zinc-800 pt-3 text-[11px] uppercase tracking-wide text-zinc-500">
                     Any MCP client
                   </div>
-                  <pre className="mt-2 overflow-x-auto leading-relaxed text-zinc-300">
+                  <pre
+                    {...scrollableRegion(
+                      // The card is zinc-950 in both themes; the default ring
+                      // is near-black in light mode and would not show.
+                      "mt-2 overflow-x-auto leading-relaxed text-zinc-300 focus-visible:ring-zinc-400",
+                    )}
+                  >
 {`{
   "mcpServers": {
     "mesh-multisig": {
@@ -621,7 +642,7 @@ export function PageHomepage() {
             >
               <div className="mt-4">
                 <Button asChild variant="outline">
-                  <Link href="/api-docs">
+                  <Link prefetch={false} href="/api-docs">
                     <Database className="mr-2 h-4 w-4" />
                     View API endpoints
                   </Link>
@@ -675,7 +696,7 @@ export function PageHomepage() {
               </p>
               <div className="mt-4">
                 <Button asChild variant="outline" size="sm">
-                  <Link href="/api-docs">
+                  <Link prefetch={false} href="/api-docs">
                     <Code className="mr-2 h-4 w-4" />
                     Interactive API docs
                   </Link>
@@ -718,189 +739,15 @@ export function PageHomepage() {
           <div className="mt-8" id="connect-mcp">
             <CardUI
               title="Connect an AI agent (MCP)"
-              description="An open Model Context Protocol endpoint — works with any MCP-capable client, no vendor lock-in."
+              description="Connect your preferred MCP client, choose its permissions, and review its activity."
             >
-              <div className="mt-4 space-y-5 text-sm">
-                <ol className="space-y-4">
-                  {/* The GUI path comes first and in full. Leading with a JSON
-                      config file sent desktop and web users hunting for a file
-                      their client does not have. */}
-                  <li className="space-y-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">1</span>
-                      <span className="font-medium">Add the connector</span>
-                    </div>
-                    <p className="pl-7 text-muted-foreground">
-                      This is the only thing you need — there is no API key,
-                      because the server advertises OAuth and your client
-                      discovers the rest:
-                    </p>
-                    <div className="ml-7 flex flex-col gap-1">
-                      <code className="block break-all rounded bg-muted p-3 text-xs">
-                        {MCP_ENDPOINT}
-                      </code>
-                    </div>
-
-                    <div className="ml-7 mt-3 flex flex-col gap-3 text-xs">
-                      <div>
-                        <p className="font-medium text-foreground">
-                          In an app with a connector screen
-                        </p>
-                        <p className="mt-1 text-muted-foreground">
-                          Claude (desktop or web) and most other assistant apps:
-                          open <span className="text-foreground">Settings →
-                          Connectors</span>, choose{" "}
-                          <span className="text-foreground">Add custom
-                          connector</span>, paste the URL above, and connect. A
-                          browser window opens for step 2. Nothing to install and
-                          no file to edit.
-                        </p>
-                      </div>
-
-                      <div>
-                        <p className="font-medium text-foreground">
-                          In a client that reads a config file
-                        </p>
-                        <pre className="mt-1 overflow-x-auto rounded bg-muted p-3">
-{`{
-  "mcpServers": {
-    "mesh-multisig": {
-      "type": "http",
-      "url": "${MCP_ENDPOINT}"
-    }
-  }
-}`}
-                        </pre>
-                        <p className="mt-1 text-muted-foreground">
-                          Or from a terminal:{" "}
-                          <code className="rounded bg-muted px-1">
-                            claude mcp add --transport http mesh-multisig {MCP_ENDPOINT}
-                          </code>
-                        </p>
-                      </div>
-                    </div>
-                  </li>
-
-                  <li className="space-y-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">2</span>
-                      <span className="font-medium">
-                        Approve it, and pick what it may do
-                      </span>
-                    </div>
-                    <p className="pl-7 text-muted-foreground">
-                      Your client sends you here to a consent screen: connect your
-                      wallet, sign, and approve. You see which client is asking and
-                      the exact address set it will cover.
-                    </p>
-                    <p className="pl-7 text-muted-foreground">
-                      The {MCP_SCOPES.length} permissions below are listed there as
-                      separate checkboxes, ticked by default. Untick any you would
-                      rather not grant — the tools it covers then simply do not
-                      exist for that client.
-                    </p>
-                  </li>
-
-                  {/* Added because there was no way to tell a successful connect
-                      from a half-scoped one: both look like a working server, and
-                      the only visible difference is how many tools appear. */}
-                  <li className="space-y-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">3</span>
-                      <span className="font-medium">Check what you got</span>
-                    </div>
-                    <p className="pl-7 text-muted-foreground">
-                      Your client&apos;s tool list should show{" "}
-                      <strong className="text-foreground">
-                        {MCP_TOOL_SUMMARIES.length} tools
-                      </strong>{" "}
-                      if you granted everything. Fewer means fewer permissions,
-                      not a broken connection — the counts are{" "}
-                      {MCP_SCOPES.map(
-                        (scope) =>
-                          `${MCP_TOOL_SUMMARIES.filter((t) => t.scope === scope).length} for ${scope}`,
-                      ).join(", ")}
-                      .
-                    </p>
-                  </li>
-
-                  <li className="space-y-2">
-                    <div className="flex items-baseline gap-2">
-                      <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium">4</span>
-                      <span className="font-medium">Ask it something</span>
-                    </div>
-                    <p className="pl-7 text-muted-foreground">
-                      &ldquo;List the pending transactions on our treasury&rdquo; ·
-                      &ldquo;What can we actually spend right now?&rdquo; ·
-                      &ldquo;Which active governance proposals still need a decision?&rdquo;
-                    </p>
-                  </li>
-                </ol>
-
-                <div className="flex flex-col gap-2">
-                  <h4 className="text-sm font-medium">What it can do</h4>
-                  <p className="text-xs text-muted-foreground">
-                    {MCP_TOOL_SUMMARIES.length} tools, grouped by the permission they
-                    need. You choose which permissions to grant, and can change them
-                    later. Nothing here signs or broadcasts: an agent can draft an
-                    unsigned transaction and show you a review card, but every
-                    signature is still yours to add in the app.
-                  </p>
-                  <div className="mt-1 flex flex-col gap-3">
-                    {MCP_SCOPES.map(
-                      (scope) => (
-                        <div key={scope}>
-                          <code className="text-xs font-medium text-foreground">{scope}</code>
-                          <ul className="mt-1 flex flex-col gap-1">
-                            {MCP_TOOL_SUMMARIES.filter((t) => t.scope === scope).map((t) => (
-                              <li key={t.name} className="text-xs text-muted-foreground">
-                                <code className="rounded bg-muted px-1">{t.name}</code>{" "}
-                                — {t.blurb}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ),
-                    )}
-                  </div>
-                </div>
-
-                {/* The asymmetry here is not obvious and is easy to read as a
-                    bug: an access token carries the scopes it was minted with,
-                    and the server intersects them with the grant, so taking a
-                    permission away bites at once while adding one cannot reach
-                    a token already issued. */}
-                <div className="rounded-lg border border-dashed p-3">
-                  <h4 className="text-sm font-medium">
-                    Changing permissions later
-                  </h4>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    Under{" "}
-                    <Link href="/user" className="underline underline-offset-2">
-                      your profile
-                    </Link>{" "}
-                    each connection lists its permissions.{" "}
-                    <strong className="text-foreground">Removing one takes
-                    effect on the client&apos;s very next request.</strong>{" "}
-                    Adding one does not: the client is holding a token issued
-                    with the old set, and refreshing its tool list just re-asks
-                    with that same token. Reconnect the connector to pick up a
-                    wider permission — or wait for its token to expire, within
-                    the hour.
-                  </p>
-                </div>
-
-                <div className="rounded-lg border border-dashed p-3">
-                  <p className="text-xs text-muted-foreground">
-                    <strong className="text-foreground">Read-only, by design.</strong>{" "}
-                    A connected client can read your wallets and governance, draft
-                    ballots, and publish a rationale to IPFS. It{" "}
-                    <strong>cannot</strong> sign transactions, move funds, or
-                    submit a vote on-chain — those stay with you and your
-                    co-signers, whichever permissions you grant.
-                  </p>
-                </div>
-              </div>
+              <p className="mt-4 text-sm text-muted-foreground">
+                Agents can read wallet data and, with your permission, prepare
+                unsigned drafts. They cannot sign or broadcast transactions.
+              </p>
+              <Button asChild variant="outline" className="mt-4">
+                <Link href="/docs/mcp">Read the full MCP setup guide</Link>
+              </Button>
             </CardUI>
           </div>
 
@@ -911,6 +758,7 @@ export function PageHomepage() {
             >
               <ul className="mt-4 list-inside list-disc space-y-1 text-sm text-muted-foreground">
                 <li><code className="rounded bg-muted px-1">GET /api/v1/walletIds?address=&lt;paymentAddress&gt;</code> — list wallets for the bot</li>
+                <li><code className="rounded bg-muted px-1">GET /api/v1/signTransaction?walletId=&lt;id&gt;&amp;transactionId=&lt;id&gt;&amp;address=&lt;paymentAddress&gt;</code> — check submission status without signing again</li>
                 <li><code className="rounded bg-muted px-1">GET /api/v1/pendingTransactions?walletId=&lt;id&gt;&amp;address=&lt;paymentAddress&gt;</code> — pending transactions</li>
                 <li><code className="rounded bg-muted px-1">GET /api/v1/freeUtxos?walletId=&lt;id&gt;&amp;address=&lt;paymentAddress&gt;</code> — free UTxOs</li>
                 <li><code className="rounded bg-muted px-1">GET /api/v1/tasks?walletId=&lt;id&gt;&amp;address=&lt;paymentAddress&gt;</code> — project task board with payout state (read-only for bots)</li>
@@ -938,10 +786,10 @@ export function PageHomepage() {
             <div className="mt-8 flex flex-col items-center justify-center gap-4 sm:flex-row">
               {user ? (
                 <Button size="lg" asChild>
-                  <Link href="/wallets/new-wallet-flow/save">Create Multisig Wallet</Link>
+                  <Link prefetch={false} href="/wallets/new-wallet-flow/save">Create Multisig Wallet</Link>
                 </Button>
               ) : (
-                <ConnectWallet />
+                <ConnectWalletSlot anchor="cta" />
               )}
             </div>
           </div>

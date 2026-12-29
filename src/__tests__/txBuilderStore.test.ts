@@ -5,6 +5,60 @@ import {
   createDraft,
 } from "@/lib/tx-draft/mutations";
 import { useTxBuilderStore } from "@/lib/zustand/tx-builder";
+import { bech32 } from "@scure/base";
+import {
+  cancelRecipient,
+  consumeRecipient,
+  stageRecipient,
+} from "@/lib/contactDraft";
+
+describe("contact selection while editing a pending transaction", () => {
+  const get = useTxBuilderStore.getState;
+  const payment = (byte: number) =>
+    bech32.encode(
+      "addr_test",
+      bech32.toWords(Uint8Array.of(0x60, ...Array<number>(28).fill(byte))),
+    );
+  const funding = { walletId: "wallet-1", account: payment(1), network: 0 };
+  beforeEach(() => {
+    const draft = createDraft();
+    get().loadDraft({
+      walletId: funding.walletId,
+      draft,
+      editingTxId: "pending",
+    });
+    get().addOutput({ address: payment(2) });
+    get().setMetadata("existing");
+  });
+  afterEach(() => cancelRecipient());
+
+  it("appends an unpriced output without changing the edit target, metadata or previous output", () => {
+    const snapshot = get();
+    const dispose = jest.fn();
+    stageRecipient(funding, payment(3), snapshot, dispose);
+    expect(consumeRecipient(funding)).toBe(true);
+    expect(consumeRecipient(funding)).toBeUndefined();
+    expect(dispose).toHaveBeenCalledTimes(1);
+    const { draft, editingTxId, selection, touched } = get();
+    expect(editingTxId).toBe("pending");
+    expect(draft.metadata).toBe("existing");
+    expect(draft.outputs).toEqual([
+      ...snapshot.draft.outputs,
+      { id: expect.any(String), address: payment(3), assets: [] },
+    ]);
+    const id = draft.outputs[1]!.id;
+    expect(selection).toEqual({ kind: "output", outputId: id });
+    expect(touched[id]).toBeUndefined();
+  });
+
+  it("drops a queued recipient if the pending edit is detached before navigation completes", () => {
+    stageRecipient(funding, payment(3), get(), jest.fn());
+    get().cancelEditing();
+    expect(consumeRecipient(funding)).toBe(false);
+    expect(get().draft.outputs).toHaveLength(1);
+    expect(get().editingTxId).toBeUndefined();
+  });
+});
 
 /**
  * The touched map decides which outputs may show empty-field validation

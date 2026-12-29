@@ -89,7 +89,10 @@ export default function PageReviewWallet() {
                   setNativeScriptType: walletFlow.setNativeScriptType,
                   removeExternalStakeAndBackfill: walletFlow.removeExternalStakeAndBackfill,
                 }}
-                mWallet={walletFlow.multisigWallet}
+                // A draft SDK preview would re-sort an imported script. The
+                // completed wallet shows its actual address after verification.
+                mWallet={walletFlow.walletInvite?.paymentCbor || walletFlow.hasValidRawImportBodies
+                  ? undefined : walletFlow.multisigWallet}
                 onSave={walletFlow.handleSaveAdvanced}
               />
             </>

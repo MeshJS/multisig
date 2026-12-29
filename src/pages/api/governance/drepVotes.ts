@@ -1,9 +1,9 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { applyRateLimit } from "@/lib/security/requestGuards";
+import { koiosBase, koiosRows } from "@/lib/server/koios/transport";
 import {
-  KOIOS_BASES,
+  PROPOSAL_TITLES_MISS_MAX_AGE_MS,
   fetchProposalTitleRows,
-  koiosGetAllPages,
   normalizeProposalType,
   normalizeVote,
   type KoiosProposalTitleRow,
@@ -16,12 +16,7 @@ import type {
 /**
  * DRep vote history, joined with proposal titles/types.
  *
- * Sourced from Koios rather than Blockfrost because Blockfrost's
- * `/governance/dreps/{id}/votes` returns neither the proposal a vote was cast
- * on nor the rationale anchor (meta_url/meta_hash) — both of which this page
- * is about. Koios does not send CORS headers, so the browser can't call it
- * directly; this route proxies it server-side (shared helpers in
- * `@/lib/governance/koios`).
+ * Koios supplies the proposal link and rationale anchor for each vote.
  */
 
 /** bech32 payload charset — also guarantees the id is URL-safe to embed. */
@@ -51,25 +46,47 @@ export default async function handler(
   if (!DREP_ID_RE.test(drepId)) {
     return res.status(400).json({ error: "Invalid or missing drepId" });
   }
-  const base = KOIOS_BASES[String(req.query.network ?? "")];
+  const base = koiosBase(req.query.network);
   if (!base) {
     return res.status(400).json({ error: "network must be 0 or 1" });
   }
 
   try {
-    const koiosVotes = await koiosGetAllPages<KoiosDrepVote>(
-      `${base}/drep_votes?_drep_id=${encodeURIComponent(drepId)}&order=block_time.desc`,
-    );
+    // The title sweep doesn't depend on the votes, so it runs alongside them
+    // instead of after them: a cold request costs the slower of the two Koios
+    // round trips, not their sum, and a warm one (the sweep is shared and
+    // cached in @/lib/governance/koios) costs only the votes. The catch is
+    // attached up front so a failed sweep can never become an unhandled
+    // rejection while the votes are still loading.
+    const votesPromise = koiosRows<KoiosDrepVote>(base, {
+      endpoint: "drep_votes",
+      query: { _drep_id: drepId, order: "block_time.desc,vote_tx_hash.desc,proposal_id.desc" },
+    });
+    const titlesPromise = fetchProposalTitleRows(base).catch((error) => {
+      // Titles are decoration — still return the votes without them.
+      console.warn("drepVotes: proposal title join failed:", error);
+      return [] as readonly KoiosProposalTitleRow[];
+    });
+    const koiosVotes = await votesPromise;
 
-    // Join proposal titles/types in one paginated sweep.
-    let titlesById = new Map<string, KoiosProposalTitleRow>();
-    if (koiosVotes.length > 0) {
+    let titlesById = new Map<string, KoiosProposalTitleRow>(
+      koiosVotes.length > 0
+        ? (await titlesPromise).map((t) => [t.proposal_id, t])
+        : [],
+    );
+    // A vote on a proposal the shared snapshot doesn't know (submitted since
+    // it was taken) gets one fresher sweep, unless the snapshot is already
+    // only seconds old. Otherwise its title would stay blank for the full TTL
+    // — and in the CDN for longer. A known proposal whose title is null (no
+    // or malformed anchor metadata) doesn't count: re-sweeping won't fix it.
+    if (koiosVotes.some((v) => !titlesById.has(v.proposal_id))) {
       try {
-        const titles = await fetchProposalTitleRows(base);
-        titlesById = new Map(titles.map((t) => [t.proposal_id, t]));
+        const fresher = await fetchProposalTitleRows(base, {
+          maxAgeMs: PROPOSAL_TITLES_MISS_MAX_AGE_MS,
+        });
+        titlesById = new Map(fresher.map((t) => [t.proposal_id, t]));
       } catch (error) {
-        // Titles are decoration — still return the votes without them.
-        console.warn("drepVotes: proposal title join failed:", error);
+        console.warn("drepVotes: proposal title refresh failed:", error);
       }
     }
 

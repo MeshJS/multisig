@@ -1,8 +1,8 @@
 import React from "react";
 import CardUI from "@/components/ui/card-content";
-import { BlockfrostDrepInfo } from "@/types/governance";
+import { type DrepInfo } from "@/types/governance";
 
-export default function BaseData({ drepInfo }: { drepInfo: BlockfrostDrepInfo | null }) {
+export default function BaseData({ drepInfo }: { drepInfo: DrepInfo | null }) {
   if (!drepInfo) {
     return <p>No information available for this DRep.</p>;
   }

@@ -1,22 +1,29 @@
+import { resourceLinks } from "@/data/learn-help";
 import Link from "next/link";
+import { isLightHref } from "@/lib/wallet-runtime";
 import Logo from "@/components/common/overall-layout/logo";
 
 const productLinks = [
-  { label: "Features", href: "/features" },
-  { label: "Governance", href: "/governance" },
+  resourceLinks.gettingStarted,
+  resourceLinks.verify,
+  resourceLinks.about,
+  resourceLinks.features,
+  resourceLinks.governance,
   { label: "DRep Explorer", href: "/governance/drep" },
   { label: "Import a wallet", href: "/wallets/import-wallet" },
-  { label: "Roadmap", href: "/roadmap" },
-  { label: "Feature graph", href: "/roadmap/graph" },
-  { label: "Shielded sign-off", href: "/vault" },
-  { label: "Blog", href: "/blog" },
+  resourceLinks.roadmap,
+  resourceLinks.graph,
+  resourceLinks.demo,
+  resourceLinks.blog,
 ];
 
 const developerLinks = [
-  { label: "API docs", href: "/api-docs", external: false },
+  { ...resourceLinks.bots, external: false },
+  { ...resourceLinks.dapps, external: false },
+  { ...resourceLinks.mcp, external: false },
+  { ...resourceLinks.api, external: false },
   {
-    label: "Developers & Bots",
-    href: "/#developers-and-bots",
+    ...resourceLinks.developers,
     external: false,
   },
   { label: "Download skill", href: "/api/skill", external: true },
@@ -76,12 +83,13 @@ export default function SiteFooter() {
 
           {/* Product */}
           <div>
-            <h3 className="text-sm font-semibold text-foreground">Product</h3>
+            <h2 className="text-sm font-semibold text-foreground">Product</h2>
             <ul className="mt-4 space-y-2.5">
               {productLinks.map((link) => (
                 <li key={link.href}>
                   <Link
                     href={link.href}
+                    prefetch={isLightHref(link.href) ? undefined : false}
                     className="text-sm text-muted-foreground transition-colors hover:text-foreground"
                   >
                     {link.label}
@@ -93,9 +101,9 @@ export default function SiteFooter() {
 
           {/* Developers */}
           <div>
-            <h3 className="text-sm font-semibold text-foreground">
+            <h2 className="text-sm font-semibold text-foreground">
               Developers
-            </h3>
+            </h2>
             <ul className="mt-4 space-y-2.5">
               {developerLinks.map((link) =>
                 link.external ? (
@@ -113,6 +121,7 @@ export default function SiteFooter() {
                   <li key={link.href}>
                     <Link
                       href={link.href}
+                      prefetch={isLightHref(link.href) ? undefined : false}
                       className="text-sm text-muted-foreground transition-colors hover:text-foreground"
                     >
                       {link.label}

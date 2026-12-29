@@ -38,7 +38,7 @@ export default function PageTasks() {
   const { toast } = useToast();
   const utils = api.useUtils();
   const walletAssetMetadata = useWalletsStore((s) => s.walletAssetMetadata);
-  const { labelAddress } = useAddressLabels(appWallet);
+  const { labelAddress } = useAddressLabels(appWallet, false);
 
   const { data: tasks, isLoading } = api.task.list.useQuery({ walletId }, { enabled: !!walletId });
 
@@ -135,7 +135,7 @@ export default function PageTasks() {
   );
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
+    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
       <PageHeader pageTitle="Tasks" backUrl={`/wallets/${walletId}`}>
         {nothingPayable ? (
           // A disabled button swallows pointer events, so the tooltip hangs off a wrapper.
@@ -188,6 +188,7 @@ export default function PageTasks() {
         <CardUI
           title="Board"
           description="Drag a card to move it, or use its menu."
+          cardClassName="min-w-0 [&>div:first-child]:flex-wrap [&>div:first-child>div]:min-w-0 [&>div:first-child>div]:max-w-full [&>div:first-child>div]:shrink"
           headerDom={
             <div className="flex flex-wrap items-center justify-end gap-3">
               {selectedTasks.length > 0 && (
@@ -244,6 +245,6 @@ export default function PageTasks() {
         initialSelectedIds={selectedIds}
         onCreated={() => setSelectedIds(new Set())}
       />
-    </main>
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { KoiosError } from "@/lib/koios/contracts";
 import { beforeAll, beforeEach, describe, expect, it, jest } from "@jest/globals";
 import type { NextApiRequest, NextApiResponse } from "next";
 
@@ -190,14 +191,7 @@ describe("governanceActiveProposals API", () => {
         };
       }
       if (path === "/governance/proposals/tx-active/0/metadata") {
-        throw JSON.stringify({
-          data: {
-            error: "Not Found",
-            message: "The requested component has not been found.",
-            status_code: 404,
-          },
-          status: 404,
-        });
+        throw new KoiosError(404);
       }
       return null;
     });
@@ -226,18 +220,10 @@ describe("governanceActiveProposals API", () => {
     });
   });
 
-  it("returns an empty proposal list when Blockfrost has no governance proposals", async () => {
+  it("returns an empty proposal list when Koios has no governance proposals", async () => {
     providerGetMock.mockImplementation(async (path) => {
       if (path.startsWith("/governance/proposals?")) {
-        throw {
-          response: {
-            data: {
-              error: "Not Found",
-              message: "The requested component has not been found.",
-              status_code: 404,
-            },
-          },
-        };
+        throw new KoiosError(404);
       }
       return null;
     });
@@ -278,20 +264,10 @@ describe("governanceActiveProposals API", () => {
         ];
       }
       if (path === "/governance/proposals/tx-active/0") {
-        throw {
-          response: {
-            status: 500,
-            data: { status_code: 500 },
-          },
-        };
+        throw new KoiosError(500);
       }
       if (path === "/governance/proposals/tx-active/0/metadata") {
-        throw {
-          response: {
-            status: 500,
-            data: { status_code: 500 },
-          },
-        };
+        throw new KoiosError(500);
       }
       return null;
     });
@@ -316,143 +292,60 @@ describe("governanceActiveProposals API", () => {
     expect(payload.activeCount).toBe(1);
   });
 
-  it("falls back to direct Blockfrost REST when provider list fetch fails without a status", async () => {
-    providerGetMock.mockImplementation(async (path) => {
-      if (path.startsWith("/governance/proposals?")) {
-        throw new Error("Internal Server Error");
-      }
-      if (path === "/governance/proposals/tx-active/0") {
-        return {
-          ratified_epoch: null,
-          enacted_epoch: null,
-          dropped_epoch: null,
-          expired_epoch: null,
-          expiration: 999,
-          deposit: "1000000",
-          return_address: "addr_test1...",
-        };
-      }
-      if (path === "/governance/proposals/tx-active/0/metadata") {
-        throw { status: 404 };
-      }
-      return null;
+  it.each(["0", "1"])("maps a Koios page for a bot on network %s", async (network) => {
+    const { getGovernanceReader } = await import("@/lib/koios/governance");
+    getProviderMock.mockReturnValueOnce(getGovernanceReader(Number(network)));
+    const fetch = jest.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      expect(url.hostname).toBe(network === "0" ? "preprod.koios.rest" : "api.koios.rest");
+      if (url.pathname.endsWith("/tip")) return Response.json([{ epoch_no: 842 }]);
+      if (url.pathname.endsWith("/epoch_info")) return Response.json([{ epoch_no: 842, end_time: 123456 }]);
+      expect(url.searchParams.get("offset")).toBe("2");
+      return Response.json([{
+        proposal_tx_hash: "ab".repeat(32), proposal_index: 1, proposal_type: "ParameterChange",
+        proposal_id: "gov_action1example", proposed_epoch: 812, expiration: 843, expired_epoch: null,
+        ratified_epoch: null, enacted_epoch: null, dropped_epoch: null, deposit: "7", return_address: "stake_test",
+        param_proposal: { min_pool_cost: "123" }, meta_json: { body: { title: "Budget", abstract: "Example" } },
+      }]);
     });
-    const originalKey = process.env.BLOCKFROST_API_KEY_PREPROD;
-    process.env.BLOCKFROST_API_KEY_PREPROD = "preprod-key";
-    const fetchSpy = jest.spyOn(globalThis, "fetch").mockResolvedValue(
-      new Response(
-        JSON.stringify([
-          {
-            tx_hash: "tx-active",
-            cert_index: 0,
-            governance_type: "info_action",
-            enacted_epoch: null,
-            dropped_epoch: null,
-            expired_epoch: null,
-            ratified_epoch: null,
-          },
-        ]),
-        { status: 200 },
-      ),
-    );
-
     try {
-      const req = {
-        method: "GET",
-        headers: { authorization: "Bearer token" },
-        query: { network: "0", count: "20", page: "1", order: "desc", details: "false" },
-      } as unknown as NextApiRequest;
       const res = createMockResponse();
-
-      await handler(req, res);
-
-      expect(fetchSpy).toHaveBeenCalledWith(
-        "https://cardano-preprod.blockfrost.io/api/v0/governance/proposals?count=20&page=1&order=desc",
-        expect.objectContaining({
-          headers: expect.objectContaining({ project_id: "preprod-key" }),
-        }),
-      );
-      expect(res.status).toHaveBeenCalledWith(200);
-      const payload = (res.json as unknown as jest.Mock).mock.calls[0]?.[0] as any;
-      expect(payload.proposals).toHaveLength(1);
-      expect(payload.activeCount).toBe(1);
+      await handler({
+        method: "GET", headers: { authorization: "Bearer token" },
+        query: { network, page: "2", count: "2", details: "true" },
+      } as unknown as NextApiRequest, res);
+      expect(res.statusCode).toBe(200);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+        currentEpoch: 842, sourceCount: 1, activeCount: 1, proposals: [expect.objectContaining({
+          proposalId: "ab".repeat(32) + "#1", title: "Budget", governanceType: "parameter_change",
+          details: expect.objectContaining({ expiration: 843, proposedEpoch: 812, parameters: { min_pool_cost: "123" } }),
+        })],
+      }));
+      expect(fetch).toHaveBeenCalledTimes(3);
     } finally {
-      if (originalKey === undefined) {
-        delete process.env.BLOCKFROST_API_KEY_PREPROD;
-      } else {
-        process.env.BLOCKFROST_API_KEY_PREPROD = originalKey;
-      }
-      fetchSpy.mockRestore();
+      fetch.mockRestore();
     }
   });
 
-  it("falls back to direct Blockfrost REST when provider construction fails", async () => {
-    getProviderMock.mockImplementation(() => {
-      throw new TypeError("Cannot read properties of undefined (reading 'slice')");
-    });
-    const originalKey = process.env.BLOCKFROST_API_KEY_PREPROD;
-    process.env.BLOCKFROST_API_KEY_PREPROD = "preprod-key";
-    const fetchSpy = jest.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
-      const urlString = String(url);
-      if (urlString.includes("/governance/proposals?")) {
-        return new Response(
-          JSON.stringify([
-            {
-              tx_hash: "tx-active",
-              cert_index: 0,
-              governance_type: "info_action",
-              enacted_epoch: null,
-              dropped_epoch: null,
-              expired_epoch: null,
-              ratified_epoch: null,
-            },
-          ]),
-          { status: 200 },
-        );
-      }
-      if (urlString.includes("/governance/proposals/tx-active/0/metadata")) {
-        return new Response(JSON.stringify({ error: "Not Found", status_code: 404 }), {
-          status: 404,
-        });
-      }
-      if (urlString.includes("/governance/proposals/tx-active/0")) {
-        return new Response(
-          JSON.stringify({
-            ratified_epoch: null,
-            enacted_epoch: null,
-            dropped_epoch: null,
-            expired_epoch: null,
-            expiration: 999,
-            deposit: "1000000",
-            return_address: "addr_test1...",
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response(JSON.stringify({ error: "Unexpected path" }), { status: 500 });
-    });
-
+  it.each(["construction", "read"])("does not retry a failed provider %s against another backend", async (stage) => {
+    if (stage === "construction") {
+      getProviderMock.mockImplementationOnce(() => { throw new Error("Unavailable"); });
+    } else {
+      providerGetMock.mockRejectedValue(new Error("Unavailable"));
+    }
+    const fetchSpy = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected fallback"));
+    const log = jest.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const req = {
-        method: "GET",
-        headers: { authorization: "Bearer token" },
-        query: { network: "0", count: "20", page: "1", order: "desc", details: "false" },
+        method: "GET", headers: { authorization: "Bearer token" }, query: { network: "0" },
       } as unknown as NextApiRequest;
       const res = createMockResponse();
-
       await handler(req, res);
-
-      expect(res.status).toHaveBeenCalledWith(200);
-      const payload = (res.json as unknown as jest.Mock).mock.calls[0]?.[0] as any;
-      expect(payload.proposals).toHaveLength(1);
-      expect(payload.activeCount).toBe(1);
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
-      if (originalKey === undefined) {
-        delete process.env.BLOCKFROST_API_KEY_PREPROD;
-      } else {
-        process.env.BLOCKFROST_API_KEY_PREPROD = originalKey;
-      }
       fetchSpy.mockRestore();
+      log.mockRestore();
     }
   });
 
@@ -522,6 +415,209 @@ describe("governanceActiveProposals API", () => {
     expect(bodyRatified.proposals).toHaveLength(2);
     const statuses = bodyRatified.proposals.map((p: any) => p.status).sort();
     expect(statuses).toEqual(["active", "ratified"]);
+  });
+
+  describe("request scheduling", () => {
+    // Each Koios path answers through a promise the test settles by hand,
+    // so a test can observe which requests are already out while others hang.
+    type Deferred = {
+      promise: Promise<unknown>;
+      resolve: (value: unknown) => void;
+      reject: (error: unknown) => void;
+    };
+    const deferred = (): Deferred => {
+      let resolve!: (value: unknown) => void;
+      let reject!: (error: unknown) => void;
+      const promise = new Promise<unknown>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    const requestedPaths = () => providerGetMock.mock.calls.map(([path]) => path);
+    const run = (query: Record<string, string> = {}) => {
+      const res = createMockResponse();
+      const done = handler(
+        {
+          method: "GET",
+          headers: { authorization: "Bearer token" },
+          query: { network: "1", ...query },
+        } as unknown as NextApiRequest,
+        res,
+      );
+      return { res, done };
+    };
+    const bodyOf = (res: ResponseMock) =>
+      (res.json as unknown as jest.Mock).mock.calls[0]?.[0] as any;
+    const openDetails = { ratified_epoch: null, enacted_epoch: null, dropped_epoch: null, expired_epoch: null };
+
+    it("requests the proposal list without waiting for the current epoch", async () => {
+      const epoch = deferred();
+      providerGetMock.mockImplementation(async (path) => {
+        if (path === "/epochs/latest") return epoch.promise;
+        if (path.startsWith("/governance/proposals?")) return [];
+        return null;
+      });
+
+      const { res, done } = run();
+      await flush();
+
+      expect(requestedPaths()).toContain("/governance/proposals?count=100&page=1&order=desc");
+      expect(res.json).not.toHaveBeenCalled();
+
+      epoch.resolve({ epoch: 700 });
+      await done;
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(bodyOf(res).currentEpoch).toBe(700);
+    });
+
+    it("still answers with currentEpoch null when the epoch lookup fails", async () => {
+      providerGetMock.mockImplementation(async (path) => {
+        if (path === "/epochs/latest") throw new KoiosError(503);
+        if (path.startsWith("/governance/proposals?")) return [];
+        return null;
+      });
+
+      const { res, done } = run();
+      await done;
+
+      expect(res.status).toHaveBeenCalledWith(200);
+      expect(bodyOf(res).currentEpoch).toBeNull();
+    });
+
+    it("fetches one proposal's metadata while another proposal's details are still pending", async () => {
+      const slowDetails = deferred();
+      providerGetMock.mockImplementation(async (path) => {
+        if (path === "/epochs/latest") return { epoch: 700 };
+        if (path.startsWith("/governance/proposals?")) {
+          return [
+            { tx_hash: "tx-fast", cert_index: 0, governance_type: "info_action" },
+            { tx_hash: "tx-slow", cert_index: 1, governance_type: "info_action" },
+          ];
+        }
+        if (path === "/governance/proposals/tx-fast/0") return openDetails;
+        if (path === "/governance/proposals/tx-slow/1") return slowDetails.promise;
+        return null;
+      });
+
+      const { res, done } = run();
+      await flush();
+
+      expect(requestedPaths()).toContain("/governance/proposals/tx-fast/0/metadata");
+
+      // The slow one turns out to be no longer active (this suite's status
+      // stub reports any terminal epoch as "ratified", which the default
+      // request leaves out), so its metadata is never requested.
+      slowDetails.resolve({ ...openDetails, ratified_epoch: 650 });
+      await done;
+
+      expect(requestedPaths()).not.toContain("/governance/proposals/tx-slow/1/metadata");
+      const body = bodyOf(res);
+      expect(body.proposals.map((p: any) => p.proposalId)).toEqual(["tx-fast#0"]);
+      expect(body.sourceCount).toBe(2);
+      expect(body.activeCount).toBe(1);
+    });
+
+    const activeAndRatified = () =>
+      providerGetMock.mockImplementation(async (path) => {
+        if (path === "/epochs/latest") return { epoch: 700 };
+        if (path.startsWith("/governance/proposals?")) {
+          return [
+            { tx_hash: "tx-active", cert_index: 0, governance_type: "info_action" },
+            { tx_hash: "tx-ratified", cert_index: 1, governance_type: "info_action" },
+          ];
+        }
+        if (path === "/governance/proposals/tx-active/0") return openDetails;
+        if (path === "/governance/proposals/tx-ratified/1") return { ...openDetails, ratified_epoch: 699 };
+        return null;
+      });
+    const metadataPaths = () => requestedPaths().filter((path) => path.endsWith("/metadata"));
+
+    it("makes one request per epoch, list, proposal details and returned proposal's metadata — no more", async () => {
+      activeAndRatified();
+
+      const { done } = run();
+      await done;
+
+      expect(metadataPaths()).toEqual(["/governance/proposals/tx-active/0/metadata"]);
+      // epoch + list + 2 details + 1 metadata
+      expect(providerGetMock).toHaveBeenCalledTimes(5);
+    });
+
+    it("requests metadata for ratified proposals when includeRatified=true asks for them", async () => {
+      activeAndRatified();
+
+      const { done } = run({ includeRatified: "true" });
+      await done;
+
+      expect(metadataPaths().sort()).toEqual([
+        "/governance/proposals/tx-active/0/metadata",
+        "/governance/proposals/tx-ratified/1/metadata",
+      ]);
+    });
+
+    it("answers 503 when the list is rate-limited, even while the epoch lookup is still out", async () => {
+      const epoch = deferred();
+      providerGetMock.mockImplementation(async (path) => {
+        if (path === "/epochs/latest") return epoch.promise;
+        if (path.startsWith("/governance/proposals?")) throw new KoiosError(429);
+        return null;
+      });
+
+      const { res, done } = run();
+      await done;
+
+      expect(res.status).toHaveBeenCalledWith(503);
+      expect(bodyOf(res)).toEqual({
+        error: "Governance provider rate-limited. Retry later.",
+        retryable: true,
+      });
+      // The epoch lookup failing after the response is sent must be absorbed,
+      // not surface as an unhandled rejection.
+      epoch.reject(new KoiosError(500));
+      await flush();
+    });
+
+    it("answers 500 when the list fails for another reason", async () => {
+      providerGetMock.mockImplementation(async (path) => {
+        if (path === "/epochs/latest") throw new KoiosError(500);
+        if (path.startsWith("/governance/proposals?")) throw new KoiosError(500);
+        return null;
+      });
+
+      const { res, done } = run();
+      await done;
+
+      expect(res.status).toHaveBeenCalledWith(500);
+    });
+
+    it("keeps the list's order when a later proposal resolves first", async () => {
+      const firstDetails = deferred();
+      providerGetMock.mockImplementation(async (path) => {
+        if (path === "/epochs/latest") return { epoch: 700 };
+        if (path.startsWith("/governance/proposals?")) {
+          return [
+            { tx_hash: "tx-first", cert_index: 0, governance_type: "info_action" },
+            { tx_hash: "tx-second", cert_index: 1, governance_type: "info_action" },
+          ];
+        }
+        if (path === "/governance/proposals/tx-first/0") return firstDetails.promise;
+        if (path === "/governance/proposals/tx-second/1") return openDetails;
+        return null;
+      });
+
+      const { res, done } = run();
+      await flush();
+      firstDetails.resolve(openDetails);
+      await done;
+
+      expect(bodyOf(res).proposals.map((p: any) => p.proposalId)).toEqual([
+        "tx-first#0",
+        "tx-second#1",
+      ]);
+    });
   });
 
   describe("human (non-bot) callers", () => {

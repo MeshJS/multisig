@@ -1,8 +1,10 @@
-import { getTxBuilder } from "@/utils/get-tx-builder";
-import { AUTO_ABSTAIN_DREP, isValidDrepId } from "@/lib/tx-draft/drep";
+import type { MeshTxBuilder, UTxO } from "@meshsdk/core";
+import type { Wallet } from "@/types/wallet";
+import { isValidDrepId } from "@/lib/tx-draft/drep";
+import { AUTO_ABSTAIN_DREP, NO_CONFIDENCE_DREP } from "@/lib/staking/vote-choices";
 
 /** Draft value for the protocol Always-No-Confidence DRep. */
-export const NO_CONFIDENCE_DREP = "Always No Confidence";
+export { NO_CONFIDENCE_DREP };
 
 /** Auto-Abstain, No-Confidence, or a drep1... id. */
 export type StakingDRepChoice = string;
@@ -15,6 +17,35 @@ function toMeshDRep(choice: StakingDRepChoice) {
   if (choice === AUTO_ABSTAIN_DREP) return { alwaysAbstain: null };
   if (choice === NO_CONFIDENCE_DREP) return { alwaysNoConfidence: null };
   return { dRepId: choice };
+}
+
+/** Delegate voting power independently of stake-pool delegation. */
+export function buildWalletVoteDelegation(
+  builder: MeshTxBuilder,
+  wallet: Wallet,
+  inputs: UTxO[],
+  dRepId: string,
+  registered: boolean,
+) {
+  const reward = wallet.capabilities?.stakeAddress;
+  const stakeScript = wallet.stakeScriptCbor;
+  if (!reward || !stakeScript || !wallet.scriptCbor)
+    throw new Error("This wallet needs a staking credential to delegate.");
+  if (
+    dRepId !== AUTO_ABSTAIN_DREP &&
+    dRepId !== NO_CONFIDENCE_DREP &&
+    (!dRepId.startsWith("drep1") || !isValidDrepId(dRepId))
+  )
+    throw new Error("Select a valid DRep.");
+  if (!inputs.length || inputs.some(({ output }) => output.address !== wallet.address))
+    throw new Error("Select inputs from this multisig wallet.");
+  for (const { input, output } of inputs) {
+    builder.txIn(input.txHash, input.outputIndex, output.amount, output.address)
+      .txInScript(wallet.scriptCbor);
+  }
+  if (!registered) builder.registerStakeCertificate(reward).certificateScript(stakeScript);
+  builder.voteDelegationCertificate(toMeshDRep(dRepId), reward).certificateScript(stakeScript);
+  builder.changeAddress(wallet.address);
 }
 
 export type StakingActionApi =
@@ -46,7 +77,7 @@ export function buildStakingCertificateActions({
   dRep,
   dRepAlreadyDelegated,
 }: {
-  txBuilder: Awaited<ReturnType<typeof getTxBuilder>>;
+  txBuilder: MeshTxBuilder;
   rewardAddress: string;
   stakingScript: string;
   poolHex: string;
@@ -115,7 +146,7 @@ export function buildStakingActionConfigs({
   dRep,
   dRepAlreadyDelegated,
 }: {
-  txBuilder: Awaited<ReturnType<typeof getTxBuilder>>;
+  txBuilder: MeshTxBuilder;
   rewardAddress: string;
   stakingScript: string;
   poolHex: string;
@@ -148,10 +179,15 @@ export function buildStakingActionConfigs({
       successMessage: "Your stake has been delegated.",
     },
     withdrawal: {
-      execute: () => txBuilder.withdrawal(rewardAddress, rewards),
+      execute: () => {
+        if (!/^\d+$/.test(rewards) || BigInt(rewards) === 0n) {
+          throw new Error("No rewards are available to withdraw.");
+        }
+        txBuilder.withdrawal(rewardAddress, rewards).withdrawalScript(stakingScript);
+      },
       description: "Withdraw rewards.",
-      successTitle: "Rewards Withdrawn",
-      successMessage: "Your staking rewards have been withdrawn.",
+      successTitle: "Reward withdrawal created",
+      successMessage: "Check Transactions for signatures and confirmation.",
     },
     registerAndDelegate: {
       ...base.register_and_delegate,

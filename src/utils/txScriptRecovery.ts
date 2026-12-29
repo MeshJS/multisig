@@ -1,10 +1,11 @@
+import { SubmissionUnknown } from "@/lib/koios/transactions";
 import type { NativeScript } from "@meshsdk/core";
 import {
   deserializeAddress,
   serializeNativeScript,
 } from "@meshsdk/core";
 import { csl, deserializeNativeScript } from "@meshsdk/core-csl";
-import { resolveTxHash } from "@meshsdk/core-cst";
+import { resolveTxHash, Transaction, TxCBOR, NativeScript as CstNativeScript, CborSet, HexBlob, VkeyWitness } from "@meshsdk/core-cst";
 import type {
   MultisigSubmissionWallet,
   ScriptRecoveryWallet,
@@ -112,30 +113,12 @@ function dedupeScriptSetByHash(scriptCbors: string[]): string[] {
 }
 
 function setNativeScriptWitnesses(txHex: string, scriptCbors: string[]): string {
-  const tx = csl.Transaction.from_hex(txHex);
-  const txBodyClone = csl.TransactionBody.from_bytes(tx.body().to_bytes());
-  const witnessSetClone = csl.TransactionWitnessSet.from_bytes(
-    tx.witness_set().to_bytes(),
-  );
-
-  const nativeScripts = csl.NativeScripts.new();
-  const uniqueScripts = dedupeScriptSetByHash(scriptCbors);
-  for (const scriptCbor of uniqueScripts) {
-    const canonicalScript = deserializeNativeScript(scriptCbor);
-    nativeScripts.add(canonicalScript);
-  }
-  witnessSetClone.set_native_scripts(nativeScripts);
-
-  const rebuiltTx = csl.Transaction.new(
-    txBodyClone,
-    witnessSetClone,
-    tx.auxiliary_data(),
-  );
-  if (!tx.is_valid()) {
-    rebuiltTx.set_is_valid(false);
-  }
-
-  return rebuiltTx.to_hex();
+  const tx = Transaction.fromCbor(TxCBOR(txHex));
+  const witnesses = tx.witnessSet();
+  const scripts = dedupeScriptSetByHash(scriptCbors).map((hex) => CstNativeScript.fromCbor(HexBlob(deserializeNativeScript(hex).to_hex())));
+  witnesses.setNativeScripts(CborSet.fromCore(scripts.map((script) => script.toCore()), (script) => CstNativeScript.fromCore(script)));
+  tx.setWitnessSet(witnesses);
+  return tx.toCbor();
 }
 
 export function extractMissingScriptHashFromError(error: unknown): string | undefined {
@@ -151,9 +134,8 @@ function extractScriptHashesFromFailureList(
   if (markerIndex < 0) return [];
 
   const tail = message.slice(markerIndex);
-  const listMatch = tail.match(
-    new RegExp(`${failureType}\\s*\\(fromList\\s*\\[([^\\]]*)\\]\\)`),
-  );
+  // Conway wraps the older (fromList [...]) in (NonEmptySet (...)).
+  const listMatch = /^(?:Missing|Extraneous)ScriptWitnessesUTXOW\s*\(\s*(?:NonEmptySet\s*\(\s*)?fromList\s*\[([^\]]*)\]/.exec(tail);
   if (!listMatch?.[1]) return [];
 
   const hashes = listMatch[1].match(/[0-9a-fA-F]{56}/g) || [];
@@ -167,7 +149,7 @@ function extractMissingScriptHashesFromError(error: unknown): string[] {
     return hashes;
   }
 
-  const fallbackMatch = message.match(/([0-9a-fA-F]{56})/);
+  const fallbackMatch = /([0-9a-fA-F]{56})/.exec(message);
   return fallbackMatch?.[1] ? [fallbackMatch[1].toLowerCase()] : [];
 }
 
@@ -210,34 +192,13 @@ function removeVKeyWitnessesByPublicKey(
   txHex: string,
   publicKeysToRemove: Set<string>,
 ): string {
-  const tx = csl.Transaction.from_hex(txHex);
-  const witnessSet = tx.witness_set();
+  const tx = Transaction.fromCbor(TxCBOR(txHex));
+  const witnessSet = tx.witnessSet();
   const existingVkeys = witnessSet.vkeys();
-  if (!existingVkeys || existingVkeys.len() === 0) return txHex;
-
-  const filteredVkeys = csl.Vkeywitnesses.new();
-  for (let i = 0; i < existingVkeys.len(); i++) {
-    const w = existingVkeys.get(i);
-    const pubKeyHex = bytesToHex(w.vkey().public_key().as_bytes()).toLowerCase();
-    if (!publicKeysToRemove.has(pubKeyHex)) {
-      filteredVkeys.add(w);
-    }
-  }
-
-  const witnessSetClone = csl.TransactionWitnessSet.from_bytes(
-    witnessSet.to_bytes(),
-  );
-  witnessSetClone.set_vkeys(filteredVkeys);
-
-  const rebuiltTx = csl.Transaction.new(
-    csl.TransactionBody.from_bytes(tx.body().to_bytes()),
-    witnessSetClone,
-    tx.auxiliary_data(),
-  );
-  if (!tx.is_valid()) {
-    rebuiltTx.set_is_valid(false);
-  }
-  return rebuiltTx.to_hex();
+  if (!existingVkeys) return txHex;
+  witnessSet.setVkeys(CborSet.fromCore([...existingVkeys.values()].map((witness) => witness.toCore()).filter(([pub]) => !publicKeysToRemove.has(String(pub).toLowerCase())), (witness) => VkeyWitness.fromCore(witness)));
+  tx.setWitnessSet(witnessSet);
+  return tx.toCbor();
 }
 
 function buildStaleInputError(error: unknown): Error {
@@ -354,47 +315,6 @@ export function resolveExpectedPaymentScriptCbor(
   return appWallet.scriptCbor;
 }
 
-function findCandidateScriptByHash(
-  appWallet: ScriptRecoveryWallet,
-  targetHash?: string,
-): string | undefined {
-  if (!targetHash) return undefined;
-
-  const { paymentScript, stakeScript } = resolveMultisigScripts(
-    appWallet.rawImportBodies,
-  );
-
-  const candidates = [
-    appWallet.scriptCbor,
-    paymentScript,
-    stakeScript,
-  ].filter((value): value is string => !!value && value.trim().length > 0);
-
-  for (const candidate of candidates) {
-    if (scriptHashFromCbor(candidate) === targetHash) {
-      return candidate;
-    }
-  }
-
-  return undefined;
-}
-
-function dedupeScriptCbors(candidates: Array<string | undefined>): string[] {
-  const seenCbors = new Set<string>();
-  const uniqueCandidates: string[] = [];
-
-  for (const candidate of candidates) {
-    if (!candidate || candidate.trim().length === 0) continue;
-    const trimmed = candidate.trim();
-    const normalized = trimmed.toLowerCase();
-    if (seenCbors.has(normalized)) continue;
-    seenCbors.add(normalized);
-    uniqueCandidates.push(trimmed);
-  }
-
-  return uniqueCandidates;
-}
-
 export function shouldSubmitMultisigTx(
   appWallet: MultisigSubmissionWallet,
   signedAddressesCount: number,
@@ -421,104 +341,42 @@ function throwIfUnrecoverableSubmitError(error: unknown): void {
   }
 }
 
-function addCandidateScriptSet(
-  candidateScriptSets: Map<string, string[]>,
-  scripts: Array<string | undefined>,
-): void {
-  const normalized = dedupeScriptSetByHash(
-    scripts.filter((value): value is string => !!value),
-  );
-  if (normalized.length === 0) return;
-
-  const key = normalized.map((script) => scriptHashFromCbor(script) ?? script).join("|");
-  if (!candidateScriptSets.has(key)) {
-    candidateScriptSets.set(key, normalized);
-  }
-}
-
-function buildRecoveryCandidateScriptSets(
+// The node names the exact missing credentials. Preserve other witnesses (including
+// payment scripts on withdrawals) and never try unrelated signer permutations.
+function repairNativeScripts(
   txHex: string,
   appWallet: ScriptRecoveryWallet,
   network: number,
-  missingScriptHashes: string[],
-  extraneousScriptHashes: Set<string>,
-): Map<string, string[]> {
-  const preferredScript = findCandidateScriptByHash(appWallet, missingScriptHashes[0]);
-  const { paymentScript, stakeScript } = resolveMultisigScripts(
-    appWallet.rawImportBodies,
-  );
-  const expectedScript = resolveExpectedPaymentScriptCbor(appWallet, network);
-
-  const currentWitnessScripts = getNativeScriptWitnessCbors(txHex);
-  const retainedCurrentScripts = currentWitnessScripts.filter((scriptCbor) => {
-    const hash = scriptHashFromCbor(scriptCbor);
-    if (!hash) return true;
-    return !extraneousScriptHashes.has(hash);
-  });
-
-  const missingScripts = missingScriptHashes
-    .map((hash) => findCandidateScriptByHash(appWallet, hash))
-    .filter((value): value is string => !!value);
-
-  const candidateScripts = dedupeScriptCbors([
-    preferredScript,
-    expectedScript,
+  missing: string[],
+  extraneous: Set<string>,
+): string | undefined {
+  if (!missing.length) return;
+  const { paymentScript, stakeScript } = resolveMultisigScripts(appWallet.rawImportBodies);
+  const available = new Map<string, string>();
+  for (const script of [
+    appWallet.scriptCbor,
+    appWallet.stakeScriptCbor,
     paymentScript,
     stakeScript,
     buildSerializedNativeScriptCbor(appWallet, network),
     buildLegacyStylePaymentScriptCbor(appWallet, network),
-    appWallet.scriptCbor,
-  ]);
-
-  const candidateScriptSets = new Map<string, string[]>();
-  addCandidateScriptSet(candidateScriptSets, missingScripts);
-  addCandidateScriptSet(candidateScriptSets, [...retainedCurrentScripts, ...missingScripts]);
-  addCandidateScriptSet(candidateScriptSets, [paymentScript, stakeScript]);
-  addCandidateScriptSet(candidateScriptSets, [expectedScript]);
-  addCandidateScriptSet(candidateScriptSets, [preferredScript]);
-  addCandidateScriptSet(candidateScriptSets, [appWallet.scriptCbor]);
-
-  for (const candidate of candidateScripts) {
-    addCandidateScriptSet(candidateScriptSets, [candidate]);
+  ]) {
+    if (!script) continue;
+    const hash = scriptHashFromCbor(script);
+    if (hash) available.set(hash, script);
   }
 
-  return candidateScriptSets;
-}
-
-async function retrySubmitWithCandidateScriptSets(
-  txHex: string,
-  submitter: SubmitTxWithRecoveryArgs["submitter"],
-  candidateScriptSets: Map<string, string[]>,
-  initialError: unknown,
-): Promise<SubmitTxWithRecoveryResult> {
-  let lastRetryError: unknown = initialError;
-  let attempt = 0;
-
-  for (const scriptSet of candidateScriptSets.values()) {
-    attempt += 1;
-    const repairedTx = setNativeScriptWitnesses(txHex, scriptSet);
-    try {
-      const txHash = await submitter.submitTx(repairedTx);
-      console.warn(
-        "[tx-submit-recovery] submit succeeded after replacing native script witnesses — the wallet's stored scriptCbor does not match the script hash its address requires",
-        {
-          attempt,
-          candidateSets: candidateScriptSets.size,
-          scriptHashes: scriptSet.map((script) => scriptHashFromCbor(script)),
-          txHash,
-        },
-      );
-      return { txHash, txHex: repairedTx, repaired: true };
-    } catch (retryError) {
-      lastRetryError = retryError;
-    }
-  }
-
-  console.warn(
-    "[tx-submit-recovery] all candidate script sets were rejected",
-    { candidateSets: candidateScriptSets.size },
+  const scripts = getNativeScriptWitnessCbors(txHex).filter(
+    (script) => !extraneous.has(scriptHashFromCbor(script) ?? ""),
   );
-  throw lastRetryError;
+  for (const hash of missing) {
+    const script = available.get(hash);
+    if (!script || extraneous.has(hash)) return;
+    scripts.push(script);
+  }
+  const repaired = setNativeScriptWitnesses(txHex, scripts);
+  if (repaired === txHex || resolveTxHash(repaired) !== resolveTxHash(txHex)) return;
+  return repaired;
 }
 
 /**
@@ -581,8 +439,7 @@ export async function submitTxWithScriptRecovery({
     const txHash = await submitter.submitTx(txHex);
     return { txHash, txHex, repaired: false };
   } catch (submitError) {
-    // The 400 the browser just logged for this POST is expected here — the
-    // paths below repair the witness set and resubmit.
+    if (submitError instanceof SubmissionUnknown) throw submitError;
     console.warn(
       "[tx-submit-recovery] initial submit rejected — attempting repair",
       { error: extractErrorMessage(submitError) },
@@ -614,6 +471,7 @@ export async function submitTxWithScriptRecovery({
           );
           return { txHash, txHex: repairedTx, repaired: true };
         } catch (retryError) {
+          if (retryError instanceof SubmissionUnknown) throw retryError;
           throwIfUnrecoverableSubmitError(retryError);
         }
       }
@@ -627,25 +485,24 @@ export async function submitTxWithScriptRecovery({
       throw submitError;
     }
 
-    const missingScriptHashes = extractMissingScriptHashesFromError(submitError);
-    const extraneousScriptHashes = new Set(extractExtraneousScriptHashesFromError(submitError));
-    const candidateScriptSets = buildRecoveryCandidateScriptSets(
+    const repairedTx = repairNativeScripts(
       txHex,
       appWallet,
       network,
-      missingScriptHashes,
-      extraneousScriptHashes,
+      extractMissingScriptHashesFromError(submitError),
+      new Set(extractExtraneousScriptHashesFromError(submitError)),
     );
-
-    if (candidateScriptSets.size === 0) {
-      throw submitError;
+    if (!repairedTx) throw submitError;
+    try {
+      const txHash = await submitter.submitTx(repairedTx);
+      return { txHash, txHex: repairedTx, repaired: true };
+    } catch (retryError) {
+      if (retryError instanceof SubmissionUnknown) throw retryError;
+      throwIfUnrecoverableSubmitError(retryError);
+      if (/FeeTooSmallUTxO|ScriptWitnessNotValidatingUTXOW/i.test(extractErrorMessage(retryError))) {
+        throw new Error("The repaired transaction needs a new fee or signatures. Rebuild it and collect signatures again.", { cause: retryError });
+      }
+      throw retryError;
     }
-
-    return retrySubmitWithCandidateScriptSets(
-      txHex,
-      submitter,
-      candidateScriptSets,
-      submitError,
-    );
   }
 }

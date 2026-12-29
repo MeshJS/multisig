@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MutableRefObject,
+} from "react";
 import {
   applyNodeChanges,
   Background,
   BackgroundVariant,
   Panel,
   ReactFlow,
+  useUpdateNodeInternals,
   type Connection,
   type Edge,
   type Node,
@@ -29,23 +37,24 @@ import {
   type TokenFlowEdgeData,
   type TokenFlowNodeData,
 } from "@/components/common/token-flow/layout";
+import { syncMeasuredNodes } from "@/components/common/token-flow/measured-nodes";
 import { useTxBuilderStore } from "@/lib/zustand/tx-builder";
 import type { AddressLabeler } from "@/types/token-flow";
-import type { BuilderSelection, TxDraft } from "@/types/tx-draft";
+import type { BuilderSelection } from "@/types/tx-draft";
 import {
   draftToTokenFlow,
   flowIdToDraftEntity,
   type DraftBuildOverlay,
 } from "@/utils/token-flow";
 import { cn } from "@/lib/utils";
-import BuilderPalette, { type PaletteEntry } from "./palette";
+import BuilderPalette from "./palette";
+import type { RecipientDirectory } from "@/hooks/useAddressLabels";
 
 export type BuilderCanvasProps = {
   walletAddress: string;
   labelAddress: AddressLabeler;
   walletAssetMetadata?: AssetMetadataMap;
-  contacts: PaletteEntry[];
-  signers: PaletteEntry[];
+  directory: RecipientDirectory;
   /** Resolves "txHash#certIndex" to a proposal title for vote badges. */
   resolveProposalTitle?: (proposalId: string) => string | undefined;
   /** Resolves a bech32 pool id to a pool name for delegation badges. */
@@ -64,6 +73,11 @@ export type BuilderCanvasProps = {
    * clears it on any draft edit.
    */
   built?: DraftBuildOverlay | null;
+  scriptResolutions?: Parameters<
+    typeof draftToTokenFlow
+  >[1]["scriptResolutions"];
+  collateralUtxo?: Parameters<typeof draftToTokenFlow>[1]["collateralUtxo"];
+  riskFindings?: Parameters<typeof draftToTokenFlow>[1]["riskFindings"];
   /** The multisig's address when it is NOT the source (palette "Multisig" button). */
   multisigAddress?: string;
   className?: string;
@@ -71,30 +85,53 @@ export type BuilderCanvasProps = {
 
 /**
  * Position overrides are keyed by draft ENTITY, not React Flow node id, so a
- * dragged placeholder keeps its spot when setting its address renames the
- * node from `draftout:<id>` to `addr:<bech32>` (possibly with a layout
- * `@in`/`@out` instance suffix).
+ * recipient keeps its spot across address edits and duplicate addresses.
  */
-function positionKeyForNode(draft: TxDraft, nodeId: string): string {
+function positionKeyForNode(nodeId: string): string {
   const suffixMatch = /@(in|out)$/.exec(nodeId);
   const baseId = suffixMatch ? nodeId.slice(0, suffixMatch.index) : nodeId;
   if (baseId.startsWith("txd:")) return "tx";
   if (baseId.startsWith("draftout:")) {
     return `out:${baseId.slice("draftout:".length)}`;
   }
-  if (baseId.startsWith("addr:") && suffixMatch?.[1] !== "in") {
-    const address = baseId.slice("addr:".length);
-    const output = draft.outputs.find((o) => o.address === address);
-    if (output) return `out:${output.id}`;
-  }
   // Input-side and change-only nodes: keyed by their full React Flow id.
   return nodeId;
+}
+
+/**
+ * Kept measurements carry stale handle positions when a card's connector dots
+ * change without the card resizing; re-read those cards from the DOM once the
+ * new nodes are committed. Must sit inside ReactFlow (uses its store).
+ */
+function RemeasureMovedHandles({
+  nodes,
+  pending,
+}: {
+  nodes: Node<TokenFlowNodeData>[];
+  pending: MutableRefObject<Set<string>>;
+}) {
+  const updateNodeInternals = useUpdateNodeInternals();
+  useEffect(() => {
+    if (pending.current.size === 0) return;
+    const ids = [...pending.current];
+    pending.current.clear();
+    updateNodeInternals(ids);
+  }, [nodes, pending, updateNodeInternals]);
+  return null;
 }
 
 function sameSelection(a: BuilderSelection, b: BuilderSelection): boolean {
   if (a === null || b === null) return a === b;
   if (a.kind !== b.kind) return false;
-  return a.kind === "tx" || a.outputId === (b as { outputId: string }).outputId;
+  if (a.kind === "tx" && b.kind === "tx") {
+    return (
+      a.inputId === b.inputId &&
+      (a.field === "collateral") === (b.field === "collateral")
+    );
+  }
+  return (
+    a.kind === "output" && b.kind === "output" && a.outputId === b.outputId
+  );
 }
 
 /**
@@ -110,8 +147,7 @@ export default function BuilderCanvas({
   walletAddress,
   labelAddress,
   walletAssetMetadata,
-  contacts,
-  signers,
+  directory,
   resolveProposalTitle,
   resolvePoolName,
   onAddStakeAction,
@@ -119,6 +155,9 @@ export default function BuilderCanvas({
   onAddVote,
   addVoteDisabledReason,
   built,
+  scriptResolutions,
+  collateralUtxo,
+  riskFindings,
   multisigAddress,
   className,
 }: BuilderCanvasProps) {
@@ -139,6 +178,9 @@ export default function BuilderCanvas({
         resolveProposalTitle,
         resolvePoolName,
         built,
+        scriptResolutions,
+        collateralUtxo,
+        riskFindings,
       }),
     [
       draft,
@@ -147,6 +189,9 @@ export default function BuilderCanvas({
       resolveProposalTitle,
       resolvePoolName,
       built,
+      scriptResolutions,
+      collateralUtxo,
+      riskFindings,
     ],
   );
   // connectablePorts: empty card sides keep a dot as the drag-to-connect
@@ -166,10 +211,13 @@ export default function BuilderCanvas({
         const highlighted =
           selection !== null &&
           sameSelection(entity, selection) &&
-          (selection.kind !== "tx" || node.data.node.kind === "transaction");
+          (selection.kind !== "tx" ||
+            selection.inputId ||
+            selection.field === "collateral" ||
+            node.data.node.kind === "transaction");
         return {
           ...node,
-          position: positions[positionKeyForNode(draft, node.id)] ?? node.position,
+          position: positions[positionKeyForNode(node.id)] ?? node.position,
           className: highlighted
             ? "rounded-lg ring-2 ring-primary/70"
             : undefined,
@@ -188,10 +236,17 @@ export default function BuilderCanvas({
   );
 
   // Local node state exists only so dragging is smooth; it re-syncs from the
-  // computed projection (draft + overrides) after every change.
+  // computed projection (draft + overrides) after every change. The functional
+  // update keeps React Flow's measurements (see syncMeasuredNodes): a plain
+  // setNodes(computedNodes) could leave cards hidden after a burst of updates.
   const [nodes, setNodes] = useState<Node<TokenFlowNodeData>[]>(computedNodes);
+  const pendingRemeasure = useRef<Set<string>>(new Set());
   useEffect(() => {
-    setNodes(computedNodes);
+    setNodes((current) => {
+      const synced = syncMeasuredNodes(current, computedNodes);
+      synced.remeasure.forEach((id) => pendingRemeasure.current.add(id));
+      return synced.nodes;
+    });
   }, [computedNodes]);
   const onNodesChange = useCallback(
     (changes: NodeChange<Node<TokenFlowNodeData>>[]) =>
@@ -201,7 +256,7 @@ export default function BuilderCanvas({
 
   const onNodeDragStop = useCallback(
     (_event: unknown, node: Node) =>
-      setPosition(positionKeyForNode(draft, node.id), node.position),
+      setPosition(positionKeyForNode(node.id), node.position),
     [draft, setPosition],
   );
 
@@ -248,14 +303,16 @@ export default function BuilderCanvas({
           return;
         }
         const suffixMatch = /@(in|out)$/.exec(target);
-        const baseId = suffixMatch ? target.slice(0, suffixMatch.index) : target;
+        const baseId = suffixMatch
+          ? target.slice(0, suffixMatch.index)
+          : target;
         if (baseId.startsWith("addr:")) {
           addOutput({ address: baseId.slice("addr:".length) });
         }
         return;
       }
       if (isTxNode(target)) {
-        select({ kind: "tx" });
+        select(flowIdToDraftEntity(draft, source));
       }
     },
     [draft, isTxNode, select, addOutput],
@@ -307,12 +364,12 @@ export default function BuilderCanvas({
         zoomOnPinch
         panOnDrag
         proOptions={{ hideAttribution: false }}
-        className="!bg-muted/20 rounded-lg border border-border/50"
+        className="rounded-lg border border-border/50 !bg-muted/20"
       >
         <Background variant={BackgroundVariant.Dots} gap={20} size={1} />
+        <RemeasureMovedHandles nodes={nodes} pending={pendingRemeasure} />
         <BuilderPalette
-          contacts={contacts}
-          signers={signers}
+          directory={directory}
           selfAddress={walletAddress}
           multisigAddress={multisigAddress}
           onAddStakeAction={onAddStakeAction}

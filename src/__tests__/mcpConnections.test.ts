@@ -59,7 +59,16 @@ let caller: (c: unknown) => any;
 
 beforeEach(async () => {
   jest.clearAllMocks();
-  transaction.mockImplementation(async (ops: unknown[]) => [undefined, { count: 2 }]);
+  // Interactive $transaction: the router passes a callback and runs its writes
+  // on the transaction client. The array form cannot be used — the retry proxy
+  // around `db` hands it plain Promises (src/__tests__/trpc/mcpConnectionMutations.test.ts).
+  transaction.mockImplementation(async (fn: unknown) => {
+    if (typeof fn !== "function") throw new Error("expected the interactive $transaction form");
+    return fn({
+      oAuthGrant: { deleteMany: grantDelete, update: grantUpdate },
+      oAuthRefreshToken: { updateMany: tokenUpdateMany },
+    });
+  });
   grantUpdate.mockResolvedValue({});
   auditFindMany.mockResolvedValue([]);
   walletFindUnique.mockResolvedValue({

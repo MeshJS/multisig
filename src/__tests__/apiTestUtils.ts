@@ -7,7 +7,8 @@ export type BotJwtPayload = {
   type: "bot";
 };
 
-export const BOT_TEST_ADDRESS = "addr_test1qpbotintegrationfixture000000000000000000000000";
+export const BOT_TEST_ADDRESS =
+  "addr_test1qpbotintegrationfixture000000000000000000000000";
 export const BOT_TEST_ID = "bot-test-id";
 
 export function makeBotJwtPayload(
@@ -21,7 +22,11 @@ export function makeBotJwtPayload(
   };
 }
 
-export type ResponseMock = NextApiResponse & { statusCode?: number };
+export interface ResponseMock extends NextApiResponse {
+  setHeader: jest.Mock<
+    (...args: Parameters<NextApiResponse["setHeader"]>) => this
+  >;
+}
 
 export function createMockResponse(): ResponseMock {
   const res = {
@@ -29,7 +34,7 @@ export function createMockResponse(): ResponseMock {
     status: jest.fn<(code: number) => NextApiResponse>(),
     json: jest.fn<(payload: unknown) => unknown>(),
     end: jest.fn<() => void>(),
-    setHeader: jest.fn<(name: string, value: string) => void>(),
+    setHeader: jest.fn<NextApiResponse["setHeader"]>().mockReturnThis(),
   };
 
   res.status.mockImplementation((code: number) => {

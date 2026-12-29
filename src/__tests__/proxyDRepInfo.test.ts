@@ -21,10 +21,7 @@ const proxy = {
   isActive: true,
 };
 
-jest.mock("@/env", () => ({
-  __esModule: true,
-  env: { BLOCKFROST_API_KEY_PREPROD: "preprod-key" },
-}));
+const dRepId = "drep1yvqpz8rr998hlnu8h7egs2hn3rf54ldesgavpw7v0c794ugsac6d8";
 
 jest.mock("@/lib/cors", () => ({
   __esModule: true,
@@ -79,14 +76,12 @@ beforeEach(() => {
   deriveProxyScriptsMock.mockReturnValue({
     authTokenId: proxy.authTokenId,
     proxyAddress: proxy.proxyAddress,
-    dRepId: "drep1proxy",
+    dRepId,
   });
-  global.fetch = jest.fn(async () => ({
-    ok: true,
-    status: 200,
-    json: async () => ({ active: true }),
-    text: async () => "",
-  })) as never;
+  global.fetch = jest.fn(async () => Response.json([{
+    drep_id: dRepId, hex: "00111c63294f7fcf87bfb2882af388d34afdb9823ac0bbcc7e3c5af1",
+    has_script: true, drep_status: "registered", active: false, expires_epoch_no: 300, amount: "0",
+  }]));
 });
 
 function infoRequest(query: Record<string, unknown> = {}): NextApiRequest {
@@ -109,26 +104,21 @@ describe("proxyDRepInfo API", () => {
     await handler(infoRequest(), res);
 
     expect(global.fetch).toHaveBeenCalledWith(
-      "https://cardano-preprod.blockfrost.io/api/v0/governance/dreps/drep1proxy",
-      { headers: { project_id: "preprod-key" } },
+      expect.stringContaining("https://preprod.koios.rest/api/v1/drep_info?"),
+      expect.objectContaining({ body: JSON.stringify({ _drep_ids: [dRepId] }) }),
     );
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(res.json).toHaveBeenCalledWith({ active: true, dRepId: "drep1proxy" });
+    expect(res.json).toHaveBeenCalledWith({ active: true, dRepId });
   });
 
-  it("returns inactive when Blockfrost reports the DRep is not found", async () => {
-    global.fetch = jest.fn(async () => ({
-      ok: false,
-      status: 404,
-      json: async () => ({}),
-      text: async () => "not found",
-    })) as never;
+  it("returns inactive when Koios reports the DRep is not found", async () => {
+    global.fetch = jest.fn(async () => Response.json([]));
     const res = createMockResponse();
 
     await handler(infoRequest(), res);
 
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(res.json).toHaveBeenCalledWith({ active: false, dRepId: "drep1proxy" });
+    expect(res.json).toHaveBeenCalledWith({ active: false, dRepId });
   });
 
   it("rejects unauthorized proxy reads", async () => {
@@ -141,11 +131,51 @@ describe("proxyDRepInfo API", () => {
     expect(res.json).toHaveBeenCalledWith({ error: "Not authorized for this wallet" });
   });
 
+  it("answers a database failure during authorization with 500, not 403 and the driver's message", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    authorizeProxyReadForV1Mock.mockRejectedValueOnce(
+      new Error("Can't reach database server at `db.internal.example:5432`"),
+    );
+    const res = createMockResponse();
+
+    await handler(infoRequest(), res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+    expect(loadActiveProxyForWalletMock).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
+  it("answers 404 when the wallet has no such active proxy", async () => {
+    (loadActiveProxyForWalletMock as any).mockRejectedValueOnce(
+      Object.assign(new Error("Active proxy not found for this wallet"), { code: "NOT_FOUND" }),
+    );
+    const res = createMockResponse();
+
+    await handler(infoRequest(), res);
+
+    expect(res.status).toHaveBeenCalledWith(404);
+    expect(res.json).toHaveBeenCalledWith({ error: "Active proxy not found for this wallet" });
+  });
+
+  it("answers a database failure during the proxy lookup with 500, not 404", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    (loadActiveProxyForWalletMock as any).mockRejectedValueOnce(new Error("Timed out fetching a new connection from the pool"));
+    const res = createMockResponse();
+
+    await handler(infoRequest(), res);
+
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+    expect(global.fetch).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it("rejects stored proxy metadata mismatches", async () => {
     deriveProxyScriptsMock.mockReturnValueOnce({
       authTokenId: "different-policy",
       proxyAddress: proxy.proxyAddress,
-      dRepId: "drep1proxy",
+      dRepId,
     });
     const res = createMockResponse();
 

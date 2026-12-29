@@ -11,10 +11,7 @@ import useProposalTitles from "@/hooks/useProposalTitles";
 import { useResolvedInputs, useTxFlowData } from "@/hooks/useTxFlowData";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import type { Wallet } from "@/types/wallet";
-import {
-  onChainTxToTokenFlow,
-  pendingTxToTokenFlow,
-} from "@/utils/token-flow";
+import { onChainTxToTokenFlow, pendingTxToTokenFlow } from "@/utils/token-flow";
 import TokenFlowViz from "./index";
 
 export type TokenFlowSource =
@@ -24,7 +21,7 @@ export type TokenFlowSource =
 /**
  * Fetches (lazily) and renders the token flow for one transaction. Mount
  * this only when the flow should actually be shown — mounting triggers the
- * Blockfrost fetches. `TokenFlowSection` below adds the collapsible chrome
+ * Koios fetches. `TokenFlowSection` below adds the collapsible chrome
  * used on cards; table rows with their own toggle render this directly.
  */
 export function TokenFlowContent({
@@ -47,10 +44,17 @@ export function TokenFlowContent({
   );
 
   const unresolvedRefs = useMemo(() => {
-    if (source.type !== "pending" || !Array.isArray(source.txJson?.inputs))
-      return [];
-    return source.txJson.inputs
-      .filter((input: any) => input?.txIn && !(input.txIn.address && input.txIn.amount))
+    if (source.type !== "pending") return [];
+    return [
+      ...(Array.isArray(source.txJson?.inputs) ? source.txJson.inputs : []),
+      ...(Array.isArray(source.txJson?.collaterals)
+        ? source.txJson.collaterals
+        : []),
+    ]
+      .filter(
+        (input: any) =>
+          input?.txIn && !(input.txIn.address && input.txIn.amount),
+      )
       .map((input: any) => ({
         txHash: input.txIn.txHash as string,
         txIndex: input.txIn.txIndex as number,
@@ -97,7 +101,13 @@ export function TokenFlowContent({
       labelAddress,
       description: source.description ?? undefined,
     });
-  }, [source, labelAddress, resolvedInputs, resolveProposalTitle, onChainQuery.data]);
+  }, [
+    source,
+    labelAddress,
+    resolvedInputs,
+    resolveProposalTitle,
+    onChainQuery.data,
+  ]);
 
   const txKey = source.type === "onchain" ? source.txHash : source.txId;
 
@@ -181,7 +191,7 @@ export function FlowSection({
 
 /**
  * Collapsible "Token Flow" section for one transaction. Content (and its
- * Blockfrost fetches + the React Flow chunk) mounts only after the first
+ * Koios fetches + the React Flow chunk) mounts only after the first
  * expansion.
  */
 export default function TokenFlowSection({

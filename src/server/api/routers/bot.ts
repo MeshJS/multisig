@@ -2,7 +2,7 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { createTRPCRouter, protectedProcedure } from "@/server/api/trpc";
 import { BOT_SCOPES, parseScope, type BotScope } from "@/lib/auth/botKey";
-import { ClaimError, performClaim } from "@/lib/auth/claimBot";
+import { ClaimError, claimBot } from "@/lib/auth/claimBot";
 import { BotWalletRole } from "@prisma/client";
 import { audit } from "@/lib/observability/audit";
 
@@ -141,12 +141,28 @@ export const botRouter = createTRPCRouter({
         requesterAddress: input.requesterAddress,
         requireWalletSession: true,
       });
-      const botKey = await ctx.db.botKey.findUnique({ where: { id: input.botKeyId } });
+      const botKey = await ctx.db.botKey.findUnique({
+        where: { id: input.botKeyId },
+        include: { botUser: { select: { id: true } } },
+      });
       if (!botKey) throw new TRPCError({ code: "NOT_FOUND", message: "Bot key not found" });
       if (botKey.ownerAddress !== ownerAddress) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Not the owner of this bot key" });
       }
-      await ctx.db.botKey.delete({ where: { id: input.botKeyId } });
+      // Deleting the key cascades to the BotUser, but WalletBotAccess has no
+      // foreign key to it: the grants have to go explicitly, in the same
+      // transaction, or they outlive the bot (and would re-attach to anything
+      // that ever reused its id).
+      const botId = botKey.botUser?.id;
+      // Interactive form: the retry proxy around `db` wraps every model call
+      // in a plain Promise, which the array form of $transaction rejects.
+      // deleteMany, not delete: a concurrent revoke, or withRetry re-running
+      // this callback after a commit whose reply was lost, finds the key
+      // already gone — that is a successful revocation, not a 500.
+      await ctx.db.$transaction(async (tx) => {
+        if (botId) await tx.walletBotAccess.deleteMany({ where: { botId } });
+        await tx.botKey.deleteMany({ where: { id: input.botKeyId } });
+      });
       return { ok: true };
     }),
 
@@ -310,13 +326,11 @@ export const botRouter = createTRPCRouter({
       });
 
       try {
-        return await ctx.db.$transaction(async (tx) => {
-          return performClaim(tx, {
-            pendingBotId: input.pendingBotId,
-            claimCode: input.claimCode,
-            approvedScopes: input.approvedScopes as BotScope[],
-            ownerAddress,
-          });
+        return await claimBot(ctx.db, {
+          pendingBotId: input.pendingBotId,
+          claimCode: input.claimCode,
+          approvedScopes: input.approvedScopes as BotScope[],
+          ownerAddress,
         });
       } catch (err) {
         if (err instanceof ClaimError) {
@@ -325,6 +339,7 @@ export const botRouter = createTRPCRouter({
             bot_already_claimed: "CONFLICT",
             invalid_or_expired_claim_code: "CONFLICT",
             claim_locked_out: "CONFLICT",
+            address_already_registered: "CONFLICT",
             invalid_claim_payload: "BAD_REQUEST",
           };
           throw new TRPCError({

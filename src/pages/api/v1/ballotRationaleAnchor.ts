@@ -10,8 +10,9 @@ import {
   enforceBodySize,
 } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
-import { parseScope, scopeIncludes, type BotScope } from "@/lib/auth/botKey";
-import { assertBotWalletAccess, BotAccessError } from "@/lib/auth/botAccess";
+import { parseScope, scopeIncludes } from "@/lib/auth/botKey";
+import { assertBotWalletAccess } from "@/lib/auth/botAccess";
+import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
 import { assertWalletAccess } from "@/server/api/auth";
 import { pinJsonLd, PinataUploadError } from "@/lib/server/pinataUpload";
 import {
@@ -75,7 +76,7 @@ export default async function handler(
       return res.status(401).json({ error: "Bot not found" });
     }
     const scopes = parseScope(botUser.botKey.scope);
-    if (!scopeIncludes(scopes, REQUIRED_SCOPE as BotScope)) {
+    if (!scopeIncludes(scopes, REQUIRED_SCOPE)) {
       return res.status(403).json({ error: "Insufficient scope: ballot:write required" });
     }
   } else if (!applyAddressRateLimit(req, res, payload.address)) {
@@ -108,13 +109,11 @@ export default async function handler(
       );
     }
   } catch (err) {
-    if (err instanceof BotAccessError) {
-      return res.status(err.status).json({ error: err.message });
-    }
-    if ((err as { code?: string })?.code === "NOT_FOUND") {
-      return res.status(404).json({ error: "Wallet not found" });
-    }
-    return res.status(403).json({ error: "Not authorized for this wallet" });
+    // BotAccessError and assertWalletAccess's NOT_FOUND / FORBIDDEN are the
+    // deliberate denials; anything else (a database failure) is answered 500
+    // rather than as "not authorized" with the driver's message.
+    const failure = walletAccessErrorResponse(err, "v1/ballotRationaleAnchor");
+    return res.status(failure.status).json(failure.body);
   }
 
   const ballot = await db.ballot.findUnique({ where: { id: ballotId } });
@@ -171,7 +170,7 @@ export default async function handler(
     const { hashDrepAnchor } = await import("@meshsdk/core");
     const anchor = buildRationaleAnchor(
       input,
-      (doc) => hashDrepAnchor(doc as never),
+      (doc) => hashDrepAnchor(doc),
       `rationale-${proposalId}`,
     );
 

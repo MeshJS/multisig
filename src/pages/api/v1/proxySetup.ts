@@ -8,7 +8,8 @@ import {
   enforceBodySize,
 } from "@/lib/security/requestGuards";
 import { authorizeWalletSignerForV1Tx } from "@/lib/server/v1WalletAuth";
-import { resolveWalletScriptAddress } from "@/lib/server/walletScriptAddress";
+import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
+import { resolveServerWallet } from "@/lib/server/walletScriptAddress";
 import { resolveUtxoRefsFromChain } from "@/lib/server/resolveUtxoRefsFromChain";
 import { resolveCollateralRefFromChain, type UtxoRef } from "@/lib/server/proxyUtxos";
 import { createPendingMultisigTransaction } from "@/lib/server/createPendingMultisigTransaction";
@@ -114,21 +115,17 @@ export default async function handler(
     const authorized = await authorizeWalletSignerForV1Tx(payload, walletId, address);
     walletRow = authorized.wallet;
   } catch (error) {
-    const code = (error as { code?: string }).code;
-    if (code === "NOT_FOUND") {
-      return res.status(404).json({ error: "Wallet not found" });
-    }
-    return res.status(403).json({
-      error: error instanceof Error ? error.message : "Not authorized for this wallet",
-    });
+    const failure = walletAccessErrorResponse(error, "v1/proxySetup");
+    return res.status(failure.status).json(failure.body);
   }
 
   const wallet = walletRow as DbWalletWithLegacy;
   const network = address.includes("test") ? 0 : 1;
 
   let walletAddress: string;
+  let multisigScriptCbor: string;
   try {
-    walletAddress = resolveWalletScriptAddress(wallet, address);
+    ({ address: walletAddress, scriptCbor: multisigScriptCbor } = resolveServerWallet(wallet, address));
   } catch (error) {
     return res.status(500).json({
       error:
@@ -167,7 +164,7 @@ export default async function handler(
       walletUtxos: resolvedWalletUtxos.utxos,
       walletAddress,
       collateral: resolvedCollateral.collateral,
-      multisigScriptCbor: walletRow.scriptCbor,
+      multisigScriptCbor,
       initialProxyLovelace,
     });
   } catch (error) {

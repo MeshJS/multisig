@@ -3,6 +3,7 @@ import { z } from "zod";
 
 import { createTRPCRouter, protectedProcedure, publicProcedure } from "@/server/api/trpc";
 import type { AuthCtx } from "@/server/api/trpc";
+import { normalizeStakeAddress } from "@/utils/addressCompatibility";
 
 const requireSessionAddress = (ctx: AuthCtx) => {
   const address = ctx.session?.user?.id ?? ctx.sessionAddress;
@@ -12,15 +13,55 @@ const requireSessionAddress = (ctx: AuthCtx) => {
   return address;
 };
 
+/**
+ * Every address the caller has proven they control: the NextAuth user, the
+ * primary wallet, and every wallet nonce-verified in this browser's session.
+ * Empty for an anonymous caller.
+ */
+const callerAddresses = (ctx: AuthCtx): Set<string> => {
+  const addresses = new Set<string>(ctx.sessionWallets ?? []);
+  if (ctx.session?.user?.id) addresses.add(ctx.session.user.id);
+  if (ctx.sessionAddress) addresses.add(ctx.sessionAddress);
+  return addresses;
+};
+
+/**
+ * The columns anyone may read for any address. Address and stake address are
+ * on-chain; the DRep key hash is too once the user registers as a DRep, and
+ * is derived from the same wallet keys either way. Columns that are not (the
+ * linked Discord account, the Nostr key, and any column added later) stay
+ * private until they are deliberately added here, because pairing a Cardano
+ * address with an off-chain identity is exactly what a public lookup must not
+ * hand out.
+ */
+const PUBLIC_USER_SELECT = {
+  id: true,
+  address: true,
+  stakeAddress: true,
+  drepKeyHash: true,
+} as const;
+
 export const userRouter = createTRPCRouter({
+  // Public because the app reads it on connect, before the wallet session
+  // cookie exists. The full row goes only to the address's own session;
+  // everyone else gets the public columns, with the private ones blanked so
+  // the response keeps one shape for the client.
   getUserByAddress: publicProcedure
     .input(z.object({ address: z.string().min(1, "address required") }))
     .query(async ({ ctx, input }) => {
-      return await ctx.db.user.findUnique({
-        where: {
-          address: input.address,
-        },
+      if (callerAddresses(ctx).has(input.address)) {
+        const user = await ctx.db.user.findUnique({
+          where: { address: input.address },
+        });
+        return user && { ...user, stakeAddress: normalizeStakeAddress(user.stakeAddress) };
+      }
+
+      const user = await ctx.db.user.findUnique({
+        where: { address: input.address },
+        select: PUBLIC_USER_SELECT,
       });
+      if (!user) return null;
+      return { ...user, stakeAddress: normalizeStakeAddress(user.stakeAddress), discordId: "", nostrKey: null };
     }),
 
   // Onboarding upsert. Authenticated only — the session address must match
@@ -30,7 +71,7 @@ export const userRouter = createTRPCRouter({
     .input(
       z.object({
         address: z.string().min(1, "address required"),
-        stakeAddress: z.string().min(1, "stakeAddress required"),
+        stakeAddress: z.string().min(1, "stakeAddress required").transform(normalizeStakeAddress),
         // DRep key hash is optional (not all wallets / networks expose it)
         drepKeyHash: z.string().optional().default(""),
         // nostrKey is legacy — the chat system that used it was removed
@@ -108,7 +149,9 @@ export const userRouter = createTRPCRouter({
 
       const data: Record<string, string> = {};
       if (address && address !== user.address) data.address = address;
-      if (stakeAddress && stakeAddress !== user.stakeAddress) data.stakeAddress = stakeAddress;
+      if (stakeAddress && stakeAddress !== user.stakeAddress) {
+        data.stakeAddress = normalizeStakeAddress(stakeAddress);
+      }
       if (drepKeyHash && drepKeyHash !== user.drepKeyHash) data.drepKeyHash = drepKeyHash;
 
       if (Object.keys(data).length === 0) {
@@ -138,6 +181,20 @@ export const userRouter = createTRPCRouter({
       });
     }),
 
+  // Co-signer lookup: the wallet screens pass their signer list to show
+  // avatars and to address Discord reminders. A linked Discord account is
+  // private (see PUBLIC_USER_SELECT), so an address is answered only when it
+  // is the caller's own, or a signer of a wallet the caller is a signer or
+  // owner of. Before, any session could map any 50 addresses to Discord
+  // accounts per call, with nothing recorded.
+  //
+  // Residual exposure, deliberately left to a product decision: createWallet
+  // accepts any list of addresses as signers (no cap, no consent, and the
+  // audit row records only the count), so one crafted wallet still unlocks
+  // this lookup for every address it lists. Closing that means bounding
+  // createWallet or answering only for signers in the wallet's `verified`
+  // list; this change removes the zero-effort path and keeps the screens'
+  // legitimate use intact.
   getDiscordIds: protectedProcedure
     .input(
       z.object({
@@ -145,10 +202,40 @@ export const userRouter = createTRPCRouter({
       }),
     )
     .query(async ({ ctx, input }) => {
+      const callers = callerAddresses(ctx);
+      const requested = [...new Set(input.addresses)];
+      const visible = new Set(requested.filter((a) => callers.has(a)));
+      const others = requested.filter((a) => !callers.has(a));
+
+      if (others.length > 0 && callers.size > 0) {
+        const shared = await ctx.db.wallet.findMany({
+          where: {
+            AND: [
+              {
+                OR: [
+                  { signersAddresses: { hasSome: [...callers] } },
+                  { ownerAddress: { in: [...callers] } },
+                ],
+              },
+              { signersAddresses: { hasSome: others } },
+            ],
+          },
+          select: { signersAddresses: true },
+        });
+        const othersSet = new Set(others);
+        for (const wallet of shared) {
+          for (const signer of wallet.signersAddresses) {
+            if (othersSet.has(signer)) visible.add(signer);
+          }
+        }
+      }
+
+      if (visible.size === 0) return {} as Record<string, string>;
+
       const users = await ctx.db.user.findMany({
         where: {
           address: {
-            in: input.addresses,
+            in: [...visible],
           },
         },
         select: {
@@ -169,9 +256,18 @@ export const userRouter = createTRPCRouter({
       );
     }),
 
+  // The caller's own linked Discord account (profile page, user menu, the
+  // "link Discord" prompt on the signers card). Any other address answers
+  // null, the same as "not linked": being signed in proves who you are, not
+  // a right to look up who someone else is on Discord. (getDiscordIds, the
+  // co-signer lookup, answers for signers of wallets the caller shares.)
   getUserDiscordId: protectedProcedure
     .input(z.object({ address: z.string().min(1, "address required") }))
     .query(async ({ ctx, input }) => {
+      if (!callerAddresses(ctx).has(input.address)) {
+        return null;
+      }
+
       const user = await ctx.db.user.findUnique({
         where: {
           address: input.address,

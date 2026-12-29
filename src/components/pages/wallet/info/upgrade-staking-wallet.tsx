@@ -1,110 +1,160 @@
-import { useEffect, useMemo, useState } from "react";
-
-import type { MultisigWallet } from "@/utils/multisigSDK";
-import { getBalanceFromUtxos, getBalance } from "@/utils/getBalance";
-
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
 import CardUI from "@/components/ui/card-content";
-import { useWalletsStore } from "@/lib/zustand/wallets";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { toast } from "@/hooks/use-toast";
+import { useUserStore } from "@/lib/zustand/user";
+import { useWalletBalancesStore } from "@/lib/zustand/wallet-balances";
 import type { Wallet } from "@/types/wallet";
-import RowLabelInfo from "@/components/ui/row-label-info";
+import { api } from "@/utils/api";
+import { requiredApprovals } from "@/utils/walletAddressMode";
 
-export function UpgradeStakingWallet({
-  appWallet,
-  mWallet,
-}: {
-  appWallet: Wallet;
-  mWallet?: MultisigWallet;
-}) {
-  const walletsUtxos = useWalletsStore((state) => state.walletsUtxos);
-  const utxos = walletsUtxos[appWallet.id];
-  const [balance, setBalance] = useState<number>(0);
-
-  useEffect(() => {
-    if (!utxos) return;
-
-    const balance = getBalanceFromUtxos(utxos);
-    if (!balance) return;
-    setBalance(balance);
-  }, [utxos]);
-
-  const newAddress = useMemo(() => {
-    return mWallet?.getScript().address;
-  }, [mWallet]);
-
-  const upgraded = useMemo(() => {
-    if (!newAddress) {
-      return false;
-    }
-    return mWallet?.stakingEnabled() && appWallet.address === newAddress;
-  }, [mWallet, newAddress, appWallet.address]);
-
-  if (!mWallet || upgraded) return null;
-
-  // Show info message if external stake credential is set
-  if (mWallet.hasExternalStakeCredential()) {
+export function UpgradeStakingWallet({ appWallet }: { appWallet: Wallet }) {
+  if (appWallet.capabilities?.canStake || appWallet.rawImportBodies?.multisig)
+    return null;
+  const destination = appWallet.capabilities?.stakingUpgradeAddress;
+  if (!destination)
     return (
-      <CardUI
-        title="Upgrade Wallet"
-        description="This wallet uses an external stake credential and cannot be upgraded."
-        cardClassName="col-span-2"
-      >
-        <div className="flex items-start gap-2 p-4 bg-blue-50 dark:bg-blue-950/20 rounded-lg">
-          <svg className="w-5 h-5 mt-0.5 flex-shrink-0 text-blue-600 dark:text-blue-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-          </svg>
-          <div className="text-sm text-blue-800 dark:text-blue-200">
-            <p className="font-medium mb-1">External Stake Credential Configured</p>
-            <p>
-              This wallet uses an external stake credential for staking operations. 
-              The upgrade functionality is not available as the wallet already has 
-              staking capabilities through the external credential.
-            </p>
-          </div>
-        </div>
+      <CardUI title="Staking">
+        <p className="text-sm text-muted-foreground">
+          {appWallet.stakeCredentialHash
+            ? "This wallet uses an external stake credential."
+            : "Each signer can add their stake key under Edit Signers. Adding a key keeps the current receiving address."}
+        </p>
       </CardUI>
     );
-  }
+  return (
+    <AddressChange
+      key={appWallet.id + destination}
+      wallet={appWallet}
+      destination={destination}
+    />
+  );
+}
+
+function AddressChange({
+  wallet,
+  destination,
+}: {
+  wallet: Wallet;
+  destination: string;
+}) {
+  const [reviewer, setReviewer] = useState<string>();
+  const user = useUserStore((s) => s.userAddress);
+  const utils = api.useUtils();
+  const required = requiredApprovals(wallet);
+  const votes = wallet.rawImportBodies?.stakingUpgrade;
+  const approvals =
+    votes?.destination === destination && votes.source === wallet.address
+      ? votes.approvals
+      : [];
+  const approved = !!user && approvals.includes(user);
+  const change = api.wallet.approveStakingUpgrade.useMutation({
+    onSuccess: ({ upgraded }, input) => {
+      setReviewer(undefined);
+      if (upgraded) {
+        useWalletBalancesStore.getState().clearBalance(wallet.id);
+        void utils.wallet.getUserWallets.invalidate();
+        void utils.transaction.originalFunds.invalidate({
+          walletId: wallet.id,
+        });
+      }
+      toast({
+        title: upgraded
+          ? "Receiving address updated"
+          : input.approve
+            ? "Approval recorded"
+            : "Approval withdrawn",
+        description: upgraded
+          ? "No funds moved. Update any shared payment details."
+          : "The current receiving address is unchanged.",
+      });
+    },
+    onError: (error) =>
+      toast({
+        title: "Could not update approval",
+        description: error.message,
+        variant: "destructive",
+      }),
+    onSettled: () => utils.wallet.getWallet.invalidate({ walletId: wallet.id }),
+  });
 
   return (
     <CardUI
-      title="Upgrade Wallet"
-      description="Add a stake key script to your multisig Wallet and transfer all funds to new Address."
-      cardClassName="col-span-2"
+      title="Enable staking"
+      description="Optional. Keep using your current address or switch to a staking address."
     >
-      <div className="space-y-4">
-        {!mWallet.stakingEnabled() && (
-          <div className="p-4 bg-blue-50 dark:bg-blue-950/20 rounded-lg border border-blue-200/50 dark:border-blue-800/50">
-            <p className="text-sm text-blue-800 dark:text-blue-200">
-              Not all stake keys have been added. Click Edit Signers to add your stake key!
-            </p>
-          </div>
-        )}
-
-        {mWallet.stakingEnabled() && (
-          <div className="space-y-4">
-            <p className="text-sm text-muted-foreground">
-              Transfer all funds to the new stakable address.
-            </p>
-            <div className="space-y-3">
-              <RowLabelInfo
-                label="Old Address"
-                value={appWallet.address}
-                copyString={appWallet.address}
-              />
-              <div className="p-3 bg-muted/50 rounded-lg">
-                <p className="text-sm font-medium mb-1">Balance Remaining</p>
-                <p className="text-lg font-semibold">{balance} ADA</p>
-                <p className="text-xs text-muted-foreground mt-1">on old address</p>
-              </div>
-              <RowLabelInfo
-                label="New Address"
-                value={newAddress || ""}
-                copyString={newAddress || ""}
-              />
-            </div>
-          </div>
-        )}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm">
+          {approvals.length} of {required} required approvals
+          {approved && " · You approved"}
+        </p>
+        <Button
+          variant="outline"
+          disabled={
+            !user || !wallet.signersAddresses.includes(user) || change.isPending
+          }
+          onClick={() => setReviewer(user)}
+        >
+          Review address change
+        </Button>
       </div>
+      <Dialog
+        open={!!reviewer && reviewer === user}
+        onOpenChange={(open) => {
+          if (!open) setReviewer(undefined);
+        }}
+      >
+        <DialogContent className="max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Switch to a staking address?</DialogTitle>
+            <DialogDescription>
+              Once {required}{" "}
+              {required === 1 ? "signer approves" : "signers approve"}, this
+              wallet will use the new receiving address for everyone. Update any
+              saved payment details after the switch.
+            </DialogDescription>
+          </DialogHeader>
+          <dl className="space-y-2 text-sm">
+            <dt className="font-medium">Current address</dt>
+            <dd className="break-all font-mono text-xs">{wallet.address}</dd>
+            <dt className="font-medium">New staking address</dt>
+            <dd className="break-all font-mono text-xs">{destination}</dd>
+          </dl>
+          <p className="text-sm">
+            No ADA or tokens will move. Funds at the original address will
+            appear separately. Moving them requires a separate transaction with
+            the usual signatures and network fee.
+          </p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setReviewer(undefined)}>
+              Close
+            </Button>
+            <Button
+              disabled={!user || change.isPending}
+              onClick={() =>
+                user &&
+                change.mutate({
+                  walletId: wallet.id,
+                  activeAddress: user,
+                  source: wallet.address,
+                  destination,
+                  approve: !approved,
+                })
+              }
+            >
+              {approved ? "Withdraw approval" : "Approve address change"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </CardUI>
   );
 }

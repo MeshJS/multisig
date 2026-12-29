@@ -1,3 +1,5 @@
+import { KoiosError } from "@/lib/koios/contracts";
+import { getProvider } from "@/utils/get-provider";
 import { mOutputReference } from "@meshsdk/common";
 import {
   resolveScriptHash,
@@ -53,7 +55,10 @@ export class MeshProxyContract extends MeshTxInitiator {
   // Static method to clear DRep status cache
   static clearDrepStatusCache(drepId?: string) {
     if (drepId) {
-      drepStatusCache.delete(drepId);
+      for (const network of [0, 1]) {
+        drepStatusCache.delete(`${network}:${drepId}`);
+        drepStatusCache.delete(`${network}:${drepId}_delegators`);
+      }
     } else {
       drepStatusCache.clear();
     }
@@ -396,7 +401,8 @@ export class MeshProxyContract extends MeshTxInitiator {
     const drepId = this.getDrepId();
 
     // Check cache first
-    const cached = drepStatusCache.get(drepId);
+    const cacheKey = `${this.networkId}:${drepId}`;
+    const cached = drepStatusCache.get(cacheKey);
     if (!forceRefresh && cached && (Date.now() - cached.timestamp) < CACHE_DURATION) {
       return cached.data;
     }
@@ -406,55 +412,28 @@ export class MeshProxyContract extends MeshTxInitiator {
     }
 
     try {
-      const drepStatus = await this.mesh.fetcher.get(
+      const drepStatus = await getProvider(this.networkId).get(
         `/governance/dreps/${drepId}`,
       );
 
       // Cache the successful result
-      drepStatusCache.set(drepId, {
+      drepStatusCache.set(cacheKey, {
         data: drepStatus,
         timestamp: Date.now()
       });
 
       return drepStatus;
     } catch (error: unknown) {
-      // Parse the error if it's a stringified JSON
-      let parsedError: unknown = error;
-      if (typeof error === 'string') {
-        try {
-          parsedError = JSON.parse(error);
-        } catch {
-          // If parsing fails, use the original error
-        }
-      }
-
-      // Handle specific error cases - check multiple possible 404 indicators
-      const errorObj = error as Record<string, unknown>;
-      const parsedObj = parsedError as Record<string, unknown>;
-      const is404 = errorObj?.status === 404 ||
-                   (errorObj?.response as Record<string, unknown>)?.status === 404 ||
-                   (errorObj?.data as Record<string, unknown>)?.status_code === 404 ||
-                   parsedObj?.status === 404 ||
-                   (parsedObj?.data as Record<string, unknown>)?.status_code === 404 ||
-                   (errorObj?.message as string)?.includes('404') ||
-                   (errorObj?.message as string)?.includes('Not Found') ||
-                   (errorObj?.message as string)?.includes('not found') ||
-                   (errorObj?.message as string)?.includes('NOT_FOUND') ||
-                   ((errorObj?.response as Record<string, unknown>)?.data as Record<string, unknown>)?.status_code === 404 ||
-                   ((errorObj?.data as Record<string, unknown>)?.status_code === 404);
-
-      if (is404) {
+      if (error instanceof KoiosError && error.status === 404) {
         // DRep not registered yet - cache null result
-        drepStatusCache.set(drepId, {
+        drepStatusCache.set(cacheKey, {
           data: null,
           timestamp: Date.now()
         });
         return null;
       }
 
-      // For other errors, don't cache and re-throw
-      const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-      console.log(`Failed to fetch DRep status: ${errorMessage}`);
+      throw error;
     }
   };
 
@@ -468,7 +447,7 @@ export class MeshProxyContract extends MeshTxInitiator {
 
     // First check if DRep is registered - don't fetch delegators if not registered
     const drepStatus = await this.getDrepStatus(forceRefresh);
-    if (!drepStatus || drepStatus === null) {
+    if (!drepStatus?.active) {
       // DRep is not registered, return empty result
       console.log(`DRep ${drepId} is not registered, skipping delegators fetch`);
       return {
@@ -480,7 +459,7 @@ export class MeshProxyContract extends MeshTxInitiator {
     }
 
     // Check cache first
-    const cacheKey = `${drepId}_delegators`;
+    const cacheKey = `${this.networkId}:${drepId}_delegators`;
     const cached = drepStatusCache.get(cacheKey);
     if (!forceRefresh && cached && (Date.now() - cached.timestamp) < CACHE_DURATION) {
       return cached.data;
@@ -491,7 +470,7 @@ export class MeshProxyContract extends MeshTxInitiator {
     }
 
     try {
-      const delegators = await this.mesh.fetcher.get(
+      const delegators = await getProvider(this.networkId).get(
         `/governance/dreps/${drepId}/delegators?count=100&page=1&order=asc`,
       );
 

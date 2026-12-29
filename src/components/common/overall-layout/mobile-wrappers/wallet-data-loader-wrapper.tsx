@@ -1,19 +1,41 @@
 import { RefreshCw } from "lucide-react";
 import useAppWallet from "@/hooks/useAppWallet";
 import useMultisigWallet from "@/hooks/useMultisigWallet";
-import { useEffect, useRef, useState } from "react";
-import { getProvider } from "@/utils/get-provider";
+import { useEffect, useState } from "react";
+import { getProvider, walletAmounts } from "@/utils/get-provider";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import { api } from "@/utils/api";
-import { OnChainTransaction, TxInfo } from "@/types/transaction";
+import { type OnChainTransaction } from "@/types/transaction";
 import { useSiteStore } from "@/lib/zustand/site";
-import { Asset } from "@meshsdk/core";
+import { type Asset } from "@meshsdk/core";
 import { getDRepIds } from "@meshsdk/core-cst";
-import { BlockfrostDrepInfo } from "@/types/governance";
+import { type DrepInfo } from "@/types/governance";
 import { Button } from "@/components/ui/button";
 import { useProxyActions } from "@/lib/zustand/proxy";
 // WalletAuthModal is now handled in layout.tsx to avoid duplicate prompts
 import { useUserStore } from "@/lib/zustand/user";
+import { mapWithConcurrency } from "@/utils/concurrency";
+import { createChainThrottle } from "@/utils/chain-throttle";
+import {
+  type RefreshContext,
+  walletRefreshCoordinator,
+} from "@/lib/wallet-refresh";
+
+type ChainThrottle = ReturnType<typeof createChainThrottle>;
+type WalletAssetInfo = {
+  metadata?: {
+    name?: string;
+    decimals?: number;
+    logo?: string;
+    ticker?: string;
+  } | null;
+  onchain_metadata?: { name?: string; image?: string } | null;
+  policyId?: string;
+  policy_id?: string;
+};
+
+const HISTORY_PAGE_SIZE = 100;
+const ASSET_CONCURRENCY = 4;
 
 interface WalletDataLoaderWrapperProps {
   mode: "button" | "menu-item";
@@ -28,7 +50,6 @@ export default function WalletDataLoaderWrapper({
   const { multisigWallet } = useMultisigWallet();
   const [loading, setLoading] = useState<boolean>(false);
 
-  const prevWalletIdRef = useRef<string | null>(null);
   const ctx = api.useUtils();
   const network = useSiteStore((state) => state.network);
   const setRandomState = useSiteStore((state) => state.setRandomState);
@@ -39,7 +60,6 @@ export default function WalletDataLoaderWrapper({
   const setWalletTransactions = useWalletsStore(
     (state) => state.setWalletTransactions,
   );
-  const fetchingTransactions = useRef(false);
 
   const walletLastUpdated = useWalletsStore((state) => state.walletLastUpdated);
   const setWalletLastUpdated = useWalletsStore(
@@ -59,44 +79,22 @@ export default function WalletDataLoaderWrapper({
   // Session check is now handled in layout.tsx to avoid duplicate modals
   // Removed walletSessionQuery from here to prevent duplicate authorization prompts
 
-  async function fetchUtxos() {
-    if (appWallet) {
-      setWalletsUtxos(appWallet?.id, []);
-      const blockchainProvider = getProvider(network);
-      const utxos = await blockchainProvider.fetchAddressUTxOs(
-        appWallet.address,
-      );
-      setWalletsUtxos(appWallet?.id, utxos);
-    }
-  }
-
-  async function getTransactionsOnChain() {
+  async function getTransactionsOnChain(refresh: RefreshContext) {
     try {
       if (appWallet) {
         const maxPage = 4;
         const _transactions: OnChainTransaction[] = [];
         const blockchainProvider = getProvider(network);
 
-        for (let i = 1; i <= maxPage; i++) {
-          const transactions: TxInfo[] = await blockchainProvider.get(
-            `/addresses/${appWallet.address}/transactions?page=${i}&order=desc`,
-          );
-
-          if (transactions.length === 0) {
-            break;
+        // Koios returns the transaction summaries and their batched details together.
+        for (let page = 1; page <= maxPage; page++) {
+          if (refresh.isStale()) return;
+          const rows = await blockchainProvider.fetchHistory(appWallet.address, page);
+          if (refresh.isStale()) return;
+          for (const { tx, utxos } of rows) {
+            _transactions.push({ hash: tx.tx_hash, tx, inputs: utxos.inputs, outputs: utxos.outputs });
           }
-
-          for (const tx of transactions) {
-            const txData = await blockchainProvider.get(
-              `/txs/${tx.tx_hash}/utxos`,
-            );
-            _transactions.push({
-              hash: tx.tx_hash,
-              tx: tx,
-              inputs: txData.inputs,
-              outputs: txData.outputs,
-            });
-          }
+          if (rows.length < HISTORY_PAGE_SIZE) break;
         }
 
         if (_transactions.length > 0) {
@@ -107,30 +105,50 @@ export default function WalletDataLoaderWrapper({
         setWalletLastUpdated(appWallet?.id, Date.now());
       }
     } catch (error) {
-      if (appWallet) {
+      if (appWallet && !refresh.isStale()) {
         setWalletTransactions(appWallet?.id, []);
         setWalletLastUpdated(appWallet?.id, Date.now());
       }
     }
   }
 
-  async function getWalletAssets() {
+  async function getWalletAssets(
+    throttle: ChainThrottle,
+    refresh: RefreshContext,
+  ) {
     try {
       const blockchainProvider = getProvider(network);
-      const assets = await blockchainProvider.get(
-        `/addresses/${appWallet?.address}/`,
-      );
-      const walletAssets: Asset[] = [];
-      if (assets.amount) {
-        for (const asset of assets.amount) {
-          walletAssets.push({
-            unit: asset.unit,
-            quantity: asset.quantity,
-          });
-          if (asset.unit === "lovelace") continue;
-          const assetInfo = await blockchainProvider.get(
-            `/assets/${asset.unit}`,
-          );
+      if (!appWallet) return;
+      setWalletsUtxos(appWallet.id, []);
+      // Use one live snapshot for both coin selection and the amount list.
+      const utxos = await blockchainProvider.fetchAddressUTxOs(appWallet.address);
+      if (refresh.isStale()) return;
+      setWalletsUtxos(appWallet.id, utxos);
+      const walletAssets: Asset[] = walletAmounts(utxos);
+      if (walletAssets.length) {
+        // Metadata per native asset, fetched concurrently instead of serially.
+        const tokens = walletAssets.filter(
+          (asset) => asset.unit !== "lovelace",
+        );
+        // A failed metadata lookup falls back to the unit, like a token with
+        // no registered metadata, rather than dropping every asset.
+        const infos = await mapWithConcurrency(
+          tokens,
+          ASSET_CONCURRENCY,
+          (asset) =>
+            refresh.isStale()
+              ? Promise.resolve(null)
+              : throttle
+                  .get<WalletAssetInfo>(blockchainProvider, `/assets/${asset.unit}`)
+                  .catch(() => null),
+        );
+        // `walletAssets` is not keyed by wallet: written now, it would show
+        // the previous wallet's assets on the one the user switched to. The
+        // metadata is keyed by unit, but lookups skipped above would replace
+        // known names with the bare unit.
+        if (refresh.isStale()) return;
+        for (const [index, asset] of tokens.entries()) {
+          const assetInfo = infos[index];
           setWalletAssetMetadata(
             asset.unit,
             assetInfo?.metadata?.name ||
@@ -154,6 +172,7 @@ export default function WalletDataLoaderWrapper({
         setWalletAssets([]);
       }
     } catch (error) {
+      if (refresh.isStale()) return;
       setWalletAssets([]);
       setWalletAssetMetadata("", "", 0, "", "", "");
     }
@@ -167,27 +186,30 @@ export default function WalletDataLoaderWrapper({
     return getDRepIds(dRepId);
   }
 
-  async function getDRepInfo() {
+  async function getDRepInfo(refresh: RefreshContext) {
     try {
       const drepids = dRepIds();
       if (!drepids) {
-        setDrepInfo(undefined);
+        if (!refresh.isStale()) setDrepInfo(undefined);
         return;
       }
 
       const blockchainProvider = getProvider(network);
-      const drepInfo: BlockfrostDrepInfo = await blockchainProvider.get(
+      const drepInfo: DrepInfo = await blockchainProvider.get(
         `/governance/dreps/${drepids.cip105}`,
       );
       if (!drepInfo) throw new Error(`No dRep for ID ${drepids.cip105} found.`);
+      // `drepInfo` is not keyed by wallet either; see getWalletAssets.
+      if (refresh.isStale()) return;
       setDrepInfo(drepInfo);
     } catch (err: any) {
       // DRep not found (404) is expected if DRep hasn't been registered yet
       // This is normal behavior - the DRep ID exists but isn't registered on-chain
-      const is404 = err?.response?.status === 404 || err?.data?.status_code === 404;
+      const is404 = err?.status === 404 || err?.response?.status === 404 || err?.data?.status_code === 404;
       if (!is404) {
         console.error(`Error fetching DRep info:`, err);
       }
+      if (refresh.isStale()) return;
       setDrepInfo(undefined);
     }
   }
@@ -219,36 +241,60 @@ export default function WalletDataLoaderWrapper({
     }
   }
 
-  async function refreshWallet() {
-    if (fetchingTransactions.current) return;
+  /** Load one wallet's chain data into the store. */
+  async function loadWallet(refresh: RefreshContext) {
+    // Load independent sources in parallel.
+    // Preserve the existing per-refresh asset metadata request budget.
+    const throttle = createChainThrottle({ minIntervalMs: 200 });
+    await Promise.allSettled([
+      getTransactionsOnChain(refresh),
+      getWalletAssets(throttle, refresh),
+      getDRepInfo(refresh),
+      fetchProxyData(),
+    ]);
+  }
 
-    fetchingTransactions.current = true;
+  async function refreshWallet() {
     setLoading(true);
-    await fetchUtxos();
-    await getTransactionsOnChain();
-    await getWalletAssets();
-    await getDRepInfo();
-    await fetchProxyData(); // Fetch proxy data
-    void ctx.transaction.getPendingTransactions.invalidate();
-    void ctx.transaction.getAllTransactions.invalidate();
-    // Also refresh proxy data
-    void ctx.proxy.getProxiesByUserOrWallet.invalidate();
-    setRandomState();
-    setLoading(false);
-    fetchingTransactions.current = false;
-    
+    try {
+      // Shared across both mounted controls: a refresh already running for
+      // this wallet is joined, not repeated (see src/lib/wallet-refresh.ts).
+      // With no wallet open there is no chain data to load, only queries.
+      if (refreshKey) {
+        await walletRefreshCoordinator.run(refreshKey, loadWallet);
+      }
+      void ctx.transaction.getPendingTransactions.invalidate();
+      if (appWallet?.capabilities?.originalAddress)
+        void ctx.transaction.originalFunds.invalidate({ walletId: appWallet.id });
+      void ctx.transaction.getAllTransactions.invalidate();
+      // Also refresh proxy data
+      void ctx.proxy.getProxiesByUserOrWallet.invalidate();
+      setRandomState();
+    } finally {
+      setLoading(false);
+    }
+
     // Call the optional callback after action completes
     if (onAction) {
       onAction();
     }
   }
 
+  // A staking upgrade changes the receiving address on the same wallet.
+  const refreshKey = appWallet && appWallet.id + ":" + appWallet.address;
   useEffect(() => {
-    if (appWallet && prevWalletIdRef.current !== appWallet.id) {
-      refreshWallet();
-      prevWalletIdRef.current = appWallet.id;
+    if (!refreshKey) return;
+    // Load on a wallet switch, not on every mount: the mobile menu's copy of
+    // this control mounts each time the menu opens. If a refresh is already
+    // running, join it so this copy's spinner reflects it.
+    if (
+      walletRefreshCoordinator.showWallet(refreshKey) ||
+      walletRefreshCoordinator.isRunning(refreshKey)
+    ) {
+      void refreshWallet();
     }
-  }, [appWallet]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey]);
 
   // Session check and authorization modal are now handled in layout.tsx
   // This prevents duplicate authorization prompts

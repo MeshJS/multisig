@@ -8,7 +8,6 @@ import {
   deserializeAddress,
   pubKeyAddress,
   resolveRewardAddress,
-  resolveStakeKeyHash,
   serializeAddressObj,
   serializeNativeScript,
   serializeRewardAddress,
@@ -20,7 +19,7 @@ import {
   joinMetadataString,
   type Label1854LookupItem,
 } from "./cip146Registration";
-import { MultisigWallet, type MultisigKey } from "./multisigSDK";
+import { MultisigWallet, type MultisigKey, stakeKeyHash } from "./multisigSDK";
 import {
   collectNativeScriptSigHashes,
   providerScriptJsonToNativeScript,
@@ -376,7 +375,7 @@ export function recoverRoleKeySets(args: {
       stakeRestored && stakePairedByName
         ? sigHashes.map((hash, i) =>
             perSlotStake![i]
-              ? keyHashesToBaseAddress(hash, perSlotStake![i]!, networkId)
+              ? keyHashesToBaseAddress(hash, perSlotStake![i], networkId)
               : "",
           )
         : empty(),
@@ -677,7 +676,7 @@ export function buildSlotAddresses(args: {
  * count and script-type semantics are byte-identical to how the original
  * wallet derived its stake credential.
  *
- * Accepts bech32 reward addresses or raw 56-hex stake key hashes.
+ * Accepts Bech32 or hex reward addresses and raw 56-hex stake key hashes.
  * Returns undefined when any entry is missing/unparseable — restoration
  * is all-or-nothing.
  */
@@ -696,7 +695,7 @@ export function deriveStakeCredentialFromKeys(args: {
       if (!entry) return undefined;
       const hash = /^[0-9a-f]{56}$/i.test(entry)
         ? entry.toLowerCase()
-        : resolveStakeKeyHash(entry).toLowerCase();
+        : stakeKeyHash(entry).toLowerCase();
       keys.push({ keyHash: hash, role: 2, name: "" });
     }
     const wallet = new MultisigWallet(

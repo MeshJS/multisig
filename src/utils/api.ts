@@ -29,6 +29,9 @@ export const api = createTRPCNext<AppRouter>({
       links: [
         loggerLink({
           enabled: (opts) => {
+            // Avoid logging private address books, notes and profile edits.
+            const path = "path" in opts ? opts.path : undefined;
+            if (!path || /^(contact|personalContact|profile)\./.test(path)) return false;
             // Don't log expected authorization errors (403/401 errors)
             if (opts.direction === "down" && opts.result instanceof Error) {
               const error = opts.result as { 
@@ -68,6 +71,11 @@ export const api = createTRPCNext<AppRouter>({
       queryClientConfig: {
         defaultOptions: {
           queries: {
+            // staleTime stays at the default 0 on purpose. A global value
+            // also applies to imperative `utils.*.fetch()` calls, and some of
+            // those are checks that must see current data — e.g. the
+            // fail-closed proxy audit run right before signing. Set staleTime
+            // per query where serving cached data is known to be safe.
             retry: (failureCount, error) => {
               // Don't retry on authorization errors (403/401)
               if (error && typeof error === "object") {

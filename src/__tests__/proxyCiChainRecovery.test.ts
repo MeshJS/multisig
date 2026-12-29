@@ -120,23 +120,10 @@ function createProvider(args: {
         },
       },
     ]),
-    get: jest.fn(async (path: string) => {
-      const assetMatch = path.match(/^\/assets\/([^/]+)\/history/);
-      if (assetMatch) {
-        const assetUnit = decodeURIComponent(assetMatch[1]!);
-        return args.histories?.[assetUnit] ?? [];
-      }
-
-      const txMatch = path.match(/^\/txs\/([^/]+)\/utxos$/);
-      if (txMatch) {
-        const txHash = decodeURIComponent(txMatch[1]!);
-        if (args.txErrors?.includes(txHash)) {
-          throw new Error(`tx lookup failed for ${txHash}`);
-        }
-        return { inputs: args.txInputs?.[txHash] ?? [] };
-      }
-
-      throw new Error(`unexpected path ${path}`);
+    assetHistory: jest.fn(async (unit: string) => args.histories?.[unit] ?? []),
+    txUtxos: jest.fn(async (hash: string) => {
+      if (args.txErrors?.includes(hash)) throw new Error(`tx lookup failed for ${hash}`);
+      return { inputs: args.txInputs?.[hash] ?? [] };
     }),
   };
 }
@@ -283,7 +270,7 @@ describe("CI proxy chain recovery", () => {
       maxCandidates: 1,
     });
 
-    expect(provider.get).toHaveBeenCalledTimes(1);
+    expect(provider.assetHistory).toHaveBeenCalledTimes(1);
     expect(result.skipped).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ assetUnit: assetA, reason: "no-mint-transaction" }),

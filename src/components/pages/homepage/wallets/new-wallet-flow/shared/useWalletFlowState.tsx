@@ -6,9 +6,9 @@
 
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { useRouter } from "next/router";
-import { resolvePaymentKeyHash, resolveStakeKeyHash, resolveRewardAddress } from "@meshsdk/core";
+import { resolvePaymentKeyHash, resolveRewardAddress } from "@meshsdk/core";
 import type { MultisigKey } from "@/utils/multisigSDK";
-import { MultisigWallet } from "@/utils/multisigSDK";
+import { MultisigWallet, stakeKeyHash } from "@/utils/multisigSDK";
 import type { RawImportBodies } from "@/types/wallet";
 import {
   deriveStakeCredentialFromKeys,
@@ -23,6 +23,7 @@ import { useSiteStore } from "@/lib/zustand/site";
 import { useToast } from "@/hooks/use-toast";
 import useUser from "@/hooks/useUser";
 import { makeSignerId } from "./signerRows";
+import { inviteUrlFor } from "@/utils/inviteUrl";
 
 export interface WalletFlowState {
   // Core wallet data
@@ -178,9 +179,8 @@ export function useWalletFlowState(): WalletFlowState {
       signersStakeKeys.forEach((stakeKey, i) => {
         if (stakeKey) {
           try {
-            const stakeKeyHash = resolveStakeKeyHash(stakeKey);
             keys.push({
-              keyHash: stakeKeyHash,
+              keyHash: stakeKeyHash(stakeKey),
               role: 2,
               name: signersDescriptions[i] ?? "",
             });
@@ -262,7 +262,7 @@ export function useWalletFlowState(): WalletFlowState {
       setLoading(false);
       void router.push(`/wallets/new-wallet-flow/create/${data.id}`);
       void navigator.clipboard.writeText(
-        `https://multisig.meshjs.dev/wallets/invite/${data.id}`,
+        inviteUrlFor(data.id),
       );
       toast({
         title: "Wallet Saved and invite link copied",
@@ -413,7 +413,8 @@ export function useWalletFlowState(): WalletFlowState {
       const isLockedDraft = !!(
         (walletInvite as any)?.rawImportBodies as { lockedSigners?: boolean } | null
       )?.lockedSigners;
-      const incomingStakeKeys = isLockedDraft
+      const transferred = (walletInvite.rawImportBodies as RawImportBodies | null)?.source === "wallet-transfer";
+      const incomingStakeKeys = isLockedDraft || transferred
         ? (walletInvite.signersStakeKeys || [])
         : equal
           ? []
@@ -445,10 +446,10 @@ export function useWalletFlowState(): WalletFlowState {
   // Utility functions
 
   function addSigner(
-    address: string = "",
-    newStakeKey: string = "",
-    drepKey: string = "",
-    description: string = "",
+    address = "",
+    newStakeKey = "",
+    drepKey = "",
+    description = "",
   ) {
     // Functional updaters so two synchronous addSigner() calls in the
     // same render append two rows. With closure-reading non-functional
@@ -664,7 +665,7 @@ export function useWalletFlowState(): WalletFlowState {
         ? numRequiredSigners || signersAddressesToUse.length
         : numRequiredSigners,
       scriptCbor: scriptCborToUse,
-      rawImportBodies: inviteExtras.rawImportBodies ?? null,
+      rawImportBodies: inviteExtras.rawImportBodies ?? (importedPaymentCbor ? { paymentScriptMode: "stored" } : null),
       stakeCredentialHash: stakeCredentialHashToUse,
       type: nativeScriptType,
       ownerAddress: (walletInvite as { ownerAddress?: string } | null)?.ownerAddress,

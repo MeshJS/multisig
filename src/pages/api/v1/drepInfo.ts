@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { verifyJwt, isBotJwt } from "@/lib/verifyJwt";
 import { authorizeProxyReadForV1 } from "@/lib/server/proxyAccess";
+import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
 import { applyRateLimit, applyBotRateLimit } from "@/lib/security/requestGuards";
 import { fetchDrepStatus } from "@/lib/governance/drep-status";
 import { db } from "@/server/db";
@@ -46,10 +47,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       address,
     }));
   } catch (err) {
-    const code = (err as { code?: string })?.code;
-    if (code === "NOT_FOUND") return res.status(404).json({ error: "Wallet not found" });
-    if (code === "ADDRESS_MISMATCH") return res.status(403).json({ error: "Address mismatch" });
-    return res.status(403).json({ error: "Not authorized for this wallet" });
+    const failure = walletAccessErrorResponse(err, "v1/drepInfo");
+    return res.status(failure.status).json(failure.body);
   }
   if (!walletRow) return res.status(404).json({ error: "Wallet not found" });
 
@@ -78,7 +77,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   try {
     // The same probe the transaction review pipeline runs before it lets a
     // draft vote (`src/lib/governance/drep-status.ts`); a never-registered
-    // DRep (Blockfrost 404) comes back inactive rather than as a failure.
+    // DRep comes back inactive rather than as a failure.
     const status = await fetchDrepStatus(getProvider(network), dRepId);
     return res.status(200).json({ active: status.active, dRepId });
   } catch (e) {

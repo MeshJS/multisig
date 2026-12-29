@@ -3,6 +3,7 @@ import Link from "next/link";
 import { AlertTriangle, Check, Clock, Network } from "lucide-react";
 
 import { Reveal } from "@/components/ui/reveal";
+import { scrollableRegion } from "@/components/common/scrollable-blocks";
 import {
   Table,
   TableBody,
@@ -37,6 +38,7 @@ import {
  * fourth hue: absence of status reads better as an outline than as grey fill.
  */
 const STATUS_BAR: Record<Status, string> = {
+  "in-progress": "border-sky-600/50 bg-sky-500/10 text-sky-700 dark:border-sky-500/50 dark:text-sky-300",
   done: "border-emerald-600/50 bg-emerald-500/10 text-emerald-700 dark:border-emerald-500/50 dark:text-emerald-300",
   risk: "border-amber-600/50 bg-amber-500/10 text-amber-700 dark:border-amber-500/50 dark:text-amber-300",
   planned:
@@ -44,12 +46,14 @@ const STATUS_BAR: Record<Status, string> = {
 };
 
 const STATUS_LABEL: Record<Status, string> = {
+  "in-progress": "In progress",
   done: "Delivered",
   risk: "Blocked / at risk",
   planned: "Planned",
 };
 
 function StatusIcon({ status }: { status: Status }) {
+  if (status === "in-progress") return <Clock className="h-3 w-3 shrink-0" />;
   if (status === "done") return <Check className="h-3 w-3 shrink-0" />;
   if (status === "risk")
     return <AlertTriangle className="h-3 w-3 shrink-0" />;
@@ -93,7 +97,7 @@ function Bar({ item, row }: { item: RoadmapItem; row: number }) {
 function Legend() {
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
-      {(["done", "risk", "planned"] as Status[]).map((s) => (
+      {(["done", "in-progress", "risk", "planned"] as Status[]).map((s) => (
         <span key={s} className="inline-flex items-center gap-2">
           <span
             className={`inline-block h-3 w-6 shrink-0 rounded-sm border ${STATUS_BAR[s]}`}
@@ -348,36 +352,43 @@ export function PageRoadmap() {
                 absorb new work.
               </p>
             </div>
-            <div className="overflow-x-auto rounded-xl border border-border bg-card/40">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Capability</TableHead>
-                    <TableHead>Planned</TableHead>
-                    <TableHead>Delivered</TableHead>
-                    <TableHead>Effect on the plan</TableHead>
+            {/* Four text columns overflow a phone screen and nothing in the
+                rows takes focus, so the scroller itself has to. The frame
+                lives on that scroller rather than on an outer overflow-x-auto
+                div, which would clip the focus ring. */}
+            <Table
+              containerProps={scrollableRegion(
+                "rounded-xl border border-border bg-card/40",
+              )}
+              aria-label="Capabilities that landed ahead of schedule"
+            >
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Capability</TableHead>
+                  <TableHead>Planned</TableHead>
+                  <TableHead>Delivered</TableHead>
+                  <TableHead>Effect on the plan</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {AHEAD_OF_SCHEDULE.map((r) => (
+                  <TableRow key={r.capability}>
+                    <TableCell className="font-medium">
+                      {r.capability}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+                      {r.planned}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
+                      {r.delivered}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {r.effect}
+                    </TableCell>
                   </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {AHEAD_OF_SCHEDULE.map((r) => (
-                    <TableRow key={r.capability}>
-                      <TableCell className="font-medium">
-                        {r.capability}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-                        {r.planned}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap font-mono text-xs text-muted-foreground">
-                        {r.delivered}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {r.effect}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+                ))}
+              </TableBody>
+            </Table>
           </section>
 
           {/* delivered inventory */}

@@ -1,6 +1,7 @@
 import { PrismaClient, type Proxy as DbProxy, type Wallet as DbWallet } from "@prisma/client";
 import { createPrismaClient } from "../framework/prismaClient";
-import { BlockfrostProvider, type UTxO } from "@meshsdk/core";
+import { getKoiosReader } from "../../../src/lib/server/koios/reader";
+import type { UTxO } from "@meshsdk/core";
 import {
   deriveProxyScripts,
   proxyStakeCredentialFromAddress,
@@ -115,19 +116,6 @@ function getDefaultDb(): PrismaClient {
   return defaultDb;
 }
 
-function createDefaultProvider(networkId: 0 | 1): ProxyOrphanAdoptionProvider {
-  const apiKey =
-    networkId === 0
-      ? process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim() ||
-        process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD?.trim()
-      : process.env.CI_BLOCKFROST_MAINNET_API_KEY?.trim() ||
-        process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET?.trim();
-  if (!apiKey) {
-    throw new Error(`Missing Blockfrost API key for proxy orphan adoption on network ${networkId}`);
-  }
-  return new BlockfrostProvider(apiKey);
-}
-
 function parseParamUtxo(value: string): UtxoRef | null {
   try {
     const parsed = JSON.parse(value) as Partial<UtxoRef>;
@@ -188,7 +176,7 @@ export async function adoptProxyOrphansForWalletType(args: {
   if (!wallet) throw new Error(`Missing ${args.walletType} wallet`);
 
   const db = args.db ?? (getDefaultDb() as unknown as ProxyAdoptionDb);
-  const provider = args.provider ?? createDefaultProvider(args.ctx.networkId);
+  const provider = args.provider ?? getKoiosReader(args.ctx.networkId);
   const currentWallet = await db.wallet.findUnique({
     where: { id: wallet.walletId },
     select: walletSelect,

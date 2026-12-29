@@ -16,18 +16,26 @@ export async function authorizeProxyReadForV1(args: {
     });
   }
 
+  // Bots are checked before the wallet lookup, so a revoked bot gets the same
+  // 403 for every wallet id and cannot use 404 vs 403 to probe which exist.
+  if (isBotJwt(payload)) {
+    const access = await getBotWalletAccess(db, walletId, payload.botId);
+    if (!access.allowed) {
+      if (access.reason === "wallet_not_found") {
+        throw Object.assign(new Error("Wallet not found"), { code: "NOT_FOUND" });
+      }
+      throw Object.assign(new Error("Not authorized for this wallet"), {
+        code: "FORBIDDEN",
+      });
+    }
+  }
+
   const wallet = await db.wallet.findUnique({ where: { id: walletId } });
   if (!wallet) {
     throw Object.assign(new Error("Wallet not found"), { code: "NOT_FOUND" });
   }
 
   if (isBotJwt(payload)) {
-    const access = await getBotWalletAccess(db, walletId, payload.botId);
-    if (!access.allowed) {
-      throw Object.assign(new Error("Not authorized for this wallet"), {
-        code: "FORBIDDEN",
-      });
-    }
     return { wallet };
   }
 

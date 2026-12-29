@@ -5,10 +5,8 @@
  */
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import { resolveStakeKeyHash } from "@meshsdk/core";
-import type { MultisigKey } from "@/utils/multisigSDK";
-import { MultisigWallet } from "@/utils/multisigSDK";
-import { paymentKeyHash } from "@/utils/multisigSDK";
+import { normalizeStakeAddress } from "@/utils/addressCompatibility";
+import { type MultisigKey, MultisigWallet, paymentKeyHash, stakeKeyHash } from "@/utils/multisigSDK";
 
 import { api } from "@/utils/api";
 import { useUserStore } from "@/lib/zustand/user";
@@ -180,20 +178,12 @@ export function useMigrationWalletFlowState(appWallet: Wallet, migrationId?: str
       setNativeScriptType((walletData.type as "atLeast" | "all" | "any") ?? "atLeast");
       setStakeKey(walletData.stakeCredentialHash ?? "");
 
-      // Filter and process stake keys
-      const validStakeKeys = (walletData.signersStakeKeys || []).filter((key: string) => {
-        // Check if it's a valid 28-byte or 32-byte hex hash
-        if (/^[0-9a-fA-F]{56}$/.test(key) || /^[0-9a-fA-F]{64}$/.test(key)) {
-          return true;
-        }
-        // Check if it's a full stake address
-        if (key.startsWith('stake1') || key.startsWith('stake_test1')) {
-          return true;
-        }
-        return false;
-      });
-
-      setSignerStakeKeys(validStakeKeys);
+      // Keep each stake credential aligned with its payment signer.
+      setSignerStakeKeys((walletData.signersStakeKeys ?? []).map((value: string) => {
+        const key = normalizeStakeAddress(value);
+        const isHash = /^(?:[0-9a-f]{56}|[0-9a-f]{64})$/i.test(key);
+        return isHash || /^stake(_test)?1/.test(key) ? key : "";
+      }));
       
       // Initialize DRep keys (empty for now, can be added later)
       setSignerDRepKeys(
@@ -285,9 +275,8 @@ export function useMigrationWalletFlowState(appWallet: Wallet, migrationId?: str
       signersStakeKeys.forEach((stakeKey, i) => {
         if (stakeKey) {
           try {
-            const stakeKeyHash = resolveStakeKeyHash(stakeKey);
             keys.push({
-              keyHash: stakeKeyHash,
+              keyHash: stakeKeyHash(stakeKey),
               role: 2,
               name: signersDescriptions[i] ?? "",
             });
@@ -395,10 +384,10 @@ export function useMigrationWalletFlowState(appWallet: Wallet, migrationId?: str
 
   // Utility functions
   function addSigner(
-    address: string = "",
-    newStakeKey: string = "",
-    drepKey: string = "",
-    description: string = "",
+    address = "",
+    newStakeKey = "",
+    drepKey = "",
+    description = "",
   ) {
     // Functional updaters so two synchronous addSigner() calls in the
     // same render append two rows. With closure-reading non-functional

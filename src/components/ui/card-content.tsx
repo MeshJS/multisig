@@ -1,5 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import React, { ReactNode } from "react";
+import React, { type ReactNode } from "react";
 
 export default function CardUI({
   children,
@@ -9,6 +9,7 @@ export default function CardUI({
   cardClassName,
   headerDom,
   profileImage,
+  headingLevel = 3,
 }: {
   children: React.ReactNode;
   title: string;
@@ -17,6 +18,8 @@ export default function CardUI({
   cardClassName?: string;
   headerDom?: ReactNode;
   profileImage?: ReactNode;
+  /** 2 when the card is a top-level section directly under the page's <h1>. */
+  headingLevel?: 2 | 3;
 }) {
   return (
     <Card className={`w-full ${cardClassName || ""}`}>
@@ -27,7 +30,19 @@ export default function CardUI({
               {profileImage}
             </div>
           )}
-          <CardTitle className="text-lg sm:text-xl font-medium pr-2 flex-1 min-w-0">{title}</CardTitle>
+          {/* An untitled card (the landing page's DApp cards put the name in
+              the body) gets a plain spacer, not an empty <h3>: screen readers
+              list empty headings in their heading navigation as blank stops. */}
+          {title ? (
+            <CardTitle
+              as={headingLevel === 2 ? "h2" : "h3"}
+              className="text-lg sm:text-xl font-medium pr-2 flex-1 min-w-0"
+            >
+              {title}
+            </CardTitle>
+          ) : (
+            <div className="flex-1" />
+          )}
         </div>
         {headerDom && <div className="flex-shrink-0">{headerDom}</div>}
         {icon && (

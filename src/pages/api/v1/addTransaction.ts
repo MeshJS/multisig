@@ -4,7 +4,8 @@ import { db } from "@/server/db";
 import { verifyJwt, isBotJwt } from "@/lib/verifyJwt";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit, applyBotRateLimit, enforceBodySize } from "@/lib/security/requestGuards";
-import { assertBotWalletAccess, BotAccessError, botHasScope } from "@/lib/auth/botAccess";
+import { assertBotWalletAccess, botHasScope } from "@/lib/auth/botAccess";
+import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
 import { createPendingMultisigTransaction } from "@/lib/server/createPendingMultisigTransaction";
 
 export default async function handler(
@@ -110,10 +111,11 @@ export default async function handler(
       const result = await assertBotWalletAccess(db, walletId, payload, true);
       wallet = result.wallet;
     } catch (err) {
-      if (err instanceof BotAccessError) {
-        return res.status(err.status).json({ error: err.message });
-      }
-      return res.status(403).json({ error: err instanceof Error ? err.message : "Not authorized for this wallet" });
+      // Only deliberate denials (BotAccessError) are client errors; a database
+      // failure during the grant lookup is an outage, answered 500 so the bot
+      // retries instead of treating its own wallet as forbidden.
+      const failure = walletAccessErrorResponse(err, "v1/addTransaction");
+      return res.status(failure.status).json(failure.body);
     }
   } else {
     const w = await db.wallet.findUnique({ where: { id: walletId } });

@@ -141,7 +141,16 @@ beforeAll(async () => {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  global.fetch = jest.fn(async () => ({ ok: true, status: 200 })) as never;
+  global.fetch = jest.fn(async (url: RequestInfo | URL) => {
+    const params = new URL(url instanceof Request ? url.url : url).searchParams;
+    return Response.json([{
+      proposal_id: "gov_action1example", proposal_type: "InfoAction",
+      proposal_tx_hash: params.get("proposal_tx_hash")?.slice(3),
+      proposal_index: Number(params.get("proposal_index")?.slice(3)),
+      proposed_epoch: 599, expiration: 601, ratified_epoch: null, enacted_epoch: null,
+      expired_epoch: null, dropped_epoch: null, deposit: "1", return_address: "stake_test",
+    }]);
+  });
   applyRateLimitMock.mockReturnValue(true);
   applyBotRateLimitMock.mockReturnValue(true);
   applyAddressRateLimitMock.mockReturnValue(true);
@@ -259,7 +268,7 @@ describe("botBallotsUpsert API", () => {
   });
 
   it("rejects proposalIds that do not exist on-chain, listing them", async () => {
-    global.fetch = jest.fn(async () => ({ ok: false, status: 404 })) as never;
+    global.fetch = jest.fn(async () => Response.json([]));
     const req = {
       method: "POST",
       headers: { authorization: "Bearer token" },
@@ -277,14 +286,14 @@ describe("botBallotsUpsert API", () => {
   });
 
   it("fails open when the chain indexer is unavailable", async () => {
-    global.fetch = jest.fn(async () => { throw new Error("indexer down"); }) as never;
+    global.fetch = jest.fn(async () => { throw new Error("indexer down"); });
     const fresh = {
       id: "b-new", walletId: "wallet-1", type: 1, description: "Advisory", updatedAt: new Date(),
       items: [], itemDescriptions: [], choices: [], anchorUrls: [], anchorHashes: [], rationaleComments: [],
     };
     txMock.ballot.findMany.mockResolvedValue([]);
     txMock.ballot.create.mockResolvedValue(fresh);
-    txMock.ballot.updateMany.mockResolvedValue({ count: 1 } as never);
+    txMock.ballot.updateMany.mockResolvedValue({ count: 1 });
     txMock.ballot.findUnique.mockResolvedValue(fresh);
     const req = {
       method: "POST",
@@ -371,17 +380,35 @@ describe("botBallotsUpsert API", () => {
       expect(scopeIncludesMock).not.toHaveBeenCalled();
     });
 
-    it("still requires cosigner access for bot callers", async () => {
+    it("still requires wallet access for bot callers", async () => {
       // Regression guard: the human branch must not weaken the bot branch.
+      const { BotAccessError } = await import("@/lib/auth/botAccess");
       assertBotWalletAccessMock.mockRejectedValue(
-        new Error("Bot observer cannot perform this action"),
+        new BotAccessError(403, "Bot not allowed for this wallet"),
       );
       const res = createMockResponse();
 
       await handler(humanRequest(), res);
 
       expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith({ error: "Bot not allowed for this wallet" });
       expect(assertWalletAccessMock).not.toHaveBeenCalled();
+    });
+
+    it("answers a database failure in the signer check with 500, not 403 and the driver's message", async () => {
+      asHuman();
+      const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+      assertWalletAccessMock.mockRejectedValue(
+        new Error("Can't reach database server at `db.internal.example:5432`"),
+      );
+      const res = createMockResponse();
+
+      await handler(humanRequest(), res);
+
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+      expect(transactionMock).not.toHaveBeenCalled();
+      consoleError.mockRestore();
     });
   });
 });

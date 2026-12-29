@@ -1,7 +1,7 @@
 /**
  * Map raw wallet / chain / network errors to a short, human-readable message.
  *
- * Errors in this app come from many layers (CIP-30 wallets, Blockfrost, the
+ * Errors in this app come from many layers (CIP-30 wallets, Koios, the
  * UTXOS web wallet, Prisma/tRPC, Mesh) and are often surfaced verbatim in
  * toasts — including opaque codes like CIP-30 `{ code: -2 }`. This normalizes
  * the common cases and otherwise falls back to the raw message.
@@ -16,9 +16,11 @@ function extractMessage(error: unknown): string {
     try {
       return JSON.stringify(error);
     } catch {
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- Preserve the last-resort string representation of unknown wallet/provider errors.
       return String(error);
     }
   }
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- Preserve the last-resort string representation of unknown wallet/provider errors.
   return String(error ?? "");
 }
 
@@ -49,7 +51,7 @@ export function getFriendlyError(error: unknown): string {
     return "The network is busy right now. Please try again in a moment.";
   if (m.includes("utxo balance insufficient") || m.includes("insufficient"))
     return "Insufficient funds in this wallet for the transaction.";
-  if (m.includes("blockfrost"))
+  if (m.includes("koios"))
     return "Couldn't reach the Cardano network. Please try again.";
   if (m.includes("utxos") || m.includes("web3wallet"))
     return "Wallet service error. Please try again.";

@@ -4,7 +4,6 @@ const REQUIRED_ENV_VARS = [
   "CI_MNEMONIC_1",
   "CI_MNEMONIC_2",
   "CI_MNEMONIC_3",
-  "CI_BLOCKFROST_PREPROD_API_KEY",
 ] as const;
 
 async function globalSetup() {

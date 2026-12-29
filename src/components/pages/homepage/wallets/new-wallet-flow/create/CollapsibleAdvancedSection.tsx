@@ -8,8 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import ReviewNativeScript from "@/components/pages/homepage/wallets/new-wallet-flow/create/ReviewNativeScript";
-import type { MultisigWallet } from "@/utils/multisigSDK";
-import { resolveStakeKeyHash } from "@meshsdk/core";
+import { type MultisigWallet, stakeKeyHash } from "@/utils/multisigSDK";
 
 
 interface AdvancedSectionProps {
@@ -43,7 +42,7 @@ const CollapsibleAdvancedSection: React.FC<AdvancedSectionProps> = ({
     // If input type is address, convert to hash
     if (stakeInputType === "address" && tempStakeAddress) {
       try {
-        finalStakeKey = resolveStakeKeyHash(tempStakeAddress);
+        finalStakeKey = stakeKeyHash(tempStakeAddress);
       } catch (error) {
         console.error("Invalid stake address:", error);
         return; // Don't save if conversion fails

@@ -1,14 +1,7 @@
+import { KoiosError } from "@/lib/koios/contracts";
 import { describe, expect, it, jest } from "@jest/globals";
 
 import { fetchStakeAccountStatus } from "@/lib/staking/stake-account-status";
-
-/**
- * The registration probe shared by the stakeAccountInfo route and the MCP
- * draft pipeline. It reads Blockfrost's raw account record: only `active`
- * counts (a deregistered account keeps its `active_epoch`), a 404 for a
- * never-seen account is the "not active" answer, and any other failure must
- * surface rather than read as inactive.
- */
 
 function provider(impl: (url: string) => Promise<unknown>) {
   return { get: jest.fn(impl) };
@@ -49,28 +42,16 @@ describe("fetchStakeAccountStatus", () => {
     });
   });
 
-  it("treats a 404 (never seen on chain) as inactive", async () => {
-    const byStatus = provider(async () => {
-      throw Object.assign(new Error("Not found"), { status: 404 });
-    });
-    await expect(fetchStakeAccountStatus(byStatus, "stake_test1uqx")).resolves.toEqual({
-      active: false,
-      poolId: null,
-    });
-
-    const byMessage = provider(async () => {
-      throw new Error("Request failed with status 404");
-    });
-    await expect(fetchStakeAccountStatus(byMessage, "stake_test1uqx")).resolves.toEqual({
-      active: false,
-      poolId: null,
-    });
+  it("treats a confirmed missing registration as inactive", async () => {
+    const p = provider(async () => { throw new KoiosError(404); });
+    await expect(fetchStakeAccountStatus(p, "stake_test1uqx")).resolves.toEqual({ active: false, poolId: null });
   });
 
-  it("rethrows any other provider failure", async () => {
-    const p = provider(async () => {
-      throw Object.assign(new Error("Blockfrost 500"), { status: 500 });
-    });
-    await expect(fetchStakeAccountStatus(p, "stake_test1uqx")).rejects.toThrow("Blockfrost 500");
-  });
+  it.each([new KoiosError(429), new KoiosError(502), new Error("Request 404 failed")])(
+    "propagates lookup failures without guessing registration (%s)",
+    async (error) => {
+      const p = provider(async () => { throw error; });
+      await expect(fetchStakeAccountStatus(p, "stake_test1uqx")).rejects.toBe(error);
+    },
+  );
 });

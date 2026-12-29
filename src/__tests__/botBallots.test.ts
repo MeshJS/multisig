@@ -154,6 +154,19 @@ describe("botBallots API", () => {
     expect(res.status).toHaveBeenCalledWith(404);
   });
 
+  it("answers a database failure during the bot's grant lookup with 500, not 403", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    (assertBotWalletAccessMock as any).mockRejectedValue(
+      new Error("Can't reach database server at `db.internal.example:5432`"),
+    );
+    const res = createMockResponse();
+    await handler(request("GET", { query: { walletId: "wallet-1" } }), res);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+    expect(ballotFindManyMock).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it("requires ballot:write scope", async () => {
     (findBotUserMock as any).mockResolvedValue({
       id: "bot-1",
@@ -223,6 +236,18 @@ describe("botBallots API", () => {
       const res = createMockResponse();
       await handler(request("GET", { query: { walletId: "wallet-1" } }), res);
       expect(res.status).toHaveBeenCalledWith(403);
+    });
+
+    it("answers a database failure in the signer check with 500 and deletes nothing", async () => {
+      asHuman();
+      const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+      (assertWalletAccessMock as any).mockRejectedValue(new Error("Connection terminated unexpectedly"));
+      const res = createMockResponse();
+      await handler(request("DELETE", { body: { walletId: "wallet-1", ballotId: "ballot-1" } }), res);
+      expect(res.status).toHaveBeenCalledWith(500);
+      expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+      expect(ballotDeleteMock).not.toHaveBeenCalled();
+      consoleError.mockRestore();
     });
 
     it("still gates bot callers on wallet access", async () => {

@@ -1,3 +1,4 @@
+import { registerMockedChain, expectReads, mockRead, meshOutput } from "../helpers/koiosMocks";
 // Phase 2 item 5: Responsive smoke tests.
 //
 // Catches layout regressions on common mobile viewports for the core screens:
@@ -9,10 +10,14 @@
 // These are pure-UI checks against the bootstrap legacy wallet — no signing,
 // no transaction creation, no chain writes. The new-transaction test mocks
 // the UTxO fetch so it stays deterministic and off-chain.
-
-import { test, expect } from "../fixtures/authFixture";
-import { loadContext, getWallet } from "../helpers/contextLoader";
+import { test, expect } from "../fixtures/resourceFixture";
+import {
+  mockNavigationWallets,
+  WALLET_NAME,
+} from "../helpers/navigationWallet";
 import type { Page } from "@playwright/test";
+
+registerMockedChain();
 
 const VIEWPORTS = [
   { name: "iPhone SE (375x667)", width: 375, height: 667 },
@@ -29,15 +34,10 @@ const SMALL_UTXO = {
 };
 
 async function mockUtxos(page: Page): Promise<void> {
-  await page.route("**/addresses/*/utxos**", async (route) => {
-    const url = new URL(route.request().url());
-    const pageNumber = Number(url.searchParams.get("page") ?? "1");
-    await route.fulfill({
-      status: 200,
-      contentType: "application/json",
-      body: JSON.stringify(pageNumber === 1 ? [SMALL_UTXO] : []),
-    });
-  });
+  expectReads(page, "addressUTxOs");
+  await mockRead(page, "addressUTxOs", ({ address }) => [
+    meshOutput({ ...SMALL_UTXO, address }),
+  ]);
 }
 
 async function expectNoHorizontalOverflow(
@@ -63,10 +63,11 @@ for (const viewport of VIEWPORTS) {
       authenticateAs,
     }) => {
       await authenticateAs(page, 0);
+      const wallet = await mockNavigationWallets(page);
       await page.goto("/wallets");
-      await expect(
-        page.getByRole("link", { name: "New Wallet" }),
-      ).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByRole("link", { name: "New Wallet" })).toBeVisible({
+        timeout: 60_000,
+      });
       await expectNoHorizontalOverflow(page, "wallet list");
     });
 
@@ -74,12 +75,12 @@ for (const viewport of VIEWPORTS) {
       page,
       authenticateAs,
     }) => {
-      const ctx = loadContext();
-      const wallet = getWallet(ctx, "legacy");
       await authenticateAs(page, 0);
+      const wallet = await mockNavigationWallets(page);
+      await mockRead(page, "addressUTxOs", () => []);
       await page.goto(`/wallets/${wallet.walletId}`);
       await expect(
-        page.getByText("Signers", { exact: true }).first(),
+        page.getByRole("heading", { name: WALLET_NAME, exact: true }),
       ).toBeVisible({ timeout: 60_000 });
       await expectNoHorizontalOverflow(page, "wallet detail");
     });
@@ -88,9 +89,9 @@ for (const viewport of VIEWPORTS) {
       page,
       authenticateAs,
     }) => {
-      const ctx = loadContext();
-      const wallet = getWallet(ctx, "legacy");
       await authenticateAs(page, 0);
+      const wallet = await mockNavigationWallets(page);
+      await mockRead(page, "addressUTxOs", () => []);
       await page.goto(`/wallets/${wallet.walletId}/transactions`);
       const depositButton = page
         .getByRole("button", { name: "Deposit Funds" })
@@ -108,9 +109,8 @@ for (const viewport of VIEWPORTS) {
       page,
       authenticateAs,
     }) => {
-      const ctx = loadContext();
-      const wallet = getWallet(ctx, "legacy");
       await authenticateAs(page, 0);
+      const wallet = await mockNavigationWallets(page);
       await mockUtxos(page);
       await page.goto(`/wallets/${wallet.walletId}/transactions/new`);
       await page.waitForSelector(
@@ -121,7 +121,9 @@ for (const viewport of VIEWPORTS) {
       // Below the sm breakpoint the desktop recipient table is hidden and the
       // mobile card layout must expose the address input instead.
       await expect(
-        page.locator('input[placeholder="addr1... or $handle"]:visible').first(),
+        page
+          .locator('input[placeholder="addr1... or $handle"]:visible')
+          .first(),
       ).toBeVisible();
 
       // The primary action is reachable by scrolling the page vertically.
@@ -136,9 +138,8 @@ for (const viewport of VIEWPORTS) {
       page,
       authenticateAs,
     }) => {
-      const ctx = loadContext();
-      const wallet = getWallet(ctx, "legacy");
       await authenticateAs(page, 0);
+      const wallet = await mockNavigationWallets(page);
       await mockUtxos(page);
       await page.goto(`/wallets/${wallet.walletId}/build`);
       await expect(page.getByTestId("tx-builder-canvas")).toBeVisible({
@@ -184,9 +185,9 @@ for (const viewport of VIEWPORTS) {
       await expect(page.locator('[role="menu"]')).toBeVisible({
         timeout: 10_000,
       });
-      await expect(
-        page.getByRole("menuitem", { name: "MeshCI" }),
-      ).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByRole("menuitem", { name: "MeshCI" })).toBeVisible({
+        timeout: 10_000,
+      });
       await expectNoHorizontalOverflow(page, "connect wallet menu");
     });
   });

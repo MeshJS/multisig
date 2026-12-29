@@ -370,7 +370,7 @@ export default function Page() {
 
 ### Blockchain Integration
 - **Mesh SDK**: Cardano wallet operations
-- **Blockfrost**: Blockchain data access
+- **Koios**: Blockchain data access
 
 ### Development Tools
 - **Swagger UI**: API documentation and testing

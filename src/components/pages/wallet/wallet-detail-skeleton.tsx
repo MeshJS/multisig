@@ -7,7 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
  */
 export default function WalletDetailSkeleton() {
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6 lg:gap-8 lg:p-8">
+    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 md:gap-6 md:p-6 lg:gap-8 lg:p-8">
       {[0, 1].map((i) => (
         <div key={i} className="rounded-lg border bg-card p-6 shadow-sm">
           <Skeleton className="h-6 w-40" />
@@ -18,6 +18,6 @@ export default function WalletDetailSkeleton() {
           </div>
         </div>
       ))}
-    </main>
+    </div>
   );
 }

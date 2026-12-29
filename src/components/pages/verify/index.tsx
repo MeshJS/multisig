@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { create } from "zustand";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -67,9 +68,26 @@ function CheckRow({
  * browser and only the digest is compared, which is what makes it safe to check
  * a confidential contract against a proof.
  */
+/**
+ * The proof text and the hashed file live outside the component. This page
+ * can be re-mounted once while it is open — when the visitor clicks Connect
+ * and the light public shell hands over to the wallet runtime — and a pasted
+ * proof must survive that. Nothing here is persisted.
+ */
+const useVerifyInput = create<{
+  proofText: string;
+  file: { name: string; hash: string } | null;
+  setProofText: (text: string) => void;
+  setFile: (file: { name: string; hash: string } | null) => void;
+}>()((set) => ({
+  proofText: "",
+  file: null,
+  setProofText: (proofText) => set({ proofText }),
+  setFile: (file) => set({ file }),
+}));
+
 export default function PageVerifyProof() {
-  const [proofText, setProofText] = useState("");
-  const [file, setFile] = useState<{ name: string; hash: string } | null>(null);
+  const { proofText, setProofText, file, setFile } = useVerifyInput();
   const [hashing, setHashing] = useState(false);
 
   const parsed = useMemo(() => {
@@ -144,7 +162,7 @@ export default function PageVerifyProof() {
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle as="h2" className="flex items-center gap-2 text-base">
               <FileJson className="h-4 w-4" />
               1. The proof
             </CardTitle>
@@ -188,7 +206,7 @@ export default function PageVerifyProof() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle as="h2" className="flex items-center gap-2 text-base">
               <FileText className="h-4 w-4" />
               2. The document (optional)
             </CardTitle>
@@ -241,7 +259,7 @@ export default function PageVerifyProof() {
       {result && (
         <Card className="mt-6">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle as="h2" className="flex items-center gap-2 text-base">
               {result.valid ? (
                 <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
               ) : (
@@ -343,7 +361,7 @@ export default function PageVerifyProof() {
 
       <Card className="mt-6">
         <CardHeader>
-          <CardTitle className="text-base">
+          <CardTitle as="h2" className="text-base">
             Or check it yourself, without us
           </CardTitle>
         </CardHeader>

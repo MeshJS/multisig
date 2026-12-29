@@ -1,13 +1,16 @@
 /**
  * Blockchain API Caching Layer
  * 
- * Wraps Blockfrost API calls with Next.js caching to reduce external API requests.
+ * Wraps chain reads with Next.js caching to reduce external API requests.
  * Uses Next.js cache() and unstable_cache() for server-side caching.
  */
 
-import { cache } from "react";
+
 import { unstable_cache } from "next/cache";
-import type { BlockfrostProvider } from "@meshsdk/core";
+import type { getProvider } from "@/utils/get-provider";
+import type { KoiosReader } from "@/lib/koios/contracts";
+
+type ChainProvider = ReturnType<typeof getProvider>;
 
 /**
  * Cache configuration for different types of blockchain data
@@ -49,6 +52,7 @@ export const CACHE_CONFIG = {
  * Generate a cache key for blockchain API calls
  */
 function getCacheKey(
+  provider: KoiosReader,
   network: number,
   endpoint: string,
   params?: Record<string, string | number>,
@@ -59,26 +63,29 @@ function getCacheKey(
         .map(([k, v]) => `${k}:${v}`)
         .join("_")}`
     : "";
-  return `blockchain_${network}_${endpoint.replace(/\//g, "_")}${paramString}`;
+  if (provider.network !== network) {
+    throw new Error("Chain cache network mismatch");
+  }
+  return `blockchain_${provider.cacheNamespace}_${network}_${endpoint.replace(/\//g, "_")}${paramString}`;
 }
 
 /**
- * Cached wrapper for Blockfrost provider GET requests
+ * Cached wrapper for chain provider GET requests
  * 
- * @param provider - Blockfrost provider instance
+ * @param provider - chain provider instance
  * @param endpoint - API endpoint path
  * @param network - Network ID (0 = preprod, 1 = mainnet)
  * @param cacheConfig - Cache configuration
  * @param params - Optional query parameters for cache key generation
  */
 export async function cachedGet<T>(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   endpoint: string,
   network: number,
   cacheConfig: typeof CACHE_CONFIG[keyof typeof CACHE_CONFIG],
   params?: Record<string, string | number>,
 ): Promise<T> {
-  const cacheKey = getCacheKey(network, endpoint, params);
+  const cacheKey = getCacheKey(provider, network, endpoint, params);
   
   // Use unstable_cache for server-side caching
   const getCachedData = unstable_cache(
@@ -96,18 +103,18 @@ export async function cachedGet<T>(
 }
 
 /**
- * Cached wrapper for Blockfrost provider fetchAddressUTxOs
+ * Cached wrapper for chain provider fetchAddressUTxOs
  * 
- * @param provider - Blockfrost provider instance
+ * @param provider - chain provider instance
  * @param address - Cardano address
  * @param network - Network ID (0 = preprod, 1 = mainnet)
  */
 export async function cachedFetchAddressUTxOs(
-  provider: BlockfrostProvider,
+  provider: KoiosReader,
   address: string,
   network: number,
 ) {
-  const cacheKey = getCacheKey(network, `addresses/${address}/utxos`);
+  const cacheKey = getCacheKey(provider, network, `addresses/${address}/utxos`);
   
   const getCachedData = unstable_cache(
     async () => {
@@ -127,7 +134,7 @@ export async function cachedFetchAddressUTxOs(
  * Helper to get cached address totals
  */
 export async function cachedGetAddressTotal(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   address: string,
   network: number,
 ) {
@@ -145,7 +152,7 @@ export async function cachedGetAddressTotal(
  * Helper to get cached transaction UTxOs
  */
 export async function cachedGetTxUtxos(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   txHash: string,
   network: number,
 ) {
@@ -163,7 +170,7 @@ export async function cachedGetTxUtxos(
  * Helper to get cached DRep info
  */
 export async function cachedGetDrepInfo(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   drepId: string,
   network: number,
 ) {
@@ -181,7 +188,7 @@ export async function cachedGetDrepInfo(
  * Helper to get cached asset metadata
  */
 export async function cachedGetAssetMetadata(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   assetUnit: string,
   network: number,
 ) {
@@ -199,7 +206,7 @@ export async function cachedGetAssetMetadata(
  * Helper to get cached address transactions
  */
 export async function cachedGetAddressTransactions(
-  provider: BlockfrostProvider,
+  provider: ChainProvider,
   address: string,
   page: number,
   network: number,

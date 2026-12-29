@@ -1,4 +1,4 @@
-import { Wallet } from "@/types/wallet";
+import { type Wallet } from "@/types/wallet";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import Retire from "./drep/retire";
 import Link from "next/link";
@@ -10,13 +10,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { MoreVertical, Info, ExternalLink, Copy, X, UserCheck, CheckCircle, Hash, Activity, TrendingUp, ChevronDown, ChevronUp, UserPlus, Edit, Search } from "lucide-react";
+import { MoreVertical, ExternalLink, Copy, X, Hash, Activity, TrendingUp, ChevronDown, ChevronUp, UserPlus, Edit, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import useMultisigWallet from "@/hooks/useMultisigWallet";
 import { useToast } from "@/hooks/use-toast";
 import { useProxy } from "@/hooks/useProxy";
 import { useSiteStore } from "@/lib/zustand/site";
-import { UTxO } from "@meshsdk/core";
+import { type UTxO } from "@meshsdk/core";
 import { useProxyData } from "@/lib/zustand/proxy";
 import { useState, useEffect } from "react";
 import { MeshProxyContract } from "@/components/multisig/proxy/offchain";
@@ -114,7 +114,7 @@ export default function CardInfo({ appWallet, manualUtxos }: { appWallet: Wallet
 
         // Get DRep delegators only if DRep is registered (force refresh on manual view)
         // getDrepDelegators now checks registration status internally, but we can skip if status is null
-        if (status && status !== null) {
+        if (status?.active) {
           try {
             const delegators = await proxyContract.getDrepDelegators(true);
             setProxyDelegatorsInfo(delegators as {
@@ -180,7 +180,7 @@ export default function CardInfo({ appWallet, manualUtxos }: { appWallet: Wallet
     return (
       <CardUI
         title={hasValidProxyData ? "Proxy DRep Information" : "DRep Information"}
-        description="Note: governance features are currently in alpha as Blockfrost and CIPs standards are work in progress."
+        description="Governance features are currently in alpha."
         headerDom={
           <DropdownMenu>
             <DropdownMenuTrigger
@@ -233,13 +233,14 @@ export default function CardInfo({ appWallet, manualUtxos }: { appWallet: Wallet
     );
   }
   
-  // Check if DRep is actually registered (has info from Blockfrost)
+  // Check if DRep is actually registered (has info from Koios)
   const isDRepRegistered = displayDrepInfo?.active === true;
+  const isDRepActive = displayDrepInfo?.is_active ?? isDRepRegistered;
 
   return (
     <CardUI
       title={hasValidProxyData ? "Proxy DRep Information" : "DRep Information"}
-      description="Note: governance features are currently in alpha as Blockfrost and CIPs standards are work in progress."
+      description="Governance features are currently in alpha."
       headerDom={
         <DropdownMenu>
           <DropdownMenuTrigger
@@ -432,17 +433,17 @@ export default function CardInfo({ appWallet, manualUtxos }: { appWallet: Wallet
                       <TooltipTrigger asChild>
                         <div className="w-3 h-3 rounded-full cursor-help" 
                              style={{ 
-                               backgroundColor: displayDrepInfo?.active ? '#10b981' : '#6b7280' 
+                               backgroundColor: isDRepActive ? '#10b981' : '#6b7280'
                              }}></div>
                       </TooltipTrigger>
                       <TooltipContent>
-                        <p>{displayDrepInfo?.active ? 'Active' : 'Inactive'}</p>
+                        <p>{isDRepActive ? 'Active' : 'Inactive'}</p>
                       </TooltipContent>
                     </Tooltip>
                   </TooltipProvider>
                 )}
                 <span className="text-sm text-gray-600 dark:text-gray-400">
-                  {loadingProxyDrep ? "Loading..." : (displayDrepInfo?.active ? "Active" : "Inactive")}
+                  {loadingProxyDrep ? "Loading..." : (isDRepActive ? "Active" : "Inactive")}
                 </span>
               </div>
             </div>

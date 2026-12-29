@@ -1,12 +1,5 @@
 import { beforeEach, describe, expect, it, jest } from "@jest/globals";
-
-jest.mock("@/lib/governance/provider", () => ({
-  __esModule: true,
-  getGovernanceProvider: () => null,
-  providerGet: jest.fn(async () => {
-    throw new Error("network access not expected in tests");
-  }),
-}));
+import type { PrismaClient } from "@prisma/client";
 
 jest.mock("@/utils/multisigSDK", () => ({
   __esModule: true,
@@ -158,7 +151,7 @@ type Scenario = {
 const NOW = new Date("2026-08-27T12:00:00Z");
 const LATEST: LatestEpoch = {
   epoch: 600,
-  // Latest epoch ends 30h from NOW → a proposal expiring in epoch 600 lands in the 48h window.
+  // Latest epoch ends 30h from NOW → a proposal with expiration 601 lands in the 48h window.
   end_time: Math.floor(NOW.getTime() / 1000) + 30 * 3600,
 };
 
@@ -211,7 +204,7 @@ function makeScenario(overrides: Scenario = {}) {
   ];
   const settings = overrides.settings ?? [setting("addr_test_one")];
   const proposals = overrides.proposals ?? {
-    [PROPOSAL_A]: { expiration: 600 },
+    [PROPOSAL_A]: { expiration: 601 },
     [PROPOSAL_B]: { expiration: 605 },
   };
   const latest = overrides.latest ?? LATEST;
@@ -246,6 +239,47 @@ function createdRows(upsert: ReturnType<typeof makeScenario>["upsert"]) {
 describe("enqueueBallotDeadlineReminders — ballots", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+  });
+
+  it("reuses each signer's reminder key across two scans with the default Koios readers", async () => {
+    const { db, upsert } = makeScenario({ ballots: [{ ...DEFAULT_BALLOT, items: [PROPOSAL_A] }] });
+    const fetch = jest.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      expect(url.origin).toBe("https://preprod.koios.rest");
+      if (url.pathname.endsWith("/tip")) return Response.json([{ epoch_no: 600 }]);
+      if (url.pathname.endsWith("/epoch_info")) return Response.json([{ epoch_no: 600, end_time: LATEST.end_time }]);
+      if (url.pathname.endsWith("/proposal_list")) return Response.json([{
+        proposal_tx_hash: PROPOSAL_A.split("#")[0], proposal_index: 0, proposal_type: "InfoAction",
+        proposal_id: "gov_action1example", proposed_epoch: 595, expiration: 601, expired_epoch: null,
+        ratified_epoch: null, enacted_epoch: null, dropped_epoch: null, deposit: "1", return_address: "stake_test",
+      }]);
+      throw new Error("Unexpected request");
+    });
+    try {
+      for (let i = 0; i < 2; i++) {
+        const result = await enqueueBallotDeadlineReminders(db as unknown as PrismaClient, { now: NOW });
+        expect(result.errors).toEqual([]);
+        expect(result.ballotsDue).toBe(1);
+      }
+      const keys = createdRows(upsert).map((row) => row.idempotencyKey);
+      expect(keys).toHaveLength(4);
+      expect(new Set(keys.slice(0, 2)).size).toBe(2);
+      expect(keys.slice(2)).toEqual(keys.slice(0, 2));
+      expect(fetch).toHaveBeenCalledTimes(6);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it("uses the end of epoch 842 for the CLI example with public expiration 843", async () => {
+    const latest = { epoch: 842, end_time: LATEST.end_time };
+    const { db, upsert, fetchLatestEpoch, fetchProposal } = makeScenario({
+      latest, proposals: { [PROPOSAL_A]: { expiration: 843 } },
+    });
+    await enqueueBallotDeadlineReminders(db as unknown as PrismaClient, { now: NOW, fetchLatestEpoch, fetchProposal });
+    expect(createdRows(upsert)[0]).toMatchObject({
+      payload: { deadlineEpoch: 842, deadline: new Date(latest.end_time * 1000).toISOString() },
+    });
   });
 
   it("enqueues a 48h reminder for the earliest expiring active proposal", async () => {
@@ -316,7 +350,7 @@ describe("enqueueBallotDeadlineReminders — ballots", () => {
   it("does nothing when the deadline is more than 48h away", async () => {
     const { db, upsert, fetchLatestEpoch, fetchProposal } = makeScenario({
       proposals: {
-        [PROPOSAL_A]: { expiration: 601 },
+        [PROPOSAL_A]: { expiration: 602 },
         [PROPOSAL_B]: { expiration: 605 },
       },
     });
@@ -334,8 +368,8 @@ describe("enqueueBallotDeadlineReminders — ballots", () => {
   it("ignores proposals that are no longer active or already past expiry", async () => {
     const { db, upsert, fetchLatestEpoch, fetchProposal } = makeScenario({
       proposals: {
-        [PROPOSAL_A]: { expiration: 600, enacted_epoch: 599 },
-        [PROPOSAL_B]: { expiration: 599 },
+        [PROPOSAL_A]: { expiration: 601, enacted_epoch: 599 },
+        [PROPOSAL_B]: { expiration: 600 },
       },
     });
 
@@ -398,7 +432,7 @@ describe("enqueueBallotDeadlineReminders — ballots", () => {
           isArchived: false,
         },
       ],
-      proposals: { [PROPOSAL_A]: { expiration: 600 } },
+      proposals: { [PROPOSAL_A]: { expiration: 601 } },
     });
 
     const result = await enqueueBallotDeadlineReminders(db as any, {
@@ -420,7 +454,7 @@ describe("enqueueBallotDeadlineReminders — ballots", () => {
         _txHash: string,
         _certIndex: number,
       ): Promise<ProposalDeadlineDetails | null> => {
-        throw new Error("blockfrost down");
+        throw new Error("koios down");
       },
     );
 
@@ -431,7 +465,7 @@ describe("enqueueBallotDeadlineReminders — ballots", () => {
     });
 
     expect(result.errors).toHaveLength(2);
-    expect(result.errors[0]).toContain("blockfrost down");
+    expect(result.errors[0]).toContain("koios down");
     expect(upsert).not.toHaveBeenCalled();
   });
 });
@@ -562,8 +596,8 @@ describe("enqueueBallotDeadlineReminders — pending vote transactions", () => {
       ],
       transactions: [DIRECT_VOTE_TX],
       proposals: {
-        [PROPOSAL_A]: { expiration: 600 },
-        [proposalC]: { expiration: 600 },
+        [PROPOSAL_A]: { expiration: 601 },
+        [proposalC]: { expiration: 601 },
       },
     });
 

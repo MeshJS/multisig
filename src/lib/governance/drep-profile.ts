@@ -1,0 +1,64 @@
+import type {
+  DrepInfo,
+  DrepMetadata,
+} from "@/types/governance";
+import { isKoiosNotFound } from "@/lib/koios/contracts";
+
+type DrepReader = {
+  get: (path: string) => Promise<unknown>;
+};
+
+export type DrepProfile = {
+  /** Null when the provider has no record of this DRep (404). */
+  details: DrepInfo | null;
+  /** Null when the DRep published no metadata, or it could not be read. */
+  metadata: DrepMetadata | null;
+};
+
+/**
+ * One DRep's on-chain record and its metadata, for the public DRep explorer.
+ *
+ * The two reads are independent, so they go out together: awaiting them in
+ * turn doubled the time to first paint of the detail page and, on the list
+ * page, held every row's name and avatar back by a second round-trip.
+ *
+ * Metadata is optional. A missing DRep yields a null profile, while any
+ * other failure reading the on-chain record must reach the caller.
+ */
+const DREP_ID = /^[A-Za-z0-9_]{1,128}$/;
+
+export async function fetchDrepProfile(
+  reader: DrepReader,
+  drepId: string,
+): Promise<DrepProfile> {
+  // The id comes from the URL. DRep ids are bech32 (`drep1…`, `drep_script1…`)
+  // or hex, so anything else — `..` included, which encoding would not stop —
+  // cannot name a DRep and is answered without a request.
+  const id = drepId.trim();
+  if (!DREP_ID.test(id)) return { details: null, metadata: null };
+  const [details, metadata] = await Promise.allSettled([
+    reader.get(`/governance/dreps/${id}`),
+    reader.get(`/governance/dreps/${id}/metadata/`),
+  ]);
+
+  if (details.status === "rejected" && !isKoiosNotFound(details.reason)) {
+    throw details.reason;
+  }
+  if (
+    metadata.status === "rejected" &&
+    !isKoiosNotFound(metadata.reason)
+  ) {
+    console.warn("Could not read metadata for DRep %s:", drepId, metadata.reason);
+  }
+
+  return {
+    details:
+      details.status === "fulfilled"
+        ? ((details.value as DrepInfo | null) ?? null)
+        : null,
+    metadata:
+      metadata.status === "fulfilled"
+        ? ((metadata.value as DrepMetadata | null) ?? null)
+        : null,
+  };
+}

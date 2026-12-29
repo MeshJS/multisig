@@ -98,6 +98,14 @@ npx tsx bot-client.ts walletIds
 npx tsx bot-client.ts pendingTransactions <walletId>
 ```
 
+If a signing request loses its response or returns HTTP 502 with
+`submissionStatus: "unknown"`, keep the signed transaction body hash and
+poll `GET /api/v1/signTransaction?walletId=...&transactionId=...&address=...`
+with the same signer credentials. Do not repeat the signing POST. Check that
+`submitted` is true and `txHash` matches the signed body before continuing.
+The status and pending-transaction reads check uncertain submissions against
+the chain. Until the outcome is known, the wallet keeps the inputs reserved.
+
 ### 4. Free UTxOs
 
 ```bash
@@ -134,6 +142,8 @@ echo '{"name":"Me and Bot","signersAddresses":["addr1_your...","addr1_bot..."],"
 
 Optional fields: `description`, `signersDescriptions`, `signersStakeKeys`, `signersDRepKeys`, `numRequiredSigners`, `scriptType` (`atLeast`|`all`|`any`), `stakeCredentialHash`, `network` (0=testnet, 1=mainnet).
 
+New wallets sort payment key hashes lexicographically, including wallets without staking. An explicit `paymentNativeScript` keeps its original structure and order. Use the address returned by the API. To restore a previous wallet, import its original backup instead of recreating it from the signer list.
+
 ### 8. Stake certificate (SDK multisig)
 
 The bot must have **multisig:sign** and be a **cosigner** on the wallet. The server builds the same Mesh stake certificates as the UI (`register`, `deregister`, `delegate`, `register_and_delegate`). **Legacy and Summon wallets are rejected.**
@@ -155,7 +165,7 @@ export BOT_TOKEN='<token>'
 npx tsx bot-client.ts stakeCert stake.json
 ```
 
-If `numRequiredSigners > 1`, the response is a pending `Transaction` row; co-sign with `POST /api/v1/signTransaction` as usual.
+Stake and DRep certificate requests return unsigned pending transactions. The proposer still needs to sign through `POST /api/v1/signTransaction`. When the stake script needs a separate signature, include `stakeKey` and `stakeSignature` in hex alongside the payment witness. Sign the same transaction body hash with both keys. If `submitted` is false, check `pendingReason`. An existing signer can repeat the payment witness with a missing stake signature without adding another approval.
 
 ### 9. DRep certificate (register / retire)
 
@@ -233,7 +243,7 @@ Use `GET /api/v1/freeUtxos?walletId=...&address=...&fresh=true` to select wallet
 - `POST /api/v1/proxySpend`: sends proxy-held assets to `outputs[]`. If `proxyUtxoRefs` is omitted, the server selects proxy-address UTxOs sufficient for the requested outputs plus fee buffer.
 - `POST /api/v1/proxyDRepCertificate`: `action` is `register`, `update`, or `deregister`. `register` and `update` require both `anchorUrl` and `anchorJson`; the server computes the anchor hash from `anchorJson`.
 - `GET /api/v1/proxyDRepInfo`: returns `{ active, dRepId }` for the proxy script DRep credential.
-- `POST /api/v1/proxyVote`: votes as the proxy DRep. Each vote uses `proposalId` in `<txHash>#<certIndex>` form and `voteKind` of `Yes`, `No`, or `Abstain`.
+- `POST /api/v1/proxyVote`: votes as the proxy DRep. Each vote uses `proposalId` in `<txHash>#<certIndex>` form (64-character hex hash) and `voteKind` of `Yes`, `No`, or `Abstain`. Up to 256 votes per request, each governance action at most once; the server stores ids in canonical form (lowercase hash, plain index). Malformed or repeated ids are rejected with 400 before any chain lookup.
 
 ### Cleanup
 

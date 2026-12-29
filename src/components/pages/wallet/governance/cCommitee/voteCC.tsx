@@ -6,7 +6,7 @@ import { useSiteStore } from "@/lib/zustand/site";
 import { useRouter } from "next/router";
 import sendDiscordMessage from "@/lib/discord/sendDiscordMessage";
 import { api } from "@/utils/api";
-import { getFile, hashDrepAnchor, UTxO } from "@meshsdk/core";
+import { getFile, hashDrepAnchor, type UTxO } from "@meshsdk/core";
 import { useWallet } from "@meshsdk/react";
 import useTransaction from "@/hooks/useTransaction";
 import { getProvider } from "@/utils/get-provider";
@@ -143,11 +143,13 @@ export default function VoteCC({
         txBuilder,
         description: "CC Vote",
       });
-      // send discord message
-      await sendDiscordMessage(
-        discordIds as [],
-        `**NEW MULTISIG TRANSACTION:** A new CC Vote was created for your wallet: ${appWallet.name}. Review it here: ${window.location.origin}/wallets/${appWallet.id}/transactions`,
-      );
+      // Best-effort notification: the vote transaction already exists, so a
+      // Discord failure must not keep the user on this page.
+      try {
+        await sendDiscordMessage(appWallet.id, "ccVote", discordIds);
+      } catch (discordError) {
+        console.error("Discord notification failed:", discordError);
+      }
       router.push(`/wallets/${appWallet.id}/transactions`);
     } catch (e) {
       console.error(e);

@@ -110,9 +110,9 @@ export function PageFeature() {
             <div className="flex h-full flex-col rounded-xl border border-border bg-card/40 p-5 transition-all duration-300 hover:-translate-y-1 hover:border-zinc-300 hover:shadow-lg dark:hover:border-zinc-700">
               <div className="flex items-center gap-3">
                 <FeatureIcon name={iconNames[i] ?? "multisig"} />
-                <h3 className="text-lg font-semibold tracking-tight">
+                <h2 className="text-lg font-semibold tracking-tight">
                   {feature.title}
-                </h3>
+                </h2>
               </div>
               <p className="mb-4 mt-1 text-sm text-muted-foreground">
                 {feature.description}

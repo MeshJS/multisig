@@ -9,7 +9,7 @@ const MAX_POOL_FETCHES = 10;
 
 /**
  * Resolves bech32 pool ids to display names ("[TICKER] Name") from
- * Blockfrost pool metadata, returned as a synchronous lookup so it can be
+ * Koios pool metadata, returned as a synchronous lookup so it can be
  * injected into the pure token-flow adapters (the `labelAddress` /
  * `resolveProposalTitle` pattern). Cached forever per network+pool — pool
  * metadata changes rarely enough that a session-stale name is fine.

@@ -14,7 +14,67 @@ export type PendingTransactionForSigning = { id: string; txCbor?: string };
 // through the app's rate-limit window.
 export const SIGN_TRANSACTION_REQUEST_OPTIONS = {
   retryStatuses: [429],
+  retryNetworkErrors: false,
 } as const;
+
+type SigningResponse = {
+  submitted?: boolean;
+  txHash?: string;
+  submissionStatus?: string;
+  expectedTxHash?: string;
+  error?: string;
+  submissionError?: string;
+};
+
+// A lost response can follow a successful broadcast. Poll only the status
+// endpoint and compare with the body that this signer actually approved.
+export async function signAndCheckSubmission(args: {
+  url: string;
+  token: string;
+  body: Record<string, unknown> & { walletId: string; transactionId: string; address: string; broadcast: boolean };
+  txCbor: string;
+}) {
+  const { url, token, body } = args;
+  let response;
+  try {
+    response = await requestJson<SigningResponse>({
+      url, token, body, method: "POST", ...SIGN_TRANSACTION_REQUEST_OPTIONS,
+    });
+  } catch (error) {
+    if (!body.broadcast) throw error;
+  }
+  if (response && (!body.broadcast || response.data?.submissionStatus !== "unknown")) {
+    return response;
+  }
+
+  const { resolveTxHash } = await import("@meshsdk/core-cst");
+  const expected = resolveTxHash(args.txCbor);
+  if (response && response.data.expectedTxHash !== expected) {
+    throw new Error(`Submission hash mismatch for ${body.transactionId}`);
+  }
+  const query = new URLSearchParams({
+    walletId: body.walletId, address: body.address, transactionId: body.transactionId,
+  });
+  const deadline = Date.now() + 6 * 60_000;
+  while (Date.now() < deadline) {
+    const check = await requestJson<SigningResponse>({
+      url: `${url}?${query}`, token, method: "GET", retries: 0, timeoutMs: 10_000,
+    }).catch(() => undefined);
+    if (check?.status === 200) {
+      if (check.data.submitted === true && check.data.txHash === expected) return check;
+      if (check.data.submitted || (check.data.expectedTxHash && check.data.expectedTxHash !== expected)) {
+        throw new Error(`Submission hash mismatch for ${body.transactionId}`);
+      }
+      if (check.data.submissionStatus === "rejected") {
+        throw new Error(`Submission rejected for ${expected}`);
+      }
+    } else if (check && check.status < 500 && check.status !== 429) {
+      throw new Error(`Submission status check failed (${check.status})`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10_000));
+  }
+  throw new Error(`Submission still unconfirmed for ${expected}. Check the chain before retrying.`);
+}
 
 export function selectPendingTransactionForSigning(
   pendingTransactions: PendingTransactionForSigning[],
@@ -142,13 +202,10 @@ export async function runSigningFlow(args: {
 
   const keyHex = selected.vkey().public_key().to_hex().toLowerCase();
   const signatureHex = selected.signature().to_hex().toLowerCase();
-  const signResponse = await requestJson<
-    { submitted?: boolean; txHash?: string; error?: string; submissionError?: string }
-  >({
+  const signResponse = await signAndCheckSubmission({
     url: `${ctx.apiBaseUrl}/api/v1/signTransaction`,
-    method: "POST",
     token: signerToken,
-    ...SIGN_TRANSACTION_REQUEST_OPTIONS,
+    txCbor: tx.txCbor,
     body: {
       walletId: selectedWallet.walletId,
       transactionId: tx.id,

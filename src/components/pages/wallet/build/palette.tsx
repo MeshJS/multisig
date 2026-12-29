@@ -1,96 +1,19 @@
 import { Panel } from "@xyflow/react";
-import { ChevronDown, Coins, Landmark, Plus, User, Users, Vote } from "lucide-react";
+import { ChevronDown, Coins, Landmark, Plus, Users, Vote } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSub,
-  DropdownMenuSubContent,
-  DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { GLASS_PANEL_CLASS } from "@/components/common/token-flow/flow-canvas";
 import { useTxBuilderStore } from "@/lib/zustand/tx-builder";
 import { cn } from "@/lib/utils";
-import { getFirstAndLast } from "@/utils/strings";
-
-export type PaletteEntry = { address: string; label: string };
-
-/** Menu rows for an address list — shared by the toolbar and mobile menus. */
-function AddressEntryItems({
-  entries,
-  emptyText,
-  onPick,
-}: {
-  entries: PaletteEntry[];
-  emptyText: string;
-  onPick: (address: string) => void;
-}) {
-  return (
-    <>
-      {entries.length === 0 && (
-        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
-          {emptyText}
-        </DropdownMenuLabel>
-      )}
-      {entries.map((entry) => (
-        <DropdownMenuItem
-          key={entry.address}
-          className="flex flex-col items-start gap-0.5"
-          onClick={() => onPick(entry.address)}
-        >
-          <span className="text-xs">{entry.label}</span>
-          <span className="font-mono text-[10px] text-muted-foreground">
-            {getFirstAndLast(entry.address, 10, 6)}
-          </span>
-        </DropdownMenuItem>
-      ))}
-    </>
-  );
-}
-
-function AddressDropdown({
-  triggerLabel,
-  icon: Icon,
-  entries,
-  emptyText,
-  onPick,
-  testId,
-}: {
-  triggerLabel: string;
-  icon: typeof User;
-  entries: PaletteEntry[];
-  emptyText: string;
-  onPick: (address: string) => void;
-  testId: string;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-7 gap-1 px-2 text-xs"
-          data-testid={testId}
-        >
-          <Icon className="h-3.5 w-3.5" />
-          {triggerLabel}
-          <ChevronDown className="h-3 w-3" />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start">
-        <AddressEntryItems
-          entries={entries}
-          emptyText={emptyText}
-          onPick={onPick}
-        />
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
+import { useState } from "react";
+import ContactPicker from "@/components/pages/contacts/ContactPicker";
+import type { RecipientDirectory } from "@/hooks/useAddressLabels";
 
 /**
  * Card-creation toolbar. The recipient buttons dispatch `addOutput` on the
@@ -106,8 +29,7 @@ function AddressDropdown({
  * the mobile items carry `-mobile` testids to keep locators unambiguous.
  */
 export default function BuilderPalette({
-  contacts,
-  signers,
+  directory,
   selfAddress,
   multisigAddress,
   onAddStakeAction,
@@ -115,8 +37,7 @@ export default function BuilderPalette({
   onAddVote,
   addVoteDisabledReason,
 }: {
-  contacts: PaletteEntry[];
-  signers: PaletteEntry[];
+  directory: RecipientDirectory;
   /** The draft's source address (change target); "" while unknown. */
   selfAddress: string;
   /**
@@ -130,6 +51,7 @@ export default function BuilderPalette({
   onAddVote: () => void;
   addVoteDisabledReason?: string;
 }) {
+  const [picking, setPicking] = useState(false);
   const addOutput = useTxBuilderStore((state) => state.addOutput);
   const externalSource = !!multisigAddress && multisigAddress !== selfAddress;
   const selfLabel = externalSource ? "Source" : "Self";
@@ -142,6 +64,13 @@ export default function BuilderPalette({
       position="top-left"
       className="max-w-[calc(100%-3.25rem)] sm:max-w-[calc(100%-8.5rem)]"
     >
+      {picking && (
+        <ContactPicker
+          directory={directory}
+          onPick={(address) => addOutput({ address })}
+          onClose={() => setPicking(false)}
+        />
+      )}
       {/* Phones: one "Add" menu. */}
       <div className={cn("rounded-lg p-1.5 sm:hidden", GLASS_PANEL_CLASS)}>
         <DropdownMenu>
@@ -164,32 +93,12 @@ export default function BuilderPalette({
               <Plus className="mr-2 h-3.5 w-3.5" />
               Recipient
             </DropdownMenuItem>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger data-testid="tx-builder-add-contact-mobile">
-                <Users className="mr-2 h-3.5 w-3.5" />
-                Contact
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <AddressEntryItems
-                  entries={contacts}
-                  emptyText="No contacts yet"
-                  onPick={(address) => addOutput({ address })}
-                />
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger data-testid="tx-builder-add-signer-mobile">
-                <User className="mr-2 h-3.5 w-3.5" />
-                Signer
-              </DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <AddressEntryItems
-                  entries={signers}
-                  emptyText="No signer addresses"
-                  onPick={(address) => addOutput({ address })}
-                />
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+            <DropdownMenuItem
+              data-testid="tx-builder-add-contact-mobile"
+              onSelect={() => setPicking(true)}
+            >
+              <Users className="mr-2 h-3.5 w-3.5" /> Contacts
+            </DropdownMenuItem>
             <DropdownMenuItem
               data-testid="tx-builder-add-self-mobile"
               disabled={!selfAddress}
@@ -246,22 +155,15 @@ export default function BuilderPalette({
           <Plus className="h-3.5 w-3.5" />
           Add recipient
         </Button>
-        <AddressDropdown
-          triggerLabel="Contact"
-          icon={Users}
-          entries={contacts}
-          emptyText="No contacts yet"
-          onPick={(address) => addOutput({ address })}
-          testId="tx-builder-add-contact"
-        />
-        <AddressDropdown
-          triggerLabel="Signer"
-          icon={User}
-          entries={signers}
-          emptyText="No signer addresses"
-          onPick={(address) => addOutput({ address })}
-          testId="tx-builder-add-signer"
-        />
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 gap-1 px-2 text-xs"
+          data-testid="tx-builder-add-contact"
+          onClick={() => setPicking(true)}
+        >
+          <Users className="h-3.5 w-3.5" /> Contacts
+        </Button>
         <Button
           variant="outline"
           size="sm"

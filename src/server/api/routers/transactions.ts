@@ -16,6 +16,9 @@ import {
 } from "@/lib/notifications/center";
 import { cancelPayoutsForTransaction, markPayoutsPaid } from "@/lib/task-payout/sync";
 import { auditPendingTxForProxyWallet } from "@/lib/server/proxyAuthTokenAudit";
+import { reconcileSubmissions } from "@/lib/server/koios/reconciliation";
+import { submissionState, SubmissionUnknown } from "@/lib/koios/transactions";
+import { transactionHash } from "@/lib/koios/contracts";
 
 function toHex(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("hex");
@@ -29,7 +32,27 @@ function normalizeHex(value: string): string {
   return trimmed;
 }
 
+const originalFundsInput = z.object({
+  walletId: z.string().min(1),
+  source: z.string().min(1).max(120).optional(),
+  network: z.union([z.literal(0), z.literal(1)]),
+});
+
 export const transactionRouter = createTRPCRouter({
+  originalFunds: protectedProcedure
+    .input(originalFundsInput.extend({ review: z.boolean() }))
+    .query(async ({ ctx, input }) => {
+      const { originalFunds } = await import("@/lib/server/originalFunds");
+      return originalFunds(ctx, input);
+    }),
+
+  proposeOriginalTransfer: protectedProcedure
+    .input(originalFundsInput.extend({ hash: z.string().regex(/^[a-f0-9]{64}$/) }))
+    .mutation(async ({ ctx, input }) => {
+      const { proposeOriginalTransfer } = await import("@/lib/server/originalFunds");
+      return proposeOriginalTransfer(ctx, input);
+    }),
+
   createTransaction: protectedProcedure
     .input(
       z.object({
@@ -98,6 +121,9 @@ export const transactionRouter = createTRPCRouter({
                 code: "CONFLICT",
                 message: "The transaction being replaced was already submitted",
               });
+            }
+            if (submissionState(old.txJson).status === "unknown") {
+              throw new TRPCError({ code: "CONFLICT", message: "Waiting for transaction confirmation" });
             }
             if (old.signedAddresses.length > replaces.knownSignedCount) {
               throw new TRPCError({
@@ -168,6 +194,7 @@ export const transactionRouter = createTRPCRouter({
         txCbor: z.string().min(1),
         state: z.number(),
         txHash: z.string().optional(),
+        uncertainHash: transactionHash.optional(),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -177,6 +204,31 @@ export const transactionRouter = createTRPCRouter({
       }
       const wallet = await assertWalletAccess(ctx, tx.walletId);
       const sessionAddress = ctx.session?.user?.id ?? ctx.sessionAddress ?? null;
+
+      if (tx.state === 0 && submissionState(tx.txJson).status === "unknown") {
+        throw new TRPCError({ code: "CONFLICT", message: "Waiting for transaction confirmation" });
+      }
+      let uncertainJson: string | undefined;
+      if (input.uncertainHash) {
+        if (tx.state !== 0 || input.state !== 0 || input.txHash ||
+            resolveTxHash(tx.txCbor) !== input.uncertainHash ||
+            resolveTxHash(input.txCbor) !== input.uncertainHash) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Submission does not match the pending transaction" });
+        }
+        const snapshot = JSON.parse(tx.txJson) as { multisig?: Record<string, unknown> };
+        uncertainJson = JSON.stringify({
+          ...snapshot,
+          multisig: {
+            ...snapshot.multisig,
+            signedAddresses: input.signedAddresses,
+            state: 0,
+            submitted: false,
+            submissionStatus: "unknown",
+            expectedTxHash: input.uncertainHash,
+            submissionError: new SubmissionUnknown(input.uncertainHash).message,
+          },
+        });
+      }
 
       // Proxy safety (UI signing path): when a signature is being added, refuse to
       // record it if the transaction would move one of this wallet's proxy auth
@@ -199,8 +251,10 @@ export const transactionRouter = createTRPCRouter({
       const updated = await ctx.db.transaction.update({
         where: {
           id: input.transactionId,
+          updatedAt: tx.updatedAt,
         },
         data: {
+          ...(uncertainJson ? { txJson: uncertainJson } : {}),
           signedAddresses: input.signedAddresses,
           rejectedAddresses: input.rejectedAddresses,
           txCbor: input.txCbor,
@@ -315,8 +369,8 @@ export const transactionRouter = createTRPCRouter({
   getPendingTransactions: protectedProcedure
     .input(z.object({ walletId: z.string() }))
     .query(async ({ ctx, input }) => {
-      await assertWalletAccess(ctx, input.walletId);
-      return await ctx.db.transaction.findMany({
+      const wallet = await assertWalletAccess(ctx, input.walletId);
+      const pending = await ctx.db.transaction.findMany({
         where: {
           walletId: input.walletId,
           state: 0,
@@ -325,6 +379,8 @@ export const transactionRouter = createTRPCRouter({
           createdAt: "desc",
         },
       });
+      const checked = await reconcileSubmissions(ctx.db, pending, wallet.signersAddresses);
+      return checked.filter((tx) => tx.state === 0);
     }),
 
   /**
@@ -558,6 +614,7 @@ export const transactionRouter = createTRPCRouter({
                 } else if ("to_string" in coinValue && typeof (coinValue as any).to_string === "function") {
                   coinStr = (coinValue as any).to_string();
                 } else {
+                  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- Preserve the legacy SDK value's string fallback when neither numeric conversion method exists.
                   coinStr = String(coinValue);
                 }
               } else {
@@ -607,6 +664,7 @@ export const transactionRouter = createTRPCRouter({
                             } else if ("to_string" in quantityValue && typeof (quantityValue as any).to_string === "function") {
                               quantityStr = (quantityValue as any).to_string();
                             } else {
+                              // eslint-disable-next-line @typescript-eslint/no-base-to-string -- Preserve the legacy SDK value's string fallback when neither numeric conversion method exists.
                               quantityStr = String(quantityValue);
                             }
                           } else {
@@ -655,6 +713,7 @@ export const transactionRouter = createTRPCRouter({
           } else if ("to_string" in feeValue && typeof (feeValue as any).to_string === "function") {
             feeStr = (feeValue as any).to_string();
           } else {
+            // eslint-disable-next-line @typescript-eslint/no-base-to-string -- Preserve the legacy SDK value's string fallback when neither numeric conversion method exists.
             feeStr = String(feeValue);
           }
         } else {

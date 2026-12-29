@@ -1,6 +1,6 @@
-import { useState, useEffect } from "react";
-import { Wallet } from "@/types/wallet";
-import { MoreVertical, Users, Archive, User } from "lucide-react";
+import { useState } from "react";
+import { type Wallet } from "@/types/wallet";
+import { MoreVertical, Archive, User } from "lucide-react";
 import { api } from "@/utils/api";
 import { useToast } from "@/hooks/use-toast";
 import { useUserStore } from "@/lib/zustand/user";
@@ -11,7 +11,7 @@ import { getBalanceFromUtxos } from "@/utils/getBalance";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import ImgDragAndDrop from "@/components/common/ImgDragAndDrop";
 import IPFSImage from "@/components/common/ipfs-image";
-import Image from "next/image";
+
 
 import {
   DropdownMenu,
@@ -36,7 +36,7 @@ import RowLabelInfo from "@/components/ui/row-label-info";
 import { NativeScriptSection } from "./inspect-script";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { ChevronDown, ChevronUp, Code2, Sparkles } from "lucide-react";
+import { ChevronDown, ChevronUp, Code2 } from "lucide-react";
 import Code from "@/components/ui/code";
 import { Carousel } from "@/components/ui/carousel";
 import { type MultisigWallet } from "@/utils/multisigSDK";
@@ -243,17 +243,6 @@ function EditInfo({
 function MultisigScriptSection({ mWallet }: { mWallet: MultisigWallet }) {
   const [isOpen, setIsOpen] = useState(false);
   const { appWallet } = useAppWallet();
-  const walletsUtxos = useWalletsStore((state) => state.walletsUtxos);
-  const [balance, setBalance] = useState<number>(0);
-
-  useEffect(() => {
-    if (!appWallet) return;
-    const utxos = walletsUtxos[appWallet.id];
-    if (!utxos) return;
-    const balance = getBalanceFromUtxos(utxos);
-    if (!balance) return;
-    setBalance(balance);
-  }, [appWallet, walletsUtxos]);
 
   const dSAddr = deserializeAddress(mWallet.getScript().address);
 
@@ -363,17 +352,8 @@ function MultisigScriptSection({ mWallet }: { mWallet: MultisigWallet }) {
 
 function ShowInfo({ appWallet }: { appWallet: Wallet }) {
   const { multisigWallet } = useMultisigWallet();
-  const walletsUtxos = useWalletsStore((state) => state.walletsUtxos);
-  const [balance, setBalance] = useState<number>(0);
-
-  useEffect(() => {
-    if (!appWallet) return;
-    const utxos = walletsUtxos[appWallet.id];
-    if (!utxos) return;
-    const balance = getBalanceFromUtxos(utxos);
-    if (!balance) return;
-    setBalance(balance);
-  }, [appWallet, walletsUtxos]);
+  const utxos = useWalletsStore((state) => state.walletsUtxos[appWallet.id]);
+  const balance = getBalanceFromUtxos(utxos ?? []) ?? 0;
 
   // Check if this is a legacy wallet using the centralized detection
   const walletType = getWalletType(appWallet);

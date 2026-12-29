@@ -231,7 +231,7 @@ Coverage:
 - DRep register form validation (submit disabled until name, objectives,
   motivations, and qualifications are filled from `CI_DREP_ANCHOR_JSON`).
 - DRep update form validation (same gating on the update page).
-- Active proposals list loads (mocked Blockfrost `/governance/proposals` +
+- Active proposals list loads (mocked `/api/koios` proposal results with
   metadata) and renders the proposal title.
 - Ballot modal opens (via the `New` toggle), creates a ballot via
   `ballot.create`, and lists it (deleted afterwards via tRPC).

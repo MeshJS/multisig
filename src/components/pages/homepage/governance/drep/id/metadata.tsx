@@ -1,6 +1,6 @@
 import React from "react";
 import CardUI from "@/components/ui/card-content";
-import { BlockfrostDrepMetadata } from "@/types/governance";
+import { type DrepMetadata } from "@/types/governance";
 import { extractJsonLdValue } from "@/utils/jsonLdParser";
 import {
   Twitter,
@@ -13,7 +13,7 @@ import Code from "@/components/ui/code";
 export default function Metadata({
   drepMetadata,
 }: {
-  drepMetadata: BlockfrostDrepMetadata | null;
+  drepMetadata: DrepMetadata | null;
 }) {
   if (!drepMetadata) {
     return (

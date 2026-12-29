@@ -9,8 +9,9 @@ import {
   enforceBodySize,
 } from "@/lib/security/requestGuards";
 import { authorizeWalletSignerForV1Tx } from "@/lib/server/v1WalletAuth";
+import { walletAccessErrorResponse, proxyLookupErrorResponse } from "@/lib/server/v1AccessErrors";
 import { loadActiveProxyForWallet } from "@/lib/server/proxyAccess";
-import { resolveWalletScriptAddress } from "@/lib/server/walletScriptAddress";
+import { resolveServerWallet } from "@/lib/server/walletScriptAddress";
 import { resolveUtxoRefsFromChain } from "@/lib/server/resolveUtxoRefsFromChain";
 import {
   loadBlockedUtxoRefsForWallet,
@@ -25,10 +26,9 @@ import {
   buildProxyVoteTx,
   deriveProxyScripts,
   proxyStakeCredentialFromAddress,
-  type ProxyVoteInput,
 } from "@/lib/server/proxyTxBuilders";
 import { auditBuiltProxyTx } from "@/lib/server/proxyAuthTokenAudit";
-import { parseProposalId } from "@/lib/governance";
+import { validateProxyVotes } from "@/lib/proxy/voteInput";
 import type { DbWalletWithLegacy } from "@/types/wallet";
 
 type MeshTxBuilderWithBody = Awaited<ReturnType<typeof getTxBuilder>> & {
@@ -49,43 +49,6 @@ function parseParamUtxo(value: string): UtxoRef | null {
     return null;
   }
   return null;
-}
-
-function validateVotes(votes: unknown): ProxyVoteInput[] | { error: string } {
-  if (!Array.isArray(votes) || votes.length === 0) {
-    return { error: "votes must be a non-empty array" };
-  }
-
-  const normalized: ProxyVoteInput[] = [];
-  for (const vote of votes) {
-    const candidate = vote as Partial<ProxyVoteInput>;
-    const proposalId =
-      typeof candidate.proposalId === "string" ? candidate.proposalId.trim() : "";
-    if (!proposalId) {
-      return { error: "Each vote requires proposalId" };
-    }
-    try {
-      parseProposalId(proposalId);
-    } catch (error) {
-      return {
-        error: error instanceof Error ? error.message : "Invalid proposalId",
-      };
-    }
-    if (
-      candidate.voteKind !== "Yes" &&
-      candidate.voteKind !== "No" &&
-      candidate.voteKind !== "Abstain"
-    ) {
-      return { error: "voteKind must be Yes, No, or Abstain" };
-    }
-    normalized.push({
-      proposalId,
-      voteKind: candidate.voteKind,
-      metadata: candidate.metadata,
-    });
-  }
-
-  return normalized;
 }
 
 export default async function handler(
@@ -140,7 +103,7 @@ export default async function handler(
     return res.status(400).json({ error: "walletId, address, and proxyId are required" });
   }
 
-  const votes = validateVotes(body.votes);
+  const votes = validateProxyVotes(body.votes);
   if ("error" in votes) {
     return res.status(400).json({ error: votes.error });
   }
@@ -150,22 +113,16 @@ export default async function handler(
     const authorized = await authorizeWalletSignerForV1Tx(payload, walletId, address);
     walletRow = authorized.wallet;
   } catch (error) {
-    const code = (error as { code?: string }).code;
-    if (code === "NOT_FOUND") {
-      return res.status(404).json({ error: "Wallet not found" });
-    }
-    return res.status(403).json({
-      error: error instanceof Error ? error.message : "Not authorized for this wallet",
-    });
+    const failure = walletAccessErrorResponse(error, "v1/proxyVote");
+    return res.status(failure.status).json(failure.body);
   }
 
   let proxy;
   try {
     proxy = await loadActiveProxyForWallet({ db, walletId, proxyId });
   } catch (error) {
-    return res.status(404).json({
-      error: error instanceof Error ? error.message : "Proxy not found",
-    });
+    const failure = proxyLookupErrorResponse(error, "v1/proxyVote");
+    return res.status(failure.status).json(failure.body);
   }
 
   const paramUtxo = parseParamUtxo(proxy.paramUtxo);
@@ -181,8 +138,9 @@ export default async function handler(
   }
 
   let walletAddress: string;
+  let multisigScriptCbor: string;
   try {
-    walletAddress = resolveWalletScriptAddress(walletRow as DbWalletWithLegacy, address);
+    ({ address: walletAddress, scriptCbor: multisigScriptCbor } = resolveServerWallet(walletRow as DbWalletWithLegacy, address));
   } catch (error) {
     return res.status(500).json({
       error:
@@ -228,7 +186,7 @@ export default async function handler(
       collateral: resolvedCollateral.collateral,
       walletAddress,
       votes,
-      multisigScriptCbor: walletRow.scriptCbor,
+      multisigScriptCbor,
       stake,
     });
   } catch (error) {

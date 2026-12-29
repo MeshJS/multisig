@@ -4,6 +4,7 @@ import { verifyJwt, isBotJwt } from "@/lib/verifyJwt";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { applyRateLimit, applyBotRateLimit } from "@/lib/security/requestGuards";
 import { authorizeProxyReadForV1 } from "@/lib/server/proxyAccess";
+import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
 
 export default async function handler(
   req: NextApiRequest,
@@ -50,13 +51,8 @@ export default async function handler(
   try {
     await authorizeProxyReadForV1({ db, payload, walletId, address });
   } catch (error) {
-    const code = (error as { code?: string }).code;
-    if (code === "NOT_FOUND") {
-      return res.status(404).json({ error: "Wallet not found" });
-    }
-    return res.status(403).json({
-      error: error instanceof Error ? error.message : "Not authorized for this wallet",
-    });
+    const failure = walletAccessErrorResponse(error, "v1/proxies");
+    return res.status(failure.status).json(failure.body);
   }
 
   const proxies = await db.proxy.findMany({

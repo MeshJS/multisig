@@ -13,7 +13,7 @@ import { api } from "@/utils/api";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import CardUI from "@/components/ui/card-content";
-import { MoreVertical, Signature } from "lucide-react";
+import { Signature } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -130,7 +130,7 @@ export default function WalletSigning() {
   const selectCIP0095 = useCallback(() => setSigningMethod("CIP-0095"), []);
 
   return (
-    <main className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
+    <div className="flex flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
       <div className="grid grid-cols-1 gap-4 md:gap-8">
         <CardUI
           title="Signing"
@@ -213,7 +213,7 @@ export default function WalletSigning() {
             {pendingSignables.map((sig) => (
               <SignableCard
                 key={sig.id}
-                walletId={appWallet!.id}
+                walletId={appWallet.id}
                 signable={sig}
               />
             ))}
@@ -228,13 +228,13 @@ export default function WalletSigning() {
             {completeSignables.map((sig) => (
               <SignableCard
                 key={sig.id}
-                walletId={appWallet!.id}
+                walletId={appWallet.id}
                 signable={sig}
               />
             ))}
           </div>
         </section>
       )}
-    </main>
+    </div>
   );
 }

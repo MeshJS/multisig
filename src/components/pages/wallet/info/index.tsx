@@ -9,6 +9,7 @@ import { TransferWallet } from "./transfer-wallet";
 import { ArchiveWallet } from "./archive-wallet";
 import { DownloadBackup } from "./download-backup";
 import { UpgradeStakingWallet } from "./upgrade-staking-wallet";
+import OriginalFunds from "../original-funds";
 import ProxyControlCard from "./proxy-control";
 import { UpgradeGovernanceWallet } from "./upgrade-governance-wallet";
 import WalletDetailSkeleton from "@/components/pages/wallet/wallet-detail-skeleton";
@@ -22,9 +23,12 @@ export default function WalletInfo() {
   if (appWallet === undefined) return <WalletDetailSkeleton />;
 
   return (
-    <main className="flex w-full flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 md:p-6 lg:gap-8 lg:p-8 max-w-7xl mx-auto">
-      <div className="grid grid-cols-1 gap-4 sm:gap-6">
+    <div className="flex w-full flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 md:p-6 lg:gap-8 lg:p-8 max-w-7xl mx-auto">
+      {/* Flex stacking contains legacy grid spans on shared/conditional cards. */}
+      <div data-testid="overview-stack" className="flex min-w-0 flex-col gap-4 sm:gap-6 [&>*]:min-w-0 [&>*]:w-full">
         <CardInfo appWallet={appWallet} />
+        <OriginalFunds wallet={appWallet} overview />
+        {multisigWallet && <UpgradeStakingWallet appWallet={appWallet} />}
         <CardSigners appWallet={appWallet} />
         {multisigWallet && (
           <RegisterWallet appWallet={appWallet} mWallet={multisigWallet} />
@@ -35,11 +39,10 @@ export default function WalletInfo() {
         <MigrateWallet appWallet={appWallet} />
         <TransferWallet appWallet={appWallet} />
         <ProxyControlCard />
-        {multisigWallet && <UpgradeStakingWallet mWallet={multisigWallet} appWallet={appWallet} />}
         {multisigWallet && <UpgradeGovernanceWallet mWallet={multisigWallet} />}
         <DownloadBackup appWallet={appWallet} />
         <ArchiveWallet appWallet={appWallet} />
       </div>
-    </main>
+    </div>
   );
 }

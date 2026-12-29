@@ -6,7 +6,7 @@ import {
   TIMELINE_LANE_OFFSET,
 } from "@/components/common/token-flow/layout";
 import { mergeTokenFlows, onChainTxToTokenFlow } from "@/utils/token-flow";
-import type { BlockfrostTxInfo, TxFlowData } from "@/types/blockfrost";
+import type { ChainTxInfo, TxFlowData } from "@/types/chain";
 import type { AddressLabeler, TokenFlow } from "@/types/token-flow";
 
 const A = "addr_test1aaa";
@@ -477,7 +477,7 @@ describe("timeline integration: on-chain adapters → merge → ordered layout",
       ? { label: "Self (Multisig)", type: "self" }
       : { label: "", type: "unknown" };
 
-  function info(hash: string, blockTime: number): BlockfrostTxInfo {
+  function info(hash: string, blockTime: number): ChainTxInfo {
     return {
       hash,
       block_height: 100,

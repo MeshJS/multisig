@@ -1,14 +1,15 @@
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
 import { TRPCError } from "@trpc/server";
-import { NextApiRequest, NextApiResponse } from "next";
-import { Wallet as DbWallet } from "@prisma/client";
-import { buildMultisigWallet } from "@/utils/common";
+import { type NextApiRequest, type NextApiResponse } from "next";
+import { type Wallet as DbWallet } from "@prisma/client";
+import { buildMultisigWallet, buildWallet } from "@/utils/common";
 import { verifyJwt } from "@/lib/verifyJwt";
 import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
-import { DbWalletWithLegacy } from "@/types/wallet";
+import { type DbWalletWithLegacy } from "@/types/wallet";
 import { applyRateLimit } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
+import { sendTrpcRateLimited } from "@/lib/server/trpcRateLimit";
 import {
   decodeNativeScriptFromCbor,
   decodedToNativeScript,
@@ -74,23 +75,38 @@ export default async function handler(
     });
     // getWallet throws TRPCErrors for unknown/inaccessible wallets — map them
     // to proper statuses instead of letting them surface as a 500.
+    //
+    // Only those denials, and the tRPC rate limiter's TOO_MANY_REQUESTS, are
+    // client errors. createCaller wraps a database failure as a TRPCError too
+    // (INTERNAL_SERVER_ERROR), which used to fall into a catch-all 400 "Wallet
+    // not found or not accessible": an outage reported as the caller's
+    // mistake, so a bot dropped the wallet instead of retrying. It now
+    // rethrows to the logged 500 below.
     let walletFetch: DbWallet | null = null;
     try {
       walletFetch = await caller.wallet.getWallet({ walletId, address });
     } catch (err) {
       if (err instanceof TRPCError) {
+        if (err.code === "TOO_MANY_REQUESTS") {
+          return sendTrpcRateLimited(res);
+        }
         const status =
           err.code === "NOT_FOUND" ? 404
           : err.code === "FORBIDDEN" || err.code === "UNAUTHORIZED" ? 403
-          : 400;
-        return res.status(status).json({ error: "Wallet not found or not accessible" });
+          : undefined;
+        if (status !== undefined) {
+          return res.status(status).json({ error: "Wallet not found or not accessible" });
+        }
       }
       throw err;
     }
     if (!walletFetch) {
       return res.status(404).json({ error: "Wallet not found" });
     }
-    const dbWallet = walletFetch as DbWalletWithLegacy;
+    const row = walletFetch as DbWalletWithLegacy;
+    const dbWallet = row.signersAddresses?.length
+      ? buildWallet(row, row.signersAddresses[0]?.includes("test") ? 0 : 1)
+      : row;
     const multisig = dbWallet.rawImportBodies?.multisig;
     const decodedScripts: Array<{ type: string; script: unknown }> = [];
     const addDecodedScript = (type: "payment" | "stake", scriptCbor?: string | null) => {
@@ -112,7 +128,7 @@ export default async function handler(
       // Imported wallets can carry payment script in raw import body.
       addDecodedScript("payment", multisig?.payment_script);
     }
-    addDecodedScript("stake", multisig?.stake_script);
+    addDecodedScript("stake", "stakeScriptCbor" in dbWallet ? dbWallet.stakeScriptCbor as string | undefined : multisig?.stake_script);
 
     if (decodedScripts.length > 0) {
       res.setHeader(
@@ -143,7 +159,7 @@ export default async function handler(
       })),
     );
   } catch (error) {
-    console.error("Error fetching wallet IDs:", error);
+    console.error("Error in nativeScript handler:", error);
     res.status(500).json({ error: "Internal Server Error" });
   }
 }

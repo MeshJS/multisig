@@ -2,6 +2,7 @@ import type { GetServerSideProps } from "next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { scrollableMarkdownBlocks } from "@/components/common/scrollable-blocks";
 import { buildBotSetupGuide } from "@/lib/botSetupGuide";
 
 // Match the blog's Markdown styling; this project has no typography plugin.
@@ -28,9 +29,10 @@ export const getServerSideProps: GetServerSideProps<Props> = async () => {
 
 export default function BotSetupPage({ markdown }: Props) {
   return (
-    <main className="mx-auto w-full min-w-0 max-w-3xl px-4 py-8">
+    <div className="mx-auto w-full min-w-0 max-w-3xl px-4 py-8">
       <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <h1 className="text-2xl font-semibold">Bot Setup</h1>
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- This opens a raw API response, not a Next.js page. */}
         <a
           className="text-sm underline text-muted-foreground"
           href="/api/v1/botSetupGuide"
@@ -39,8 +41,13 @@ export default function BotSetupPage({ markdown }: Props) {
         </a>
       </div>
       <article className={GUIDE_STYLES}>
-        <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
+        <ReactMarkdown
+          remarkPlugins={[remarkGfm]}
+          components={scrollableMarkdownBlocks}
+        >
+          {markdown}
+        </ReactMarkdown>
       </article>
-    </main>
+    </div>
   );
 }

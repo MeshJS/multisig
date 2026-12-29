@@ -294,7 +294,7 @@ export const ACTIVE_PROPOSALS_INPUT: JsonSchema = {
   properties: {
     network,
     // Capped well below the endpoint's own limit of 100: it does an N+1 fan-out
-    // of Blockfrost + IPFS anchor fetches, one per proposal, and a large page
+    // of Koios + IPFS anchor fetches, one per proposal, and a large page
     // can approach the platform's 60s request ceiling.
     count: {
       type: "integer",

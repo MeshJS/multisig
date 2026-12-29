@@ -28,7 +28,7 @@ export default function PageDocuments() {
   if (appWallet === undefined) return <WalletDetailSkeleton />;
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
+    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
       <PageHeader pageTitle="Documents" backUrl={`/wallets/${walletId}`}>
         <Button asChild size="sm" variant="outline">
           <Link href={`/wallets/${walletId}/documents/vault`}>
@@ -75,6 +75,15 @@ export default function PageDocuments() {
           }
         />
       )}
+
+      <div className="flex flex-wrap gap-4 text-sm">
+        <Link href="/getting-started#documents" className="underline underline-offset-4">
+          Document setup guide
+        </Link>
+        <Link href="/verify" className="underline underline-offset-4">
+          Verify a sign-off proof
+        </Link>
+      </div>
 
       <div className="flex flex-col gap-3">
         {documents?.map((doc) => {
@@ -123,6 +132,6 @@ export default function PageDocuments() {
           );
         })}
       </div>
-    </main>
+    </div>
   );
 }

@@ -1,3 +1,4 @@
+import { getTxBuilder } from "../../../../src/utils/get-tx-builder";
 import type { CIBootstrapContext, CIWalletType } from "../../framework/types";
 import { requestJson } from "../../framework/http";
 import { getDefaultBot } from "../../framework/botContext";
@@ -101,10 +102,6 @@ export async function seedRealTransferTransaction(args: {
     return String(Math.trunc(n));
   })();
 
-  const apiKey = process.env.CI_BLOCKFROST_PREPROD_API_KEY?.trim();
-  if (!apiKey) {
-    throw new Error("CI_BLOCKFROST_PREPROD_API_KEY is required for real transfer scenario");
-  }
   if (ctx.networkId !== 0) {
     throw new Error(
       `CI route-chain transfer scenario is preprod-only. Expected networkId=0, received networkId=${ctx.networkId}`,
@@ -122,8 +119,7 @@ export async function seedRealTransferTransaction(args: {
     }
   }
 
-  const { MeshWallet, MeshTxBuilder, BlockfrostProvider } = await import("@meshsdk/core");
-  const provider = new BlockfrostProvider(apiKey);
+  const { MeshWallet } = await import("@meshsdk/core");
   const signerWallet = new MeshWallet({
     networkId: ctx.networkId,
     key: { type: "mnemonic", words: parseMnemonic(args.fromMnemonic) },
@@ -169,12 +165,7 @@ export async function seedRealTransferTransaction(args: {
     );
   }
 
-  const txBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    evaluator: provider,
-    verbose: true,
-  });
-  txBuilder.setNetwork("preprod");
+  const txBuilder = await getTxBuilder(0);
   for (const utxo of freeUtxosResponse.data) {
     txBuilder
       .txIn(

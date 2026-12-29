@@ -1,9 +1,7 @@
 import React from "react";
 import { getFirstAndLast } from "@/utils/strings";
-import {
-    resolvePaymentKeyHash,
-    resolveStakeKeyHash,
-  } from "@meshsdk/core";
+import { resolvePaymentKeyHash } from "@meshsdk/core";
+import { checkValidStakeKey } from "@/utils/multisigSDK";
 
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PlusCircle } from "lucide-react";
+import { useInviteUrl } from "@/hooks/useInviteUrl";
 
 
 // Bot key with registered bot user (from listBotKeys, filtered to botUser present)
@@ -77,6 +76,7 @@ const NWSignersCard: React.FC<NWSignersCardProps> = ({ signerConfig }) => {
     botsWithAddress = [],
     addBotAsSigner,
   } = signerConfig;
+  const inviteUrl = useInviteUrl(walletInviteId);
 
   function checkValidAddress(address: string) {
     try {
@@ -87,15 +87,6 @@ const NWSignersCard: React.FC<NWSignersCardProps> = ({ signerConfig }) => {
     }
   }
   
-  function checkValidStakeKey(stakeKey: string){
-    try{
-      resolveStakeKeyHash(stakeKey);
-      return true;
-    } catch (e) {
-      return false;
-    }
-  }
-
   return (
     <Card>
       <CardHeader>
@@ -117,7 +108,7 @@ const NWSignersCard: React.FC<NWSignersCardProps> = ({ signerConfig }) => {
                 variant="ghost"
                 onClick={() => {
                   navigator.clipboard.writeText(
-                    `https://multisig.meshjs.dev/wallets/invite/${walletInviteId}`,
+                    inviteUrl,
                   );
                   toast({
                     title: "Copied invite link",
@@ -127,8 +118,7 @@ const NWSignersCard: React.FC<NWSignersCardProps> = ({ signerConfig }) => {
                 }}
                 className="m-0 h-auto max-w-full justify-start truncate p-0"
               >
-                Invite signers: https://multisig.meshjs.dev/wallets/invite/
-                {walletInviteId}
+                Invite signers: {inviteUrl}
               </Button>
             ) : (
               <Button

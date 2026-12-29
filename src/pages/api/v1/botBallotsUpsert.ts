@@ -1,4 +1,7 @@
+import { getGovernanceReader } from "@/lib/koios/governance";
+import { KoiosError } from "@/lib/koios/contracts";
 import type { NextApiRequest, NextApiResponse } from "next";
+import type { Ballot } from "@prisma/client";
 import { db } from "@/server/db";
 import { verifyJwt, isBotJwt } from "@/lib/verifyJwt";
 import { cors, addCorsCacheBustingHeaders } from "@/lib/cors";
@@ -10,7 +13,8 @@ import {
 } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
 import { parseScope, scopeIncludes, type BotScope } from "@/lib/auth/botKey";
-import { assertBotWalletAccess, BotAccessError } from "@/lib/auth/botAccess";
+import { assertBotWalletAccess } from "@/lib/auth/botAccess";
+import { walletAccessErrorResponse } from "@/lib/server/v1AccessErrors";
 import { assertWalletAccess } from "@/server/api/auth";
 import { isValidChoice, parseProposalId } from "@/lib/governance";
 import { addressToNetwork } from "@/utils/multisigSDK";
@@ -62,7 +66,7 @@ const TX_HASH_RE = /^[0-9a-f]{64}$/i;
 
 /**
  * On-chain existence probe for a governance action. Returns false only on a
- * definitive 404; null when the provider can't answer (missing key, outage,
+ * definitive 404; null when the provider can't answer (outage,
  * rate limit) so callers can fail open — an indexer hiccup shouldn't block
  * advisory drafts.
  */
@@ -71,24 +75,11 @@ async function proposalExistsOnChain(
   txHash: string,
   certIndex: number,
 ): Promise<boolean | null> {
-  const key =
-    network === 0
-      ? process.env.BLOCKFROST_API_KEY_PREPROD || process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_PREPROD
-      : process.env.BLOCKFROST_API_KEY_MAINNET || process.env.NEXT_PUBLIC_BLOCKFROST_API_KEY_MAINNET;
-  if (!key?.trim()) return null;
-  const base =
-    network === 0
-      ? "https://cardano-preprod.blockfrost.io/api/v0"
-      : "https://cardano-mainnet.blockfrost.io/api/v0";
   try {
-    const res = await fetch(`${base}/governance/proposals/${txHash}/${certIndex}`, {
-      headers: { project_id: key, accept: "application/json" },
-    });
-    if (res.status === 404) return false;
-    if (!res.ok) return null;
+    await getGovernanceReader(network).get(`/governance/proposals/${txHash}/${certIndex}`);
     return true;
-  } catch {
-    return null;
+  } catch (error) {
+    return error instanceof KoiosError && error.status === 404 ? false : null;
   }
 }
 
@@ -147,7 +138,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(401).json({ error: "Bot not found" });
     }
     const scopes = parseScope(botUser.botKey.scope);
-    if (!scopeIncludes(scopes, REQUIRED_SCOPE as BotScope)) {
+    if (!scopeIncludes(scopes, REQUIRED_SCOPE)) {
       return res.status(403).json({ error: "Insufficient scope: ballot:write required" });
     }
   } else if (!applyAddressRateLimit(req, res, payload.address)) {
@@ -197,16 +188,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       );
     }
   } catch (err) {
-    if (err instanceof BotAccessError) {
-      return res.status(err.status).json({ error: err.message });
-    }
-    const code = (err as { code?: string })?.code;
-    if (code === "NOT_FOUND") {
-      return res.status(404).json({ error: "Wallet not found" });
-    }
-    return res
-      .status(403)
-      .json({ error: err instanceof Error ? err.message : "Not authorized for this wallet" });
+    // BotAccessError and assertWalletAccess's NOT_FOUND / FORBIDDEN are the
+    // deliberate denials; anything else (a database failure) is answered 500
+    // rather than as "not authorized" with the driver's message.
+    const failure = walletAccessErrorResponse(err, "v1/botBallotsUpsert");
+    return res.status(failure.status).json(failure.body);
   }
 
   const parsedProposals = new Map<string, { txHash: string; certIndex: number }>();
@@ -259,7 +245,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   try {
     const result = await db.$transaction(async (tx) => {
-      let targetBallot: any | null = null;
+      let targetBallot: Ballot | null = null;
       let createdBallot = false;
 
       if (ballotId) {
@@ -288,7 +274,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         }
 
         if (matches.length === 1) {
-          targetBallot = matches[0];
+          targetBallot = matches[0]!;
         } else {
           targetBallot = await tx.ballot.create({
             data: {
@@ -347,7 +333,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           anchorHashes: aligned.anchorHashes,
           rationaleComments: aligned.rationaleComments,
         } as any,
-      } as any);
+      });
 
       if (updated.count !== 1) {
         throw new Error("BALLOT_WRITE_CONFLICT");

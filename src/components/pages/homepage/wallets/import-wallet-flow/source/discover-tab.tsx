@@ -373,6 +373,7 @@ export default function DiscoverTab({ flow }: Props) {
         if (!res.ok) continue;
         const data = (await res.json()) as {
           candidates?: RegistrationScriptCandidate[];
+          truncated?: boolean;
         };
 
         // Metadata (names/descriptions) always comes from the newest
@@ -408,6 +409,13 @@ export default function DiscoverTab({ flow }: Props) {
             return;
           }
           lastError = result.error;
+        }
+        // The server looks up only the first few scripts of a transaction.
+        // None of them matched, but the script may still be there: say so
+        // rather than claiming the transaction doesn't expose it.
+        if (data.truncated) {
+          lastError =
+            "The registration transaction holds too many scripts to search.";
         }
       }
 

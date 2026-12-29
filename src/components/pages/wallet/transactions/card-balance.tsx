@@ -5,7 +5,7 @@ import { numberWithCommas } from "@/utils/strings";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import type { Wallet } from "@/types/wallet";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { getBalanceFromUtxos } from "@/utils/getBalance";
 import { Upload } from "lucide-react";
 import ImportTransactionDialog from "./import-transaction-dialog";
@@ -15,16 +15,9 @@ export default function CardBalance({ appWallet }: { appWallet: Wallet }) {
   const walletsUtxos = useWalletsStore((state) => state.walletsUtxos);
   const walletAssets = useWalletsStore((state) => state.walletAssets);
   const utxos = walletsUtxos[appWallet.id];
-  const [balance, setBalance] = useState<number>(0);
+  const balance = getBalanceFromUtxos(utxos ?? []) ?? 0;
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [newTransactionDialogOpen, setNewTransactionDialogOpen] = useState(false);
-
-  useEffect(() => {
-    if(!utxos) return
-    const balance = getBalanceFromUtxos(utxos)
-    if(!balance) return
-    setBalance(balance);
-  }, [utxos]);
 
   const nonAdaAssets = walletAssets?.filter(
     (asset) => asset.unit !== "lovelace",
@@ -42,9 +35,9 @@ export default function CardBalance({ appWallet }: { appWallet: Wallet }) {
             + {nonAdaAssets.length} asset{nonAdaAssets.length > 1 ? "s" : ""}
           </p>
         )}
-        {balance <= 0 && (
+        {utxos && balance <= 0 && (
           <p className="mb-2 text-sm text-muted-foreground">
-            Please deposit fund to this script address before continuing
+            Your current address has no ADA.
           </p>
         )}
         <div className="flex flex-col sm:flex-row gap-2 sm:space-x-2 sm:space-y-0">

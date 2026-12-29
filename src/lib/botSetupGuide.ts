@@ -39,23 +39,28 @@ Body:
 \`\`\`json
 {
   "name": "My Bot",
-  "paymentAddress": "addr1_your_bot_payment_address",
-  "stakeAddress": "stake1_optional",
   "requestedScopes": ["multisig:read"]
 }
 \`\`\`
+
+Optionally add \`paymentAddress\` and \`stakeAddress\` (omit them if the bot has
+no wallet yet; it then binds its address at the first botAuth). If sent, they
+must be real bech32 addresses: \`paymentAddress\` with a key-hash
+payment credential (the bot signs with that key; script and stake addresses
+are rejected), \`stakeAddress\` a key-based stake address on the same
+network. The payment address becomes the bot's permanent identity.
 
 Response:
 \`\`\`json
 {
   "pendingBotId": "cxyz...",
   "claimCode": "base64url_code...",
-  "claimExpiresAt": "ISO-8601 timestamp (10 minutes from now)"
+  "claimExpiresAt": "ISO-8601 timestamp (30 minutes from now)"
 }
 \`\`\`
 
 Persist \`pendingBotId\` and \`claimCode\`. Surface both to the human user so
-they can approve in the UI within 10 minutes.
+they can approve in the UI within 30 minutes.
 
 ### 2. Human claim (in the UI)
 
@@ -79,6 +84,9 @@ Response (one-time only; secret is cleared after pickup):
 \`\`\`
 
 Persist \`botKeyId\` + \`secret\` in your bot config. Never log the secret.
+Collect it promptly: pickup closes 24 hours after the claim deadline and the
+staged secret is then discarded (410 \`pickup_expired\`). A 410
+\`registration_expired\` means nobody claimed the bot in time — register again.
 
 ### 4. Authenticate (exchange secret for JWT)
 

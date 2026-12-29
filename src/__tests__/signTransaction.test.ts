@@ -107,10 +107,10 @@ jest.unstable_mockModule(
 const getProviderMock = jest.fn<(network: number) => unknown>();
 
 jest.unstable_mockModule(
-  '@/utils/get-provider',
+  '@/lib/server/koios/submission',
   () => ({
     __esModule: true,
-    getProvider: getProviderMock,
+    getKoiosSubmitter: getProviderMock,
   }),
 );
 
@@ -121,6 +121,7 @@ jest.unstable_mockModule(
   () => ({
     __esModule: true,
     addressToNetwork: addressToNetworkMock,
+    stakeKeyHash: jest.fn(),
   }),
 );
 
@@ -178,9 +179,6 @@ jest.unstable_mockModule(
   () => ({
     __esModule: true,
     resolvePaymentKeyHash: resolvePaymentKeyHashMock,
-    // The handler also imports resolveStakeKeyHash; ESM static linking requires
-    // the mock to provide it even if the tested paths don't call it.
-    resolveStakeKeyHash: jest.fn(),
   }),
 );
 
@@ -372,6 +370,15 @@ class MockTransaction {
 }
 
 const calculateTxHashMock = jest.fn<(hex: string) => string>();
+const readinessMock = jest.fn<() => Promise<{ ready: boolean }>>();
+jest.unstable_mockModule('@meshsdk/core-cst', () => ({ resolveTxHash: calculateTxHashMock }));
+jest.unstable_mockModule('@/lib/server/walletScriptAddress', () => ({
+  resolveServerWallet: (wallet: object) => ({ ...wallet, stakeScriptCbor: 'sdk-stake-script' }),
+}));
+jest.unstable_mockModule('@/utils/transactionReadiness', () => ({
+  transactionReadiness: readinessMock,
+  nativeScriptReadiness: () => ({ missingStakeKeyHashes: [] }),
+}));
 
 const cslMock = {
   Transaction: MockTransaction,
@@ -448,6 +455,8 @@ beforeEach(() => {
   addUniqueVkeyWitnessToTxMock.mockReset();
   resolvePaymentKeyHashMock.mockReset();
   calculateTxHashMock.mockReset();
+  readinessMock.mockReset();
+  readinessMock.mockResolvedValue({ ready: true });
   corsMock.mockReset();
   addCorsCacheBustingHeadersMock.mockReset();
   createCallerMock.mockReset();
@@ -544,6 +553,95 @@ afterAll(() => {
 });
 
 describe('signTransaction API route', () => {
+  it('persists an uncertain broadcast and only checks status on subsequent reads', async () => {
+    const { SubmissionUnknown } = await import('@/lib/koios/transactions');
+    const hash = 'ad'.repeat(32);
+    const address = 'addr_test_member';
+    const query = { walletId: 'wallet', transactionId: 'uncertain', address };
+    const record = {
+      id: query.transactionId, walletId: query.walletId, state: 0,
+      signedAddresses: [] as string[], rejectedAddresses: [] as string[],
+      txCbor: 'stored-tx-hex', txHash: null, txJson: '{}',
+    };
+    const saved = {
+      ...record, signedAddresses: [address], txCbor: 'updated-tx-hex',
+      txJson: JSON.stringify({ multisig: { submissionStatus: 'unknown', expectedTxHash: hash } }),
+    };
+    calculateTxHashMock.mockReturnValue(hash);
+    verifyJwtMock.mockReturnValue({ address });
+    walletGetWalletMock.mockResolvedValue({ id: 'wallet', type: 'any', numRequiredSigners: 1, signersAddresses: [address] });
+    dbTransactionFindUniqueMock.mockResolvedValueOnce(record).mockResolvedValue(saved);
+    dbTransactionUpdateManyMock.mockResolvedValue({ count: 1 });
+    getProviderMock.mockReturnValue({ submitTx: jest.fn() });
+    submitTxWithScriptRecoveryMock.mockRejectedValueOnce(new SubmissionUnknown(hash));
+    const lookup = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json([]));
+    const headers = { authorization: 'Bearer token' };
+    const post = {
+      method: 'POST', headers,
+      body: { ...query, key: 'bb'.repeat(32), signature: 'aa'.repeat(64) },
+    } as unknown as NextApiRequest;
+    try {
+      const res = createMockResponse();
+      await handler(post, res);
+      expect(res.statusCode).toBe(502);
+      expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+        submitted: false, submissionStatus: 'unknown', expectedTxHash: hash,
+      }));
+      expect(dbTransactionUpdateManyMock).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({
+          state: 0, signedAddresses: { set: [address] },
+          txJson: expect.stringContaining(`"expectedTxHash":"${hash}"`),
+        }),
+      }));
+      const status = createMockResponse();
+      await handler({ method: 'GET', headers, query } as unknown as NextApiRequest, status);
+      expect(status.statusCode).toBe(200);
+      expect(status.json).toHaveBeenCalledWith(expect.objectContaining({
+        submitted: false, submissionStatus: 'unknown', expectedTxHash: hash,
+      }));
+      const duplicate = createMockResponse();
+      await handler(post, duplicate);
+      expect(duplicate.statusCode).toBe(409);
+      expect(submitTxWithScriptRecoveryMock).toHaveBeenCalledTimes(1);
+      expect(lookup).toHaveBeenCalledTimes(2);
+      expect(dbTaskPayoutUpdateManyMock).not.toHaveBeenCalled();
+    } finally {
+      lookup.mockRestore();
+    }
+  });
+
+  it('refuses a status lookup for a transaction outside the authorized wallet', async () => {
+    const address = 'addr_test_member';
+    verifyJwtMock.mockReturnValue({ address });
+    walletGetWalletMock.mockResolvedValue({ id: 'wallet', signersAddresses: [address] });
+    dbTransactionFindUniqueMock.mockResolvedValue({ walletId: 'other' });
+    const res = createMockResponse();
+    await handler({
+      method: 'GET', headers: { authorization: 'Bearer token' },
+      query: { walletId: 'wallet', address, transactionId: 'tx' },
+    } as unknown as NextApiRequest, res);
+    expect(res.statusCode).toBe(403);
+    expect(dbTransactionUpdateManyMock).not.toHaveBeenCalled();
+    expect(submitTxWithScriptRecoveryMock).not.toHaveBeenCalled();
+  });
+
+  it('records a valid member witness without broadcasting when collateral signing is incomplete', async () => {
+    const address = 'addr_test_member';
+    const record = { id: 'tx-collateral', walletId: 'wallet', state: 0, signedAddresses: [] as string[], rejectedAddresses: [] as string[], txCbor: 'stored-tx-hex', txHash: null, txJson: '{}' };
+    verifyJwtMock.mockReturnValue({ address });
+    walletGetWalletMock.mockResolvedValue({ id: 'wallet', type: 'any', numRequiredSigners: 1, signersAddresses: [address] });
+    readinessMock.mockResolvedValue({ ready: false });
+    dbTransactionFindUniqueMock.mockResolvedValueOnce(record).mockResolvedValueOnce({ ...record, signedAddresses: [address], txCbor: 'updated-tx-hex' });
+    dbTransactionUpdateManyMock.mockResolvedValue({ count: 1 });
+    getProviderMock.mockReturnValue({ submitTx: jest.fn() });
+    const res = createMockResponse();
+    await handler({ method: 'POST', headers: { authorization: 'Bearer token' }, body: { walletId: 'wallet', transactionId: record.id, address, key: 'bb'.repeat(32), signature: 'aa'.repeat(64) } } as unknown as NextApiRequest, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(submitTxWithScriptRecoveryMock).not.toHaveBeenCalled();
+    expect(dbTransactionUpdateManyMock).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ state: 0, txCbor: 'updated-tx-hex', signedAddresses: { set: [address] } }) }));
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ submitted: false }));
+  });
+
   it('updates transaction when payload is valid', async () => {
     const address = 'addr_test1qpl3w9v4l5qhxk778exampleaddress';
     const walletId = 'wallet-id-123';
@@ -967,6 +1065,7 @@ describe('signTransaction API route', () => {
       type: 'atLeast',
       numRequiredSigners: 1,
       signersAddresses: [address],
+      signersStakeKeys: ['stake_test1recovery'],
     });
 
     const transactionRecord = {
@@ -1024,6 +1123,7 @@ describe('signTransaction API route', () => {
     expect(submitTxWithScriptRecoveryMock).toHaveBeenCalledWith(
       expect.objectContaining({
         txHex: 'updated-tx-hex',
+        appWallet: expect.objectContaining({ stakeScriptCbor: 'sdk-stake-script' }),
         submitter: expect.objectContaining({
           submitTx: expect.any(Function),
         }),

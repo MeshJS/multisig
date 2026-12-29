@@ -99,6 +99,27 @@ beforeEach(() => {
 });
 
 describe("createWallet bot API", () => {
+  it("resolves and stores a CIP-30 reward address as Bech32", async () => {
+    const req = {
+      method: "POST",
+      headers: makeBearerAuth(),
+      body: {
+        name: "Wallet",
+        signersAddresses: ["addr_test1qpsigner0000000000000000000000000000000000"],
+        signersStakeKeys: ["e0" + "ab".repeat(28)],
+        network: 0,
+      },
+    } as unknown as NextApiRequest;
+    const res = createMockResponse();
+    await handler(req, res);
+    const reward = "stake_test1uz46h2at4w46h2at4w46h2at4w46h2at4w46h2at4w46h2cwudutw";
+    expect(resolveStakeKeyHashMock).toHaveBeenCalledWith(reward);
+    expect(createWalletMock).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ signersStakeKeys: [reward] }),
+    }));
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+
   it("returns 400 for invalid signer address", async () => {
     resolvePaymentKeyHashMock.mockImplementation(() => {
       throw new Error("bad address");
@@ -132,17 +153,16 @@ describe("createWallet bot API", () => {
     expect(upsertWalletAccessMock).toHaveBeenCalledWith(expect.objectContaining({
       create: expect.objectContaining({ role: BotWalletRole.cosigner }),
     }));
-    expect(serializeNativeScriptMock).toHaveBeenCalled();
-    expect(getScriptMock).not.toHaveBeenCalled();
+    expect(getScriptMock).toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(201);
     expect(res.json).toHaveBeenCalledWith({
       walletId: "wallet-1",
-      address: "addr_explicit_script",
+      address: "addr_wallet_script",
       name: "Bot Wallet",
     });
   });
 
-  it("preserves signer input order for legacy payment script", async () => {
+  it("uses the sorted SDK script even for new payment-only wallets", async () => {
     resolvePaymentKeyHashMock
       .mockReturnValueOnce("hash-2")
       .mockReturnValueOnce("hash-1");
@@ -162,19 +182,13 @@ describe("createWallet bot API", () => {
 
     await handler(req, res);
 
-    expect(serializeNativeScriptMock).toHaveBeenCalledWith(
-      {
-        type: "atLeast",
-        required: 2,
-        scripts: [
-          { type: "sig", keyHash: "hash-2" },
-          { type: "sig", keyHash: "hash-1" },
-        ],
-      },
-      undefined,
-      1,
-      true,
-    );
+    expect(getScriptMock).toHaveBeenCalled();
+    expect(createWalletMock).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({
+        scriptCbor: "script-cbor",
+        rawImportBodies: { paymentScriptMode: "sorted" },
+      }),
+    }));
     expect(res.status).toHaveBeenCalledWith(201);
   });
 

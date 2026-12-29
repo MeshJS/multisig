@@ -1,8 +1,8 @@
 import type { FlowBadge } from "@/types/token-flow";
 import type {
-  BlockfrostTxDelegation,
-  BlockfrostTxStakeCert,
-} from "@/types/blockfrost";
+  ChainTxDelegation,
+  ChainTxStakeCert,
+} from "@/types/chain";
 import type { TxGovernanceItem } from "@/types/governance";
 import type { DraftCertificate, DraftVote } from "@/types/tx-draft";
 import { getFirstAndLast } from "@/utils/strings";
@@ -222,7 +222,7 @@ export function draftVoteToBadge(
  * Koios tx_info cert types → badge labels/colors, matching
  * `meshCertificateToBadge` so pending and on-chain cards read identically.
  * Stake/pool types are ABSENT on purpose: those are already badged from
- * Blockfrost per-tx detail (`blockfrostCertBadges`) and must not duplicate.
+ * Koios per-tx detail (`stakeCertBadges`) and must not duplicate.
  */
 const KOIOS_CERT_BADGES: Record<string, { label: string; color?: string }> = {
   drep_registration: {
@@ -303,10 +303,10 @@ export function buildTxGovernanceBadgeMap(
   return map;
 }
 
-/** Badges for on-chain certificates reported by Blockfrost tx endpoints. */
-export function blockfrostCertBadges(data: {
-  delegations?: BlockfrostTxDelegation[];
-  stakes?: BlockfrostTxStakeCert[];
+/** Badges for on-chain certificates reported by Koios tx endpoints. */
+export function stakeCertBadges(data: {
+  delegations?: ChainTxDelegation[];
+  stakes?: ChainTxStakeCert[];
   poolUpdateCount?: number;
   poolRetireCount?: number;
 }): FlowBadge[] {

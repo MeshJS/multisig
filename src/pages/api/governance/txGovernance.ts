@@ -1,10 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { applyRateLimit } from "@/lib/security/requestGuards";
+import { koiosBase, txInfoRows } from "@/lib/server/koios/transport";
 import {
-  KOIOS_BASES,
+  PROPOSAL_TITLES_MISS_MAX_AGE_MS,
   fetchProposalTitleRows,
-  koiosPost,
   normalizeVote,
+  type KoiosProposalTitleRow,
 } from "@/lib/governance/koios";
 import type {
   TxGovernanceItem,
@@ -14,15 +15,8 @@ import type {
 /**
  * Governance activity (votes + governance certificates) per transaction,
  * from Koios `tx_info`. The token-flow timeline joins this against its tx
- * hashes to badge governance actions: Blockfrost exposes no per-tx endpoint
- * for votes or DRep certificates, and looking activity up by a KNOWN DRep
- * id misses per-run DReps (the CI test wallet registers, votes with, and
- * retires a fresh DRep every run). Koios has no CORS headers, so this
- * proxies server-side like /api/governance/drepVotes.
- *
- * Stake/pool certificates are deliberately excluded: the client already
- * badges those from Blockfrost's per-tx detail (`blockfrostCertBadges`),
- * and returning them here would double-badge.
+ * hashes, including votes from credentials that have since retired.
+ * The timeline already displays stake and pool certificates separately.
  */
 
 const TX_HASH_RE = /^[0-9a-f]{64}$/i;
@@ -79,13 +73,13 @@ export default async function handler(
   if (
     !Array.isArray(txHashes) ||
     txHashes.length > MAX_TX_HASHES ||
-    txHashes.some((hash) => typeof hash !== "string" || !TX_HASH_RE.test(hash))
+    !txHashes.every((hash: unknown): hash is string => typeof hash === "string" && TX_HASH_RE.test(hash))
   ) {
     return res.status(400).json({
       error: `txHashes must be an array of up to ${MAX_TX_HASHES} tx hashes`,
     });
   }
-  const base = KOIOS_BASES[String(network ?? "")];
+  const base = koiosBase(network);
   if (!base) {
     return res.status(400).json({ error: "network must be 0 or 1" });
   }
@@ -101,12 +95,10 @@ export default async function handler(
     for (let i = 0; i < hashes.length; i += CHUNK_SIZE) {
       chunks.push(hashes.slice(i, i + CHUNK_SIZE));
     }
-    // Concurrent chunks: at most 10 POSTs (500-hash cap / 50), far under the
-    // public tier's rate limit, and it keeps big timelines snappy.
-    const chunkResults = await Promise.all(
+    // The transport bounds concurrent reads across all chunks and requests.
+    const chunksPromise = Promise.all(
       chunks.map((chunk) =>
-        koiosPost<KoiosTxInfoRow[]>(`${base}/tx_info`, {
-          _tx_hashes: chunk,
+        txInfoRows<KoiosTxInfoRow>(base, chunk, {
           _certs: true,
           _governance: true,
           _inputs: false,
@@ -118,13 +110,24 @@ export default async function handler(
         }),
       ),
     );
-    const rows: KoiosTxInfoRow[] = [];
-    for (const chunkRows of chunkResults) {
-      if (!Array.isArray(chunkRows)) {
-        throw new Error("Koios returned an unexpected payload");
-      }
-      rows.push(...chunkRows);
-    }
+    // The title sweep doesn't depend on tx_info, so it runs alongside it
+    // instead of after it: a cold timeline with votes costs the slower of the
+    // two Koios reads, not their sum. When no transaction turns out to carry
+    // a vote the sweep is wasted for this request, but it is shared and
+    // cached per instance (@/lib/governance/koios), so the next caller gets
+    // it for free. The catch is attached up front so a failed sweep can never
+    // become an unhandled rejection while tx_info is still loading, or when a
+    // tx_info failure means nobody awaits it. This handler reports a failed
+    // sweep only when it has votes to title (the shared cache may still log a
+    // failed refresh it answered from its previous snapshot).
+    const titlesPromise = fetchProposalTitleRows(base).then(
+      (rows) => ({ ok: true as const, rows }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    const chunkResults = await chunksPromise;
+    // This endpoint only returns positive governance matches. Unindexed
+    // hashes, like transactions without governance events, have no badges.
+    const rows = chunkResults.flatMap((result) => result.rows);
 
     const items: TxGovernanceItem[] = [];
     for (const row of rows) {
@@ -149,13 +152,33 @@ export default async function handler(
     // Join proposal titles onto votes (decoration — best-effort).
     if (items.some((item) => item.votes.length > 0)) {
       try {
-        const titleRows = await fetchProposalTitleRows(base);
-        const titleByRef = new Map(
-          titleRows.map((row) => [
-            `${row.proposal_tx_hash.toLowerCase()}#${row.proposal_index}`,
-            row.title,
-          ]),
+        const indexTitles = (rows: readonly KoiosProposalTitleRow[]) =>
+          new Map(
+            rows.map((row) => [
+              `${row.proposal_tx_hash.toLowerCase()}#${row.proposal_index}`,
+              row.title,
+            ]),
+          );
+        const snapshot = await titlesPromise;
+        if (!snapshot.ok) throw snapshot.error;
+        let titleByRef = indexTitles(snapshot.rows);
+        // A vote on a proposal the shared snapshot doesn't know yet gets one
+        // fresher sweep (see PROPOSAL_TITLES_MISS_MAX_AGE_MS).
+        const unknownProposal = items.some((item) =>
+          item.votes.some(
+            (vote) =>
+              !titleByRef.has(
+                `${vote.proposalTxHash.toLowerCase()}#${vote.proposalIndex}`,
+              ),
+          ),
         );
+        if (unknownProposal) {
+          titleByRef = indexTitles(
+            await fetchProposalTitleRows(base, {
+              maxAgeMs: PROPOSAL_TITLES_MISS_MAX_AGE_MS,
+            }),
+          );
+        }
         for (const item of items) {
           for (const vote of item.votes) {
             vote.proposalTitle =

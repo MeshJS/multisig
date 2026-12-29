@@ -1,6 +1,6 @@
-import React, { memo, useState, useEffect } from "react";
+import React, { memo } from "react";
 import { truncateTokenSymbol } from "@/utils/strings";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -443,7 +443,7 @@ const ProxyCard = memo(function ProxyCard({
                   {/* DRep Status */}
                   <div className="space-y-2">
                     <div className="flex items-center gap-2">
-                      {drepInfo?.active ? (
+                      {(drepInfo?.is_active ?? drepInfo?.active) ? (
                         <UserCheck className="h-3 w-3 text-green-500" />
                       ) : (
                         <UserX className="h-3 w-3 text-red-500" />
@@ -451,8 +451,8 @@ const ProxyCard = memo(function ProxyCard({
                       <span className="text-xs font-medium">Status</span>
                     </div>
                     <div className="flex items-center gap-2">
-                      <Badge variant={drepInfo?.active ? "default" : "secondary"}>
-                        {drepInfo?.active ? "Active" : "Inactive"}
+                      <Badge variant={(drepInfo?.is_active ?? drepInfo?.active) ? "default" : "secondary"}>
+                        {(drepInfo?.is_active ?? drepInfo?.active) ? "Active" : "Inactive"}
                       </Badge>
                       {drepInfo?.amount && (
                         <span className="text-xs text-muted-foreground">

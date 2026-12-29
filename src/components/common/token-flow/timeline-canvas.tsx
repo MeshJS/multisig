@@ -24,7 +24,7 @@ import {
 
 import "@xyflow/react/dist/style.css";
 
-import type { TxFlowData } from "@/types/blockfrost";
+import type { TxFlowData } from "@/types/chain";
 import type { AddressLabeler } from "@/types/token-flow";
 import type { Wallet } from "@/types/wallet";
 import useAddressLabels from "@/hooks/useAddressLabels";
@@ -64,12 +64,10 @@ import {
  *
  * Rendering is two-tier: refs carrying store-held `utxos` draw immediately
  * with no network round-trip, then upgrade in place (fees, protocol edges,
- * per-UTxO ports) as the Blockfrost detail arrives. Detail is fetched
+ * per-UTxO ports) as the Koios detail arrives. Detail is fetched
  * **only for transactions in (or near) the viewport** — the controller
  * reports visible tx columns after every pan/step/zoom, and those txs are
- * enriched in small paced batches (Blockfrost 429s the client-direct key
- * on bursts, so the next batch starts only after the previous settles,
- * plus a short breather). Off-screen history keeps its store-data
+ * enriched in small batches with a pause between batches. Off-screen history keeps its store-data
  * rendering until scrolled to; everything fetched stays cached forever.
  *
  * Unlike FlowCanvas this never auto-fits the whole graph: the viewport is
@@ -78,7 +76,7 @@ import {
  * disturbs it.
  */
 
-/** Detail-fetch batch size (each tx costs 2+ Blockfrost requests). */
+/** Detail-fetch batch size. */
 const DEFAULT_BATCH_SIZE = 3;
 /** Breather between detail-fetch batches, for the rate limiter's sake. */
 const BATCH_DELAY_MS = 500;
@@ -255,7 +253,7 @@ export default function TimelineCanvas({
     [ordered],
   );
   // Per-tx governance activity (votes, DRep/committee certs) joined in as
-  // extra badges — Blockfrost's per-tx endpoints don't expose these, and a
+  // extra badges. A
   // known-DRep-id lookup would miss per-run DReps (see the hook docs).
   const govBadgesByTx = useTxGovernanceBadges({
     txHashes: timelineTxHashes,
@@ -295,8 +293,7 @@ export default function TimelineCanvas({
     })),
   });
   // Promote wanted → active in small batches, the next only after the
-  // current settles plus a breather — keeps the client-direct Blockfrost
-  // key under its rate limit even if the user zooms out over everything.
+  // current batch settles, to pace lookups when the user zooms out.
   const settledStamp = queries.map((query) => query.isFetched).join(",");
   useEffect(() => {
     const indexByHash = new Map(newestFirst.map((ref, i) => [ref.txHash, i]));
@@ -323,7 +320,7 @@ export default function TimelineCanvas({
     useMemo(() => {
       const detailByHash = new Map<string, TxFlowData>();
       newestFirst.forEach((ref, index) => {
-        const data = queries[index]?.data as TxFlowData | undefined;
+        const data = queries[index]?.data;
         if (data) detailByHash.set(ref.txHash, data);
       });
       // Full flow when the detail fetch has landed, store-data fallback

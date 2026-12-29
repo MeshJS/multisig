@@ -5,16 +5,21 @@ import { verifyJwt, isBotJwt } from "@/lib/verifyJwt";
 import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
 import { markPayoutsPaid } from "@/lib/task-payout/sync";
-import { getProvider } from "@/utils/get-provider";
-import { addressToNetwork } from "@/utils/multisigSDK";
+import { getKoiosSubmitter } from "@/lib/server/koios/submission";
+import { LedgerRejection, SubmissionUnknown, submissionState } from "@/lib/koios/transactions";
+import { reconcileSubmissions } from "@/lib/server/koios/reconciliation";
+import { resolveServerWallet } from "@/lib/server/walletScriptAddress";
+import type { DbWalletWithLegacy } from "@/types/wallet";
+import { addressToNetwork, stakeKeyHash } from "@/utils/multisigSDK";
 import {
   addUniqueVkeyWitnessToTx,
   createVkeyWitnessFromHex,
   shouldSubmitMultisigTx,
   submitTxWithScriptRecovery,
 } from "@/utils/txSignUtils";
-import { resolvePaymentKeyHash, resolveStakeKeyHash } from "@meshsdk/core";
-import { calculateTxHash } from "@meshsdk/core-csl";
+import { resolvePaymentKeyHash } from "@meshsdk/core";
+import { resolveTxHash as calculateTxHash } from "@meshsdk/core-cst";
+import { nativeScriptReadiness, transactionReadiness } from "@/utils/transactionReadiness";
 import { applyRateLimit, applyBotRateLimit, enforceBodySize } from "@/lib/security/requestGuards";
 import { getClientIP } from "@/lib/security/rateLimit";
 import { getBotWalletAccess } from "@/lib/auth/botAccess";
@@ -62,11 +67,12 @@ export default async function handler(
     return res.status(200).end();
   }
 
-  if (req.method !== "POST") {
+  const statusOnly = req.method === "GET";
+  if (!statusOnly && req.method !== "POST") {
     return res.status(405).json({ error: "Method Not Allowed" });
   }
 
-  if (!enforceBodySize(req, res, 256 * 1024)) {
+  if (!statusOnly && !enforceBodySize(req, res, 256 * 1024)) {
     return;
   }
 
@@ -100,7 +106,7 @@ export default async function handler(
     signature?: unknown;
     key?: unknown;
     broadcast?: unknown;
-    /** Optional stake-key witness for transactions that include a staking certificate. */
+    /** Optional stake-key witness for certificates and reward withdrawals. */
     stakeKey?: unknown;
     stakeSignature?: unknown;
   };
@@ -114,7 +120,7 @@ export default async function handler(
     broadcast: rawBroadcast,
     stakeKey,
     stakeSignature,
-  } = (req.body ?? {}) as SignTransactionRequestBody;
+  } = (statusOnly ? req.query : req.body ?? {}) as SignTransactionRequestBody;
 
   if (typeof walletId !== "string" || walletId.trim() === "") {
     return res.status(400).json({ error: "Missing or invalid walletId" });
@@ -130,11 +136,11 @@ export default async function handler(
     return res.status(400).json({ error: "Missing or invalid address" });
   }
 
-  if (typeof signature !== "string" || signature.trim() === "") {
+  if (!statusOnly && (typeof signature !== "string" || signature.trim() === "")) {
     return res.status(400).json({ error: "Missing or invalid signature" });
   }
 
-  if (typeof key !== "string" || key.trim() === "") {
+  if (!statusOnly && (typeof key !== "string" || key.trim() === "")) {
     return res.status(400).json({ error: "Missing or invalid key" });
   }
 
@@ -189,13 +195,38 @@ export default async function handler(
         .json({ error: "Transaction does not belong to wallet" });
     }
 
+    if (statusOnly) {
+      res.setHeader("Cache-Control", "private, no-store");
+      const [current] = await reconcileSubmissions(db, [transaction], wallet.signersAddresses);
+      const row = current ?? transaction;
+      const outcome = submissionState(row.txJson);
+      return res.status(200).json({
+        submitted: row.state === 1,
+        txHash: row.txHash,
+        submissionStatus: row.state === 1 ? "submitted" : outcome.status,
+        expectedTxHash: outcome.hash,
+      });
+    }
+
     if (transaction.state === 1) {
       return res
         .status(409)
         .json({ error: "Transaction already finalized" });
     }
 
-    if (transaction.signedAddresses.includes(address)) {
+    const outstanding = submissionState(transaction.txJson).hash;
+    if (outstanding) {
+      return res.status(409).json({
+        error: "Submission outcome unknown. Check the transaction status before signing again.",
+        submissionStatus: "unknown",
+        expectedTxHash: outstanding,
+      });
+    }
+
+    const alreadySigned = transaction.signedAddresses.includes(address);
+    const rawStakeKey = typeof stakeKey === "string" ? stakeKey.trim() : "";
+    const rawStakeSignature = typeof stakeSignature === "string" ? stakeSignature.trim() : "";
+    if (alreadySigned && (!rawStakeKey || !rawStakeSignature)) {
       return res
         .status(409)
         .json({ error: "Address has already signed this transaction" });
@@ -228,8 +259,8 @@ export default async function handler(
       return res.status(409).json({ error: proxyAuditError });
     }
 
-    const signatureHex = normalizeHex(signature, "signature");
-    const keyHex = normalizeHex(key, "key");
+    const signatureHex = normalizeHex(signature as string, "signature");
+    const keyHex = normalizeHex(key as string, "key");
 
     let witnessPublicKey: ReturnType<typeof createVkeyWitnessFromHex>["publicKey"];
     let witnessSignature: ReturnType<typeof createVkeyWitnessFromHex>["signature"];
@@ -282,8 +313,9 @@ export default async function handler(
     // The signer's stake key hash must belong to this wallet's signersStakeKeys.
     let stakeWitnessToAdd: ReturnType<typeof createVkeyWitnessFromHex>["witness"] | null = null;
 
-    const rawStakeKey = typeof stakeKey === "string" ? stakeKey.trim() : "";
-    const rawStakeSignature = typeof stakeSignature === "string" ? stakeSignature.trim() : "";
+    const submissionWallet = () => wallet.signersStakeKeys?.some(Boolean)
+      ? resolveServerWallet(wallet as DbWalletWithLegacy, address)
+      : wallet;
 
     if (rawStakeKey && rawStakeSignature) {
       let stakeWitnessDetails: ReturnType<typeof createVkeyWitnessFromHex>;
@@ -314,7 +346,7 @@ export default async function handler(
       for (const stakeAddr of (walletStakeRow?.signersStakeKeys ?? [])) {
         if (typeof stakeAddr === "string" && stakeAddr.trim()) {
           try {
-            validStakeKeyHashes.add(resolveStakeKeyHash(stakeAddr).toLowerCase());
+            validStakeKeyHashes.add(stakeKeyHash(stakeAddr).toLowerCase());
           } catch {
             // skip malformed stake address
           }
@@ -324,6 +356,12 @@ export default async function handler(
         return res.status(403).json({ error: "Stake key is not a staking key for this wallet" });
       }
 
+      // An existing approval may only be supplemented with a missing witness
+      // for an unsatisfied stake script on this same transaction.
+      if (alreadySigned && !nativeScriptReadiness(storedTxHex, submissionWallet())
+        .missingStakeKeyHashes.includes(stakeWitnessDetails.keyHashHex)) {
+        return res.status(409).json({ error: "This stake signature is not required or was already recorded" });
+      }
       stakeWitnessToAdd = stakeWitnessDetails.witness;
     }
 
@@ -331,7 +369,7 @@ export default async function handler(
     let vkeyWitnesses: ReturnType<typeof addUniqueVkeyWitnessToTx>["vkeyWitnesses"];
     try {
       const mergeResult = addUniqueVkeyWitnessToTx(storedTxHex, witnessToAdd);
-      if (!mergeResult.witnessAdded) {
+      if (!mergeResult.witnessAdded && !alreadySigned) {
         return res
           .status(409)
           .json({ error: "Witness for this address already exists" });
@@ -347,6 +385,9 @@ export default async function handler(
     if (stakeWitnessToAdd) {
       try {
         const stakeMerge = addUniqueVkeyWitnessToTx(txHexForUpdate, stakeWitnessToAdd);
+        if (alreadySigned && !stakeMerge.witnessAdded) {
+          return res.status(409).json({ error: "Stake signature already recorded" });
+        }
         txHexForUpdate = stakeMerge.txHex;
         vkeyWitnesses = stakeMerge.vkeyWitnesses;
       } catch (error: unknown) {
@@ -398,6 +439,9 @@ export default async function handler(
     let nextState = transaction.state;
     let finalTxHash = transaction.txHash ?? undefined;
     let submissionError: string | undefined;
+    let expectedTxHash: string | undefined;
+    let rejected = false;
+    let pendingReason: string | undefined;
 
     const resolveNetworkId = (): number => {
       const candidateAddresses = Array.isArray(wallet.signersAddresses)
@@ -432,16 +476,27 @@ export default async function handler(
     ) {
       try {
         const network = resolveNetworkId();
-        const provider = getProvider(network);
-        const submitResult = await submitTxWithScriptRecovery({
-          txHex: txHexForUpdate,
-          submitter: provider,
-          appWallet: wallet,
+        const provider = getKoiosSubmitter(network);
+        const appWallet = submissionWallet();
+        const readiness = await transactionReadiness(
+          txHexForUpdate,
+          true,
+          provider,
           network,
-        });
-        finalTxHash = submitResult.txHash;
-        txHexForUpdate = submitResult.txHex;
-        nextState = 1;
+          appWallet,
+        );
+        pendingReason = readiness.nativeIssue;
+        if (readiness.ready) {
+          const submitResult = await submitTxWithScriptRecovery({
+            txHex: txHexForUpdate,
+            submitter: provider,
+            appWallet,
+            network,
+          });
+          finalTxHash = submitResult.txHash;
+          txHexForUpdate = submitResult.txHex;
+          nextState = 1;
+        }
       } catch (error: unknown) {
         const err = toError(error);
         console.error("Error submitting signed transaction", {
@@ -449,6 +504,8 @@ export default async function handler(
           error: err,
         });
         submissionError = err.message ?? "Failed to submit transaction";
+        if (error instanceof SubmissionUnknown) expectedTxHash = error.hash;
+        rejected = error instanceof LedgerRejection;
       }
     }
 
@@ -474,6 +531,8 @@ export default async function handler(
           txHash: (finalTxHash ?? txHashHex).toLowerCase(),
           bodyHash: txHashHex,
           submissionError: submissionError ?? null,
+          ...(expectedTxHash ? { submissionStatus: "unknown", expectedTxHash } : {}),
+          ...(rejected ? { submissionStatus: "rejected" } : {}),
         },
       };
       txJsonForUpdate = JSON.stringify(enrichedTxJson);
@@ -566,9 +625,33 @@ export default async function handler(
       console.error("Failed to enqueue threshold notifications", toError(error));
     }
 
+    if (expectedTxHash) {
+      // Save the witness before checking the chain. Never repeat the POST.
+      const [checked] = await reconcileSubmissions(db, [updatedTransaction], wallet.signersAddresses);
+      if (checked?.state === 1 && checked.txHash === expectedTxHash) {
+        return res.status(200).json({ transaction: checked, submitted: true, txHash: expectedTxHash });
+      }
+      if (checked && submissionState(checked.txJson).status === "rejected") {
+        return res.status(502).json({
+          error: "On-chain script validation failed",
+          submissionStatus: "rejected",
+          submitted: false,
+          transaction: checked,
+        });
+      }
+      return res.status(502).json({
+        error: "Transaction witness recorded. Submission is unconfirmed. Check status before retrying.",
+        transaction: updatedTransaction,
+        submitted: false,
+        submissionStatus: "unknown",
+        expectedTxHash,
+        submissionError,
+      });
+    }
     if (submissionError) {
       return res.status(502).json({
         error: "Transaction witness recorded, but submission to network failed",
+        ...(rejected ? { submissionStatus: "rejected" } : {}),
         transaction: updatedTransaction,
         submitted: false,
         txHash: finalTxHash,
@@ -579,6 +662,7 @@ export default async function handler(
     return res.status(200).json({
       transaction: updatedTransaction,
       submitted: nextState === 1,
+      ...(pendingReason ? { pendingReason } : {}),
       txHash: finalTxHash,
     });
   } catch (error: unknown) {

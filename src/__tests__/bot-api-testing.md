@@ -57,8 +57,7 @@
 - `CI_MNEMONIC_1` (space-separated words)
 - `CI_MNEMONIC_2` (space-separated words)
 - `CI_MNEMONIC_3` (space-separated words)
-- `CI_BLOCKFROST_PREPROD_API_KEY` (required; transfer and signing scenarios use live preprod data)
-- `CI_BLOCKFROST_MAINNET_API_KEY` (optional; only needed if smoke coverage is expanded to mainnet-dependent routes)
+- `KOIOS_TOKEN` (optional runtime token for live Preprod reads, evaluation and submission)
 
 ### Runtime flags used by the workflow
 

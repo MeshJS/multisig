@@ -11,6 +11,8 @@ import { useReducedMotion } from "@/hooks/useReducedMotion";
  * - SSR-safe: the first paint is an empty string (matches server output), so
  *   there is no hydration mismatch; animation only starts after mount.
  * - All timers are cleared on unmount / dependency change.
+ * - Holds the height of its longest phrase from the first (server) paint, so
+ *   typing never moves the content below it (see the render).
  */
 export function Typewriter({
   phrases,
@@ -82,17 +84,41 @@ export function Typewriter({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reduced, phrases.join(""), typeMs, deleteMs, holdMs, startDelayMs]);
 
+  const caret = (animate: boolean) => (
+    <span
+      aria-hidden="true"
+      className={cn(
+        "ml-0.5 inline-block w-[1px] -translate-y-[1px] self-stretch border-r-2 border-current align-middle",
+        animate && (reduced ? "opacity-70" : "animate-pulse"),
+      )}
+      style={{ height: "1em" }}
+    />
+  );
+
+  // Every phrase is laid out invisibly in the same grid cell as the typed text,
+  // so the cell is as tall as the longest phrase at the current width. Without
+  // it the box grew and shrank by a line whenever a phrase wrapped (phone
+  // widths), shifting everything below the hero — including the section a
+  // /about#developers-and-bots reader had just been scrolled to. A typed prefix
+  // never wraps onto more lines than its full phrase, so the reserve is enough.
+  const cell = "col-start-1 row-start-1 whitespace-pre-wrap break-words";
   return (
-    <span className={cn("whitespace-pre-wrap break-words", className)}>
-      {text}
-      <span
-        aria-hidden="true"
-        className={cn(
-          "ml-0.5 inline-block w-[1px] -translate-y-[1px] self-stretch border-r-2 border-current align-middle",
-          reduced ? "opacity-70" : "animate-pulse",
-        )}
-        style={{ height: "1em" }}
-      />
+    <span className={cn("inline-grid min-w-0", className)}>
+      {phrases.map((phrase, i) => (
+        <span
+          key={i}
+          aria-hidden="true"
+          data-typewriter-reserve=""
+          className={cn(cell, "invisible")}
+        >
+          {phrase}
+          {caret(false)}
+        </span>
+      ))}
+      <span data-typewriter-text="" className={cell}>
+        {text}
+        {caret(true)}
+      </span>
     </span>
   );
 }

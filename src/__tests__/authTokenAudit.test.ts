@@ -238,7 +238,7 @@ describe("auditAuthTokenBurn", () => {
 
   it("fails closed when the proxy balance cannot be fetched", async () => {
     const fetchProxyUtxos = jest.fn(async (_address: string): Promise<never[]> => {
-      throw new Error("blockfrost down");
+      throw new Error("koios down");
     });
     const message = await auditAuthTokenBurn({
       txCbor: burnTx,

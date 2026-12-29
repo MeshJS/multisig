@@ -101,9 +101,8 @@ describe("addTransaction bot API", () => {
     expect(assertBotWalletAccessMock).not.toHaveBeenCalled();
   });
 
-  it("returns 403 when bot wallet access fails", async () => {
-    (assertBotWalletAccessMock as any).mockRejectedValue(new Error("no access"));
-    const req = {
+  const addRequest = () =>
+    ({
       method: "POST",
       headers: makeBearerAuth(),
       body: {
@@ -112,10 +111,31 @@ describe("addTransaction bot API", () => {
         txCbor: "deadbeef",
         txJson: "{}",
       },
-    } as unknown as NextApiRequest;
+    }) as unknown as NextApiRequest;
+
+  it("returns 403 when the bot has no grant for the wallet", async () => {
+    const { BotAccessError } = await import("@/lib/auth/botAccess");
+    (assertBotWalletAccessMock as any).mockRejectedValue(
+      new BotAccessError(403, "Bot not allowed for this wallet"),
+    );
     const res = createMockResponse();
-    await handler(req, res);
+    await handler(addRequest(), res);
     expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({ error: "Bot not allowed for this wallet" });
+    expect(createTransactionMock).not.toHaveBeenCalled();
+  });
+
+  it("answers a database failure during the grant lookup with 500, not 403 and the driver's message", async () => {
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    (assertBotWalletAccessMock as any).mockRejectedValue(
+      new Error("Can't reach database server at `db.internal.example:5432`"),
+    );
+    const res = createMockResponse();
+    await handler(addRequest(), res);
+    expect(res.status).toHaveBeenCalledWith(500);
+    expect(res.json).toHaveBeenCalledWith({ error: "Internal server error" });
+    expect(createTransactionMock).not.toHaveBeenCalled();
+    consoleError.mockRestore();
   });
 
   it("creates pending transaction for authorized bot", async () => {

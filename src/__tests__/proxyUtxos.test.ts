@@ -6,24 +6,58 @@ import {
   selectProxyUtxosForOutputs,
 } from "@/lib/server/proxyUtxos";
 
+const HASH_A = "a".repeat(64);
+
 const mkUtxo = (
   address: string,
   amount: UTxO["output"]["amount"],
-  txHash = "aa",
+  txHash = HASH_A,
   outputIndex = 0,
 ): UTxO =>
   ({
     input: { txHash, outputIndex },
     output: { address, amount },
-  }) as UTxO;
+  });
 
 describe("proxyUtxos", () => {
+  it("refuses a ref whose txHash is not a transaction hash, before any chain call", async () => {
+    for (const txHash of ["aa", "../accounts/stake_test1u", `${HASH_A}/../x`, `${"g".repeat(64)}`]) {
+      let calls = 0;
+      const result = await resolveCollateralRefFromChain({
+        network: 0,
+        collateralRef: { txHash, outputIndex: 0 },
+        provider: {
+          fetchUTxOs: async () => [],
+          fetchAddressUTxOs: async () => {
+            calls++;
+            return [];
+          },
+        },
+      });
+      expect(result).toEqual({ error: expect.stringContaining("64 hex characters"), status: 400 });
+      expect(calls).toBe(0);
+    }
+  });
+
+  it("rejects a historical output that is no longer live", async () => {
+    const result = await resolveCollateralRefFromChain({
+      network: 0,
+      collateralRef: { txHash: HASH_A, outputIndex: 0 },
+      provider: {
+        fetchUTxOs: async () => [mkUtxo("addr_test", [{ unit: "lovelace", quantity: "6000000" }])],
+        fetchAddressUTxOs: async () => [mkUtxo("addr_test", [], HASH_A, 1)],
+      },
+    });
+    expect(result).toMatchObject({ status: 400, error: expect.stringContaining("already spent") });
+  });
+
   it("rejects collateral below 5 ADA", async () => {
     const result = await resolveCollateralRefFromChain({
       network: 0,
-      collateralRef: { txHash: "aa", outputIndex: 0 },
+      collateralRef: { txHash: HASH_A, outputIndex: 0 },
       provider: {
-        fetchUTxOs: async () => [
+        fetchUTxOs: async () => [mkUtxo("addr_test", [])],
+        fetchAddressUTxOs: async () => [
           mkUtxo("addr_test", [{ unit: "lovelace", quantity: "4999999" }]),
         ],
       },
@@ -38,10 +72,11 @@ describe("proxyUtxos", () => {
   it("rejects collateral at an unexpected address", async () => {
     const result = await resolveCollateralRefFromChain({
       network: 0,
-      collateralRef: { txHash: "aa", outputIndex: 0 },
+      collateralRef: { txHash: HASH_A, outputIndex: 0 },
       expectedAddress: "addr_test_signer",
       provider: {
-        fetchUTxOs: async () => [
+        fetchUTxOs: async () => [mkUtxo("addr_test", [])],
+        fetchAddressUTxOs: async () => [
           mkUtxo("addr_test_wallet_script", [{ unit: "lovelace", quantity: "6000000" }]),
         ],
       },
@@ -56,10 +91,11 @@ describe("proxyUtxos", () => {
   it("rejects collateral with native assets", async () => {
     const result = await resolveCollateralRefFromChain({
       network: 0,
-      collateralRef: { txHash: "aa", outputIndex: 0 },
+      collateralRef: { txHash: HASH_A, outputIndex: 0 },
       expectedAddress: "addr_test_signer",
       provider: {
-        fetchUTxOs: async () => [
+        fetchUTxOs: async () => [mkUtxo("addr_test", [])],
+        fetchAddressUTxOs: async () => [
           mkUtxo("addr_test_signer", [
             { unit: "lovelace", quantity: "6000000" },
             { unit: "policy.asset", quantity: "1" },

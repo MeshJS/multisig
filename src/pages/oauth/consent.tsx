@@ -144,7 +144,7 @@ export default function OAuthConsentPage({
 
   if (!request) {
     return (
-      <main className="mx-auto flex w-full max-w-lg flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
+      <div className="mx-auto flex w-full max-w-lg flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
           <AlertTitle>Invalid or expired request</AlertTitle>
@@ -153,12 +153,12 @@ export default function OAuthConsentPage({
             again from the application you were using.
           </AlertDescription>
         </Alert>
-      </main>
+      </div>
     );
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-lg flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
+    <div className="mx-auto flex w-full max-w-lg flex-1 flex-col gap-4 p-4 md:gap-8 md:p-8">
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
@@ -299,6 +299,6 @@ export default function OAuthConsentPage({
           </Button>
         </CardFooter>
       </Card>
-    </main>
+    </div>
   );
 }

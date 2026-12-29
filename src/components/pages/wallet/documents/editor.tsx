@@ -164,9 +164,9 @@ export default function PageDocumentEditor() {
   }
   if (!document) {
     return (
-      <main className="mx-auto w-full max-w-5xl p-8">
+      <div className="mx-auto w-full max-w-5xl p-8">
         <p className="text-sm text-muted-foreground">Document not found.</p>
-      </main>
+      </div>
     );
   }
 
@@ -185,7 +185,7 @@ export default function PageDocumentEditor() {
         : "saved";
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
+    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-3 sm:p-4 md:gap-6 lg:gap-8 lg:p-8">
       <PageHeader
         pageTitle={`Editing ${document.title}`}
         backUrl={`/wallets/${walletId}/documents/${documentId}`}
@@ -340,6 +340,6 @@ export default function PageDocumentEditor() {
           Version history
         </Link>
       </p>
-    </main>
+    </div>
   );
 }

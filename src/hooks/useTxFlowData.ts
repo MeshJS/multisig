@@ -1,47 +1,21 @@
 import { useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import type { BlockfrostProvider } from "@meshsdk/core";
 
 import type {
-  BlockfrostTxInfo,
-  BlockfrostTxUtxos,
+  ChainTxUtxos,
   TxFlowData,
-} from "@/types/blockfrost";
+} from "@/types/chain";
 import type { ResolvedInputMap } from "@/utils/token-flow";
 import { resolvedInputKey } from "@/utils/token-flow";
 import { getProvider } from "@/utils/get-provider";
 import { useSiteStore } from "@/lib/zustand/site";
 
-/**
- * Fetches everything the token-flow visualization needs for one on-chain
- * transaction: /txs/{hash} + /txs/{hash}/utxos, plus the certificate /
- * withdrawal detail endpoints when the tx info says they're present
- * (typically 2 requests, worst case 6). Exported standalone so future
- * callers (e.g. the transaction builder) can use queryClient.fetchQuery.
- */
+/** Koios returns inputs, outputs and certificates in one transaction lookup. */
 export async function fetchTxFlowData(
-  provider: BlockfrostProvider,
+  provider: Pick<ReturnType<typeof getProvider>, "fetchTxFlowData">,
   txHash: string,
 ): Promise<TxFlowData> {
-  const [info, utxos] = (await Promise.all([
-    provider.get(`/txs/${txHash}`),
-    provider.get(`/txs/${txHash}/utxos`),
-  ])) as [BlockfrostTxInfo, BlockfrostTxUtxos];
-
-  const [withdrawals, delegations, stakes, poolUpdates] = await Promise.all([
-    info.withdrawal_count > 0
-      ? provider.get(`/txs/${txHash}/withdrawals`)
-      : undefined,
-    info.delegation_count > 0
-      ? provider.get(`/txs/${txHash}/delegations`)
-      : undefined,
-    info.stake_cert_count > 0 ? provider.get(`/txs/${txHash}/stakes`) : undefined,
-    info.pool_update_count > 0
-      ? provider.get(`/txs/${txHash}/pool_updates`)
-      : undefined,
-  ]);
-
-  return { info, utxos, withdrawals, delegations, stakes, poolUpdates };
+  return provider.fetchTxFlowData(txHash);
 }
 
 /**
@@ -90,7 +64,7 @@ export function useResolvedInputs(
     queries: uniqueHashes.map((hash) => ({
       queryKey: ["tx-utxos", network, hash],
       queryFn: async () =>
-        (await getProvider(network).get(`/txs/${hash}/utxos`)) as BlockfrostTxUtxos,
+        (await getProvider(network).get(`/txs/${hash}/utxos`)) as ChainTxUtxos,
       enabled: opts?.enabled ?? true,
       staleTime: Infinity,
       gcTime: Infinity,

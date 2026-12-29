@@ -4,7 +4,7 @@ import useAppWallet from "@/hooks/useAppWallet";
 import useActiveWallet from "@/hooks/useActiveWallet";
 import { useSiteStore } from "@/lib/zustand/site";
 import { getTxBuilder } from "@/utils/get-tx-builder";
-import { getDRepIds } from "@meshsdk/core-cst";
+
 import useTransaction from "@/hooks/useTransaction";
 import DRepForm from "./drepForm";
 import { getDRepMetadata } from "./drepMetadata";
@@ -14,13 +14,14 @@ import router from "next/router";
 import useMultisigWallet from "@/hooks/useMultisigWallet";
 import { useProxy } from "@/hooks/useProxy";
 import { MeshProxyContract } from "@/components/multisig/proxy/offchain";
+import { ProxyModeNotice } from "@/components/multisig/proxy/ProxyModeNotice";
+import { proxyModeBlockedMessage, resolveProxyMode } from "@/lib/proxy/proxyMode";
 import { api } from "@/utils/api";
-import { getProvider } from "@/utils/get-provider";
-import { applyDRepCert } from "@/lib/tx-builders/buildDRepCertTx";
+import { useToast } from "@/hooks/use-toast";
 
-interface PutResponse {
-  url: string;
-}
+import { applyDRepCert } from "@/lib/tx-builders/buildDRepCertTx";
+import { pinJsonDocument } from "@/lib/governance/pinDocument";
+import { getFriendlyError } from "@/utils/errors";
 
 interface UpdateDRepProps {
   onClose?: () => void;
@@ -33,14 +34,15 @@ export default function UpdateDRep({ onClose }: UpdateDRepProps = {}) {
   const loading = useSiteStore((state) => state.loading);
   const setLoading = useSiteStore((state) => state.setLoading);
   const { newTransaction } = useTransaction();
+  const { toast } = useToast();
   const { multisigWallet } = useMultisigWallet();
-  const { isProxyEnabled, selectedProxyId } = useProxy();
+  const { selectedProxyId } = useProxy();
 
   // UTxO selection state
   const [manualUtxos, setManualUtxos] = useState<UTxO[]>([]);
 
   // Get proxies for proxy mode
-  const { data: proxies } = api.proxy.getProxiesByUserOrWallet.useQuery(
+  const { data: proxies, isError: proxiesLoadFailed } = api.proxy.getProxiesByUserOrWallet.useQuery(
     { 
       walletId: appWallet?.id || undefined,
       userAddress: userAddress || undefined,
@@ -48,8 +50,15 @@ export default function UpdateDRep({ onClose }: UpdateDRepProps = {}) {
     { enabled: !!(appWallet?.id || userAddress) }
   );
 
-  // Check if we have valid proxy data (proxy enabled, selected, proxies exist, and selected proxy is found)
-  const hasValidProxy = !!(isProxyEnabled && selectedProxyId && proxies && proxies.length > 0 && proxies.find((p: any) => p.id === selectedProxyId));
+  // A selected proxy that hasn't loaded or isn't this wallet's blocks the
+  // action instead of falling back to the wallet's own DRep (see resolveProxyMode).
+  const proxyMode = resolveProxyMode({
+    selectedProxyId,
+    proxies,
+    loadFailed: proxiesLoadFailed,
+  });
+  const hasValidProxy = proxyMode.kind === "proxy";
+  const proxyBlockedMessage = proxyModeBlockedMessage(proxyMode);
 
   // Helper function to get multisig inputs (like in register component)
   const getMsInputs = useCallback(async (): Promise<{ utxos: UTxO[]; walletAddress: string }> => {
@@ -89,20 +98,13 @@ export default function UpdateDRep({ onClose }: UpdateDRepProps = {}) {
       appWallet,
     );
 
-    // Upload the compacted JSON-LD (readable format)
-    const rawResponse = await fetch("/api/pinata-storage/put", {
-      method: "POST",
-      headers: {
-        Accept: "application/json",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        pathname: `drep/${formState.givenName}.jsonld`,
-        value: JSON.stringify(metadataResult.compacted, null, 2), // Pretty print for readability
-      }),
-    });
-    const res = (await rawResponse.json()) as PutResponse;
-    const anchorUrl = res.url;
+    // Upload the compacted JSON-LD (readable format). Throws with a readable
+    // reason if the pin fails, so no certificate is built without an anchor.
+    const anchorUrl = await pinJsonDocument(
+      `drep/${formState.givenName}.jsonld`,
+      JSON.stringify(metadataResult.compacted, null, 2), // Pretty print for readability
+      "Metadata",
+    );
 
     // Return the raw JSON-LD object; the hash is computed deterministically inside the tx builder
     return { anchorUrl, anchorJson: metadataResult.compacted };
@@ -112,21 +114,16 @@ export default function UpdateDRep({ onClose }: UpdateDRepProps = {}) {
     if (!activeWallet || !userAddress || !appWallet) {
       throw new Error("Wallet not connected");
     }
-    if (!hasValidProxy) {
-      // Fall back to standard update if no valid proxy
+    if (proxyMode.kind !== "proxy") {
+      // updateDrep() refuses a blocked mode itself; with no proxy selected
+      // this is the standard update the user asked for.
       return updateDrep();
     }
+    const proxy = proxyMode.proxy;
 
     setLoading(true);
 
     try {
-      // Get the selected proxy
-      const proxy = proxies?.find((p: any) => p.id === selectedProxyId);
-      if (!proxy) {
-        // Fall back to standard update if proxy not found
-        return updateDrep();
-      }
-
       // Create anchor metadata
       const { anchorUrl, anchorJson } = await createAnchor();
 
@@ -164,6 +161,14 @@ export default function UpdateDRep({ onClose }: UpdateDRepProps = {}) {
       }
     } catch (error) {
       console.error("Proxy DRep update error:", error);
+      // DRepForm only logs a rejected submit, so this toast is the user's
+      // only sign that nothing was created (e.g. the metadata pin failed).
+      toast({
+        title: "Update Failed",
+        description: getFriendlyError(error),
+        variant: "destructive",
+        duration: 10000,
+      });
       throw error;
     } finally {
       setLoading(false);
@@ -171,6 +176,10 @@ export default function UpdateDRep({ onClose }: UpdateDRepProps = {}) {
   }
 
   async function updateDrep(): Promise<void> {
+    if (proxyBlockedMessage) {
+      toast({ ...proxyBlockedMessage, variant: "destructive", duration: 5000 });
+      throw new Error(proxyBlockedMessage.description);
+    }
     if (!activeWallet || !userAddress || !appWallet)
       throw new Error("Wallet not connected");
 
@@ -197,7 +206,7 @@ export default function UpdateDRep({ onClose }: UpdateDRepProps = {}) {
       if (!multisigScriptCbor && !appScriptCbor) {
         throw new Error("Script CBOR not found");
       }
-      scriptCbor = multisigWallet.getKeysByRole(3) ? (multisigScriptCbor || appScriptCbor!) : (appScriptCbor || multisigScriptCbor!);
+      scriptCbor = multisigWallet.getKeysByRole(3) ? (multisigScriptCbor || appScriptCbor) : (appScriptCbor || multisigScriptCbor!);
       changeAddress = multisigScript.address;
     } else {
       // Legacy wallet: use appWallet values (computed with input order preserved)
@@ -246,6 +255,14 @@ export default function UpdateDRep({ onClose }: UpdateDRepProps = {}) {
       }
     } catch (e) {
       console.error(e);
+      // Previously swallowed: a failed metadata pin or tx build left the form
+      // looking as if nothing had happened.
+      toast({
+        title: "Update Failed",
+        description: getFriendlyError(e),
+        variant: "destructive",
+        duration: 10000,
+      });
     }
     setLoading(false);
   }
@@ -260,6 +277,7 @@ export default function UpdateDRep({ onClose }: UpdateDRepProps = {}) {
           </h1>
         </div>
       )}
+      <ProxyModeNotice mode={proxyMode} className="mb-4" />
       {appWallet && (
         <DRepForm
           _imageUrl={""}

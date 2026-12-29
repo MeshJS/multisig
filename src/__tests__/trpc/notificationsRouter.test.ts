@@ -29,8 +29,12 @@ const makeMockDb = () => ({
     upsert: jest.fn(),
   },
   emailVerificationToken: {
-    create: jest.fn(),
+    create: jest.fn(async (_args: unknown): Promise<unknown> => ({ id: "token-new" })),
     updateMany: jest.fn(),
+    deleteMany: jest.fn(async (_args: unknown): Promise<unknown> => ({ count: 1 })),
+    // No earlier sends unless a test says otherwise.
+    findFirst: jest.fn(async (_args: unknown): Promise<unknown> => null),
+    count: jest.fn(async (_args: unknown): Promise<number> => 0),
   },
   notificationDelivery: { upsert: jest.fn() },
   transaction: { findUnique: jest.fn() },
@@ -302,7 +306,7 @@ describe("notification router", () => {
       mockDb.walletSignerNotificationSetting.findUnique.mockResolvedValueOnce(
         storedSetting() as never,
       );
-      mockDb.emailVerificationToken.create.mockResolvedValueOnce({} as never);
+      mockDb.emailVerificationToken.create.mockResolvedValueOnce({ id: "token-1" } as never);
       mockDb.notificationDelivery.upsert.mockResolvedValueOnce(
         { id: "delivery-1" } as never,
       );
@@ -334,6 +338,169 @@ describe("notification router", () => {
           }),
         }),
       );
+    });
+
+    describe("send limits", () => {
+      const sendFor = (mockDb: MockDb) =>
+        callerFor(mockDb).notification.sendVerificationEmail({
+          walletId: WALLET_ID,
+          signerAddress: SIGNER,
+        });
+
+      const withUnverifiedEmail = (mockDb: MockDb) => {
+        mockDb.wallet.findUnique.mockResolvedValueOnce(wallet() as never);
+        mockDb.walletSignerNotificationSetting.findUnique.mockResolvedValueOnce(
+          storedSetting({
+            email: "Stranger+1@Example.com",
+            emailNormalized: "stranger+1@example.com",
+            emailVerifiedAt: null,
+          }) as never,
+        );
+        mockDb.notificationDelivery.upsert.mockResolvedValue(
+          { id: "delivery-1" } as never,
+        );
+      };
+
+      const countWheres = (mockDb: MockDb) =>
+        mockDb.emailVerificationToken.count.mock.calls.map(
+          (call) => (call[0] as { where: Record<string, unknown> }).where,
+        );
+
+      const expectRefusedAndWithdrawn = (mockDb: MockDb) => {
+        // The claim row was written (so parallel requests see it) and then
+        // withdrawn; nothing was queued for delivery.
+        expect(mockDb.emailVerificationToken.deleteMany).toHaveBeenCalledWith({
+          where: { id: "token-new" },
+        });
+        expect(mockDb.notificationDelivery.upsert).not.toHaveBeenCalled();
+      };
+
+      it("refuses a resend within the cooldown and mails nothing", async () => {
+        const mockDb = makeMockDb();
+        withUnverifiedEmail(mockDb);
+        mockDb.emailVerificationToken.findFirst.mockResolvedValueOnce({
+          createdAt: new Date(Date.now() - 10_000),
+        } as never);
+
+        await expect(sendFor(mockDb)).rejects.toMatchObject({
+          code: "TOO_MANY_REQUESTS",
+          message: expect.stringMatching(/send another in \d+ seconds?\./),
+        });
+        expectRefusedAndWithdrawn(mockDb);
+      });
+
+      it("refuses once the recipient mailbox has had its quota from any wallet", async () => {
+        const mockDb = makeMockDb();
+        withUnverifiedEmail(mockDb);
+        // This signer has never sent one, but other wallets already mailed
+        // the same stranger: the per-recipient cap is what stops a caller
+        // who spins up fresh wallets to get past the per-signer one.
+        mockDb.emailVerificationToken.count.mockImplementation((async (args: {
+          where: Record<string, unknown>;
+        }) => ("OR" in args.where ? 5 : 0)) as never);
+
+        await expect(sendFor(mockDb)).rejects.toMatchObject({
+          code: "TOO_MANY_REQUESTS",
+          message: expect.stringContaining("sent to this address"),
+        });
+        expectRefusedAndWithdrawn(mockDb);
+      });
+
+      it("refuses once this signer has used its own quota", async () => {
+        const mockDb = makeMockDb();
+        withUnverifiedEmail(mockDb);
+        mockDb.emailVerificationToken.count.mockImplementation((async (args: {
+          where: Record<string, unknown>;
+        }) => ("walletId" in args.where ? 5 : 0)) as never);
+
+        await expect(sendFor(mockDb)).rejects.toMatchObject({
+          code: "TOO_MANY_REQUESTS",
+          message: expect.stringContaining("for this wallet"),
+        });
+        expectRefusedAndWithdrawn(mockDb);
+      });
+
+      it("counts only OTHER rows, after writing its own claim", async () => {
+        const mockDb = makeMockDb();
+        withUnverifiedEmail(mockDb);
+
+        await sendFor(mockDb);
+
+        const createOrder =
+          mockDb.emailVerificationToken.create.mock.invocationCallOrder[0]!;
+        for (const order of [
+          ...mockDb.emailVerificationToken.count.mock.invocationCallOrder,
+          ...mockDb.emailVerificationToken.findFirst.mock.invocationCallOrder,
+        ]) {
+          expect(order).toBeGreaterThan(createOrder);
+        }
+        for (const where of countWheres(mockDb)) {
+          expect(where.id).toEqual({ not: "token-new" });
+        }
+        expect(mockDb.emailVerificationToken.findFirst).toHaveBeenCalledWith({
+          where: { id: { not: "token-new" }, walletId: WALLET_ID, signerAddress: SIGNER },
+          orderBy: { createdAt: "desc" },
+          select: { createdAt: true },
+        });
+        expect(mockDb.emailVerificationToken.deleteMany).not.toHaveBeenCalled();
+      });
+
+      it("scopes the per-signer count to this wallet and signer over the last 24h", async () => {
+        const mockDb = makeMockDb();
+        withUnverifiedEmail(mockDb);
+
+        await sendFor(mockDb);
+
+        const signerWhere = countWheres(mockDb).find((w) => "walletId" in w) as {
+          walletId: string;
+          signerAddress: string;
+          createdAt: { gte: Date };
+        };
+        expect(signerWhere.walletId).toBe(WALLET_ID);
+        expect(signerWhere.signerAddress).toBe(SIGNER);
+        const windowMs = Date.now() - signerWhere.createdAt.gte.getTime();
+        expect(Math.abs(windowMs - 24 * 60 * 60 * 1000)).toBeLessThan(1000);
+      });
+
+      it("counts per-recipient sends across wallets and +tag variants over the last 24h", async () => {
+        const mockDb = makeMockDb();
+        withUnverifiedEmail(mockDb);
+
+        await sendFor(mockDb);
+
+        const where = countWheres(mockDb).find((w) => "OR" in w) as {
+          OR: unknown[];
+          createdAt: { gte: Date };
+        };
+        // Not scoped to this wallet — that would let a new wallet start over.
+        expect(where).not.toHaveProperty("walletId");
+        expect(where.OR).toEqual([
+          { emailNormalized: "stranger@example.com" },
+          {
+            AND: [
+              { emailNormalized: { startsWith: "stranger+" } },
+              { emailNormalized: { endsWith: "@example.com" } },
+            ],
+          },
+        ]);
+        const windowMs = Date.now() - where.createdAt.gte.getTime();
+        expect(Math.abs(windowMs - 24 * 60 * 60 * 1000)).toBeLessThan(1000);
+      });
+
+      it("sends again once the cooldown has passed and the quotas have room", async () => {
+        const mockDb = makeMockDb();
+        withUnverifiedEmail(mockDb);
+        mockDb.emailVerificationToken.findFirst.mockResolvedValueOnce({
+          createdAt: new Date(Date.now() - 61_000),
+        } as never);
+        mockDb.emailVerificationToken.count.mockResolvedValue(4 as never);
+
+        await expect(sendFor(mockDb)).resolves.toMatchObject({
+          deliveryId: "delivery-1",
+        });
+        expect(mockDb.emailVerificationToken.deleteMany).not.toHaveBeenCalled();
+        expect(mockDb.notificationDelivery.upsert).toHaveBeenCalledTimes(1);
+      });
     });
   });
 

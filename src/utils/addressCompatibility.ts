@@ -13,6 +13,12 @@ export type ResolvedKeyHash = {
  * this helper instead of `resolvePaymentKeyHash` directly.
  */
 export function resolveKeyHash(address: string): ResolvedKeyHash {
+  // Mesh can also return a hash for a reward address via the payment resolver.
+  // Identify reward addresses first so their role is independent of encoding.
+  const normalized = normalizeStakeAddress(address);
+  if (/^stake(_test)?1/.test(normalized)) {
+    return { keyHash: resolveStakeKeyHash(normalized), type: "staking" };
+  }
   try {
     return { keyHash: resolvePaymentKeyHash(address), type: "payment" };
   } catch {
@@ -25,6 +31,28 @@ export function tryResolveKeyHash(address: string): ResolvedKeyHash | null {
     return resolveKeyHash(address);
   } catch {
     return null;
+  }
+}
+
+/**
+ * Whether `address` is a well-formed, canonical bech32 Cardano address — a
+ * payment (`addr`/`addr_test`) or reward (`stake`/`stake_test`) address.
+ * CIP-8 sign-in accepts both kinds, so this deliberately does not narrow to
+ * payment addresses.
+ *
+ * The prefix test comes first because other bech32 ids (pool1…, drep1…)
+ * carry valid checksums too. Decoding catches typos and malformed payloads,
+ * but `Address.fromBech32` does not check the prefix against the header
+ * byte: `stake_test1…` wrapping a base-address payload, or `addr1…` wrapping
+ * a testnet header, both decode. Re-encoding and comparing rejects those,
+ * so one address has exactly one accepted spelling.
+ */
+export function isCardanoBech32Address(address: string): boolean {
+  if (!/^(addr|addr_test|stake|stake_test)1/.test(address)) return false;
+  try {
+    return Address.fromBech32(address).toBech32() === address;
+  } catch {
+    return false;
   }
 }
 
@@ -49,4 +77,12 @@ export function normalizeAddressToBech32(address: string): string {
     }
   }
   return address;
+}
+
+/** Signer slots may also contain bare key hashes or empty placeholders.
+ * Only decode a full reward address (header plus 28-byte credential). */
+export function normalizeStakeAddress(address: string): string {
+  return /^[ef][01][0-9a-f]{56}$/i.test(address)
+    ? normalizeAddressToBech32(address)
+    : address;
 }

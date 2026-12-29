@@ -11,7 +11,7 @@ import {
   CheckCircle,
   Send,
 } from "lucide-react";
-import { Wallet } from "@/types/wallet";
+import { type Wallet } from "@/types/wallet";
 import { api } from "@/utils/api";
 import { useUserStore } from "@/lib/zustand/user";
 import { useSiteStore } from "@/lib/zustand/site";
@@ -22,11 +22,7 @@ import { getProvider } from "@/utils/get-provider";
 import { getTxBuilder } from "@/utils/get-tx-builder";
 import { getBalanceFromUtxos } from "@/utils/getBalance";
 import { numberWithCommas } from "@/utils/strings";
-import {
-  MultisigWallet,
-  paymentKeyHash,
-  stakeKeyHash,
-} from "@/utils/multisigSDK";
+import { buildWallet } from "@/utils/common";
 
 interface FundTransferStepProps {
   appWallet: Wallet;
@@ -64,69 +60,13 @@ export default function FundTransferStep({
   const nonAdaAssets =
     walletAssets?.filter((asset) => asset.unit !== "lovelace") || [];
 
-  // Generate new wallet address using MultisigWallet SDK
-  const generateNewWalletAddress = (walletData: any): string | null => {
-    if (
-      !walletData ||
-      !walletData.signersAddresses ||
-      walletData.signersAddresses.length === 0
-    ) {
-      return null;
-    }
-
+  function generateNewWalletAddress(walletData: Wallet): string | null {
     try {
-      // Extract key hashes from addresses and stake keys
-      const keys: Array<{ keyHash: string; role: number; name: string }> = [];
-
-      // Add payment keys (role 0)
-      walletData.signersAddresses.forEach((address: string, index: number) => {
-        const keyHash = paymentKeyHash(address);
-        keys.push({
-          keyHash,
-          role: 0, // Payment key role
-          name:
-            walletData.signersDescriptions?.[index] || `Signer ${index + 1}`,
-        });
-      });
-
-      // Add stake keys (role 2) if they exist
-      if (
-        walletData.signersStakeKeys &&
-        walletData.signersStakeKeys.length > 0
-      ) {
-        walletData.signersStakeKeys.forEach(
-          (stakeKey: string, index: number) => {
-            if (stakeKey && stakeKey.trim() !== "") {
-              const keyHash = stakeKeyHash(stakeKey);
-              keys.push({
-                keyHash,
-                role: 2, // Stake key role
-                name: `${walletData.signersDescriptions?.[index] || `Signer ${index + 1}`} Stake`,
-              });
-            }
-          },
-        );
-      }
-
-      // Create MultisigWallet instance with the new wallet data
-      const multisigWallet = new MultisigWallet(
-        walletData.name || "New Wallet",
-        keys,
-        walletData.description || "",
-        walletData.numRequiredSigners || 1,
-        network === 0 ? 0 : 1, // 0=testnet, 1=mainnet
-        walletData.stakeCredentialHash || undefined,
-        walletData.scriptType || "atLeast",
-      );
-
-      // Generate the script and get the address
-      const { address } = multisigWallet.getScript();
-      return address;
-    } catch (error) {
-      console.error("Failed to generate new wallet address:", error);
+      return buildWallet(walletData, network).address;
+    } catch {
       return null;
     }
-  };
+  }
 
   // Load new wallet information - try both Wallet and NewWallet tables
   const {
@@ -168,7 +108,8 @@ export default function FundTransferStep({
       const walletData = {
         ...newWalletDataFallback,
         address: newWalletDataFallback.signersAddresses?.[0] || "", // Use first signer address as wallet address
-        scriptCbor: "", // NewWallet doesn't have scriptCbor
+        scriptCbor: newWalletDataFallback.paymentCbor ?? "",
+        rawImportBodies: newWalletDataFallback.rawImportBodies ?? { paymentScriptMode: "sorted" },
         type: newWalletDataFallback.scriptType || "atLeast",
         verified: [],
         isArchived: false,

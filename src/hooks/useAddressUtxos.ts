@@ -6,7 +6,7 @@ import { getProvider } from "@/utils/get-provider";
 
 /**
  * Spendable UTxOs of an arbitrary address (a builder source other than the
- * multisig). Client-direct Blockfrost, like `useTxFlowData`; short stale
+ * multisig). Via the app's Koios route, like `useTxFlowData`; short stale
  * time because balances move. Disabled without an address so half-typed
  * source addresses never hit the network.
  */

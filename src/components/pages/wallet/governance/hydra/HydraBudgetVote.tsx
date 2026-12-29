@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import useMeshWallet from "@/hooks/useMeshWallet";
-import { Info, Loader, Check, X, ExternalLink } from "lucide-react";
+import { Info, Loader, Check, ExternalLink } from "lucide-react";
 
 import useAppWallet from "@/hooks/useAppWallet";
 import useMultisigWallet from "@/hooks/useMultisigWallet";
@@ -9,7 +9,7 @@ import { useUserStore } from "@/lib/zustand/user";
 import { useSiteStore } from "@/lib/zustand/site";
 import { getProvider } from "@/utils/get-provider";
 import { getDRepIds } from "@meshsdk/core-cst";
-import type { BlockfrostDrepInfo } from "@/types/governance";
+import { fetchDrepStatus } from "@/lib/governance/drep-status";
 import { api } from "@/utils/api";
 import { useToast } from "@/hooks/use-toast";
 
@@ -90,21 +90,13 @@ export default function HydraBudgetVote() {
   // registered (active) on-chain — the same source the DRep Information card
   // uses. Gating on `dRepId` alone wrongly told registered DReps to "register
   // first", since the derivation succeeds regardless of registration.
-  const { data: isDRepRegistered, isLoading: registrationLoading } = useQuery({
+  const { data: isDRepRegistered, isLoading: registrationLoading, isError: registrationFailed } = useQuery({
     queryKey: ["drep-registration", dRepId, network],
     enabled: !!dRepId,
     staleTime: 60 * 1000,
     queryFn: async (): Promise<boolean> => {
       const ids = getDRepIds(dRepId!);
-      try {
-        const info = (await getProvider(network).get(
-          `/governance/dreps/${ids.cip105}`,
-        )) as BlockfrostDrepInfo | undefined;
-        return info?.active === true;
-      } catch {
-        // 404 (or any lookup failure) → treat as not registered.
-        return false;
-      }
+      return (await fetchDrepStatus(getProvider(network), ids.cip105)).active;
     },
   });
   // DRep native script for the draft body (role-3 keys, payment-script fallback).
@@ -311,6 +303,12 @@ export default function HydraBudgetVote() {
         </CardHeader>
       </Card>
     );
+  }
+
+  if (registrationFailed) {
+    return <Card><CardHeader><CardTitle>Hydra Budget Vote</CardTitle>
+      <CardDescription>Could not verify DRep registration. Please try again.</CardDescription>
+    </CardHeader></Card>;
   }
 
   if (!isDRepRegistered) {

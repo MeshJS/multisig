@@ -77,10 +77,10 @@ describe("loadStakeAccountActive", () => {
   });
 
   it("turns a lookup failure into a STAKE_LOOKUP_FAILED tool error", async () => {
-    fetchStakeAccountStatusMock.mockRejectedValue(new Error("Blockfrost 500"));
+    fetchStakeAccountStatusMock.mockRejectedValue(new Error("Koios 500"));
     await expect(
       pipeline.loadStakeAccountActive(stakeCtx, spec([{ kind: "DelegateStake", poolId: POOL }])),
-    ).rejects.toMatchObject({ status: 502, code: "STAKE_LOOKUP_FAILED", message: expect.stringContaining("Blockfrost 500") });
+    ).rejects.toMatchObject({ status: 502, code: "STAKE_LOOKUP_FAILED", message: expect.stringContaining("Koios 500") });
   });
 });
 
@@ -109,10 +109,10 @@ describe("loadDrepRegistered", () => {
   });
 
   it("turns a lookup failure into a DREP_LOOKUP_FAILED tool error", async () => {
-    fetchDrepStatusMock.mockRejectedValue(new Error("Blockfrost 500"));
+    fetchDrepStatusMock.mockRejectedValue(new Error("Koios 500"));
     await expect(
       pipeline.loadDrepRegistered(drepCtx, { ...spec([]), votes: oneVote }),
-    ).rejects.toMatchObject({ status: 502, code: "DREP_LOOKUP_FAILED", message: expect.stringContaining("Blockfrost 500") });
+    ).rejects.toMatchObject({ status: 502, code: "DREP_LOOKUP_FAILED", message: expect.stringContaining("Koios 500") });
   });
 });
 
