@@ -96,7 +96,7 @@ export default async function handler(
       chunks.push(hashes.slice(i, i + CHUNK_SIZE));
     }
     // The transport bounds concurrent reads across all chunks and requests.
-    const chunkResults = await Promise.all(
+    const chunksPromise = Promise.all(
       chunks.map((chunk) =>
         txInfoRows<KoiosTxInfoRow>(base, chunk, {
           _certs: true,
@@ -110,6 +110,21 @@ export default async function handler(
         }),
       ),
     );
+    // The title sweep doesn't depend on tx_info, so it runs alongside it
+    // instead of after it: a cold timeline with votes costs the slower of the
+    // two Koios reads, not their sum. When no transaction turns out to carry
+    // a vote the sweep is wasted for this request, but it is shared and
+    // cached per instance (@/lib/governance/koios), so the next caller gets
+    // it for free. The catch is attached up front so a failed sweep can never
+    // become an unhandled rejection while tx_info is still loading, or when a
+    // tx_info failure means nobody awaits it. This handler reports a failed
+    // sweep only when it has votes to title (the shared cache may still log a
+    // failed refresh it answered from its previous snapshot).
+    const titlesPromise = fetchProposalTitleRows(base).then(
+      (rows) => ({ ok: true as const, rows }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    const chunkResults = await chunksPromise;
     // This endpoint only returns positive governance matches. Unindexed
     // hashes, like transactions without governance events, have no badges.
     const rows = chunkResults.flatMap((result) => result.rows);
@@ -144,7 +159,9 @@ export default async function handler(
               row.title,
             ]),
           );
-        let titleByRef = indexTitles(await fetchProposalTitleRows(base));
+        const snapshot = await titlesPromise;
+        if (!snapshot.ok) throw snapshot.error;
+        let titleByRef = indexTitles(snapshot.rows);
         // A vote on a proposal the shared snapshot doesn't know yet gets one
         // fresher sweep (see PROPOSAL_TITLES_MISS_MAX_AGE_MS).
         const unknownProposal = items.some((item) =>
