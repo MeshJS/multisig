@@ -111,13 +111,21 @@ export async function scriptValidity(base: string, t: z.infer<typeof detail>, re
   const row = rows[0];
   if (rows.length !== 1 || row?.tx_hash !== t.tx_hash || !row.cbor)
     throw new KoiosError(502, "Missing transaction validity");
+  return verifiedCborValidity(row);
+}
+
+export async function verifiedCborValidity(row: {
+  tx_hash: string;
+  cbor: string;
+  valid_contract?: boolean;
+}) {
   const [{ resolveTxHash }, { csl }] = await Promise.all([
     import("@meshsdk/core-cst"),
     import("@meshsdk/core-csl"),
   ]);
   const valid = csl.Transaction.from_hex(row.cbor).is_valid();
   if (
-    resolveTxHash(row.cbor) !== t.tx_hash ||
+    resolveTxHash(row.cbor) !== row.tx_hash ||
     (row.valid_contract != null && row.valid_contract !== valid)
   )
     throw new KoiosError(502, "Conflicting transaction validity");

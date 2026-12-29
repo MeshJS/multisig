@@ -20,6 +20,7 @@ import {
   walletAccessErrorResponse,
 } from "@/lib/server/v1AccessErrors";
 import { isKoiosNotFound } from "@/lib/koios/contracts";
+import { submissionState } from "@/lib/koios/transactions";
 
 export default async function handler(
   req: NextApiRequest,
@@ -176,9 +177,8 @@ export default async function handler(
             inputs: { txIn: { txHash: string; txIndex: number } }[];
             multisig?: { submissionError?: string | null };
           } = JSON.parse(m.txJson);
-          // A tx that was broadcast but rejected by the node has a submissionError.
-          // Its inputs are still unspent on-chain — don't block them.
-          if (txJson.multisig?.submissionError) return [];
+          // An unknown submission may still spend these inputs.
+          if (txJson.multisig?.submissionError && submissionState(m.txJson).status !== "unknown") return [];
           return txJson.inputs.map((n) => ({
             hash: n.txIn.txHash,
             index: n.txIn.txIndex,

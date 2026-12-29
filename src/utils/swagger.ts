@@ -862,7 +862,7 @@ This API uses **Bearer Token** authentication (JWT).
           tags: ["V1"],
           summary: "Get pending transactions for a wallet",
           description:
-            "Returns all pending multisig transactions awaiting signatures for the specified wallet and address.",
+            "Checks uncertain submissions against the chain and returns transactions still pending for this wallet. Do not sign again while multisig.submissionStatus is unknown.",
           parameters: [
             {
               in: "query",
@@ -921,6 +921,37 @@ This API uses **Bearer Token** authentication (JWT).
         },
       },
       "/api/v1/signTransaction": {
+        get: {
+          tags: ["V1"],
+          summary: "Check the status of a signed transaction",
+          description:
+            "Checks an uncertain submission on the wallet's network without broadcasting. Requires signer access. A submitted result can reflect either a provider acknowledgement or later on-chain confirmation. Compare txHash with the signed transaction body hash.",
+          parameters: ["walletId", "transactionId", "address"].map((name) => ({
+            in: "query", name, required: true, schema: { type: "string" },
+          })),
+          responses: {
+            200: {
+              description: "Current submission status",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      submitted: { type: "boolean" },
+                      submissionStatus: { type: "string", enum: ["pending", "unknown", "submitted", "rejected"] },
+                      txHash: { type: "string", nullable: true },
+                      expectedTxHash: { type: "string" },
+                    },
+                  },
+                },
+              },
+            },
+            400: { description: "Missing query parameter" },
+            401: { description: "Invalid authentication" },
+            403: { description: "Wallet or transaction access denied" },
+            404: { description: "Wallet or transaction not found" },
+          },
+        },
         post: {
           tags: ["V1"],
           summary: "Sign an existing transaction",
@@ -1001,7 +1032,7 @@ This API uses **Bearer Token** authentication (JWT).
             },
             502: {
               description:
-                "Witness stored but submission to the network failed",
+                "Witness stored. If submissionStatus is unknown, poll GET /api/v1/signTransaction for expectedTxHash. Do not repeat the POST.",
               content: {
                 "application/json": {
                   schema: {
@@ -1033,6 +1064,8 @@ This API uses **Bearer Token** authentication (JWT).
                       submitted: { type: "boolean" },
                       txHash: { type: "string", nullable: true },
                       submissionError: { type: "string" },
+                      submissionStatus: { type: "string", enum: ["unknown", "rejected"] },
+                      expectedTxHash: { type: "string" },
                     },
                   },
                 },

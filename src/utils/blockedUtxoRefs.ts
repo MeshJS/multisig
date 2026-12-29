@@ -1,3 +1,5 @@
+import { submissionState } from "@/lib/koios/transactions";
+
 /**
  * UTxO refs locked by pending transactions (their txJson inputs). Pure so it
  * can be unit-tested without the tRPC client that `useAvailableUtxos` pulls in.
@@ -11,7 +13,10 @@ export function deriveBlockedUtxoRefs(
   excludeTransactionId?: string,
 ): { hash: string; index: number }[] {
   return transactions
-    .filter((tx) => tx.id !== excludeTransactionId)
+    .filter((tx) => {
+      const { status } = submissionState(tx.txJson);
+      return status === "unknown" || (status !== "rejected" && tx.id !== excludeTransactionId);
+    })
     .flatMap((tx) => {
       let inputs: unknown;
       try {

@@ -70,6 +70,7 @@ export async function requestJson<T = unknown>(args: {
   retryDelayMs?: number;
   maxRetryDelayMs?: number;
   retryStatuses?: readonly number[];
+  retryNetworkErrors?: boolean;
 }): Promise<{ status: number; data: T }> {
   const {
     url,
@@ -131,6 +132,7 @@ export async function requestJson<T = unknown>(args: {
       return { status: response.status, data };
     } catch (error) {
       clearTimeout(timer);
+      if (args.retryNetworkErrors === false) throw error;
       lastError = error;
       if (attempt <= retries) {
         await sleep(getRetryDelayMs({ attempt, retryDelayMs, maxRetryDelayMs }));

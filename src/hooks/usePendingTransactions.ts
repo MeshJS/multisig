@@ -1,5 +1,7 @@
 import { api } from "@/utils/api";
+import { submissionState } from "@/lib/koios/transactions";
 import { useRouter } from "next/router";
+import { useEffect, useRef } from "react";
 
 
 type Transaction = {
@@ -78,8 +80,11 @@ export default function usePendingTransactions({
         enabled: _walletId !== undefined,
         staleTime: 30 * 1000, // 30 seconds (frequently changing)
         gcTime: 2 * 60 * 1000, // 2 minutes
-        // Only refetch if data is stale AND window is focused
+        // Keep checking uncertain submissions while this page is in focus.
         refetchInterval: (query) => {
+          if (query.state.data?.some((tx) => submissionState(tx.txJson).status === "unknown")) {
+            return 15_000;
+          }
           // Only refetch if data is stale (older than staleTime)
           const dataAge = Date.now() - (query.state.dataUpdatedAt || 0);
           if (dataAge < 30 * 1000) {
@@ -104,6 +109,18 @@ export default function usePendingTransactions({
         },
       },
     );
+
+  const utils = api.useUtils();
+  const waitingWallet = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!transactions || !_walletId) return;
+    if (transactions.some((tx) => submissionState(tx.txJson).status === "unknown")) {
+      waitingWallet.current = _walletId;
+    } else if (waitingWallet.current === _walletId) {
+      waitingWallet.current = undefined;
+      void utils.transaction.getAllTransactions.invalidate({ walletId: _walletId });
+    }
+  }, [transactions, _walletId, utils]);
 
   return { transactions, isLoading };
 }

@@ -5,7 +5,7 @@ import { authenticateBot } from "../../framework/botAuth";
 import { stringifyRedacted } from "../../framework/redact";
 import { parseMnemonic } from "../../framework/mnemonic";
 import {
-  SIGN_TRANSACTION_REQUEST_OPTIONS,
+  signAndCheckSubmission,
   selectPendingTransactionForSigning,
   type PendingTransactionForSigning,
 } from "./signingFlow";
@@ -185,26 +185,20 @@ export async function runStakeCertSigningFlow(args: {
   const stakeWitnessIncluded = !!(stakeKeyHex && stakeSignatureHex);
 
   // ── Submit to signTransaction ────────────────────────────────────────────
-  const signBody: Record<string, unknown> = {
+  const signBody = {
     walletId: selectedWallet.walletId,
     transactionId: tx.id,
     address: signerAddress,
     signature: signatureHex,
     key: keyHex,
     broadcast: shouldBroadcast,
+    ...(stakeWitnessIncluded ? { stakeKey: stakeKeyHex, stakeSignature: stakeSignatureHex } : {}),
   };
-  if (stakeWitnessIncluded) {
-    signBody.stakeKey = stakeKeyHex;
-    signBody.stakeSignature = stakeSignatureHex;
-  }
 
-  const signResponse = await requestJson<
-    { submitted?: boolean; txHash?: string; error?: string; submissionError?: string }
-  >({
+  const signResponse = await signAndCheckSubmission({
     url: `${ctx.apiBaseUrl}/api/v1/signTransaction`,
-    method: "POST",
     token: signerToken,
-    ...SIGN_TRANSACTION_REQUEST_OPTIONS,
+    txCbor: tx.txCbor,
     body: signBody,
   });
 

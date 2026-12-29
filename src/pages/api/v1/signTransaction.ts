@@ -6,6 +6,8 @@ import { createCaller } from "@/server/api/root";
 import { db } from "@/server/db";
 import { markPayoutsPaid } from "@/lib/task-payout/sync";
 import { getKoiosSubmitter } from "@/lib/server/koios/submission";
+import { LedgerRejection, SubmissionUnknown, submissionState } from "@/lib/koios/transactions";
+import { reconcileSubmissions } from "@/lib/server/koios/reconciliation";
 import { resolveServerWallet } from "@/lib/server/walletScriptAddress";
 import type { DbWalletWithLegacy } from "@/types/wallet";
 import { addressToNetwork, stakeKeyHash } from "@/utils/multisigSDK";
@@ -65,11 +67,12 @@ export default async function handler(
     return res.status(200).end();
   }
 
-  if (req.method !== "POST") {
+  const statusOnly = req.method === "GET";
+  if (!statusOnly && req.method !== "POST") {
     return res.status(405).json({ error: "Method Not Allowed" });
   }
 
-  if (!enforceBodySize(req, res, 256 * 1024)) {
+  if (!statusOnly && !enforceBodySize(req, res, 256 * 1024)) {
     return;
   }
 
@@ -117,7 +120,7 @@ export default async function handler(
     broadcast: rawBroadcast,
     stakeKey,
     stakeSignature,
-  } = (req.body ?? {}) as SignTransactionRequestBody;
+  } = (statusOnly ? req.query : req.body ?? {}) as SignTransactionRequestBody;
 
   if (typeof walletId !== "string" || walletId.trim() === "") {
     return res.status(400).json({ error: "Missing or invalid walletId" });
@@ -133,11 +136,11 @@ export default async function handler(
     return res.status(400).json({ error: "Missing or invalid address" });
   }
 
-  if (typeof signature !== "string" || signature.trim() === "") {
+  if (!statusOnly && (typeof signature !== "string" || signature.trim() === "")) {
     return res.status(400).json({ error: "Missing or invalid signature" });
   }
 
-  if (typeof key !== "string" || key.trim() === "") {
+  if (!statusOnly && (typeof key !== "string" || key.trim() === "")) {
     return res.status(400).json({ error: "Missing or invalid key" });
   }
 
@@ -192,10 +195,32 @@ export default async function handler(
         .json({ error: "Transaction does not belong to wallet" });
     }
 
+    if (statusOnly) {
+      res.setHeader("Cache-Control", "private, no-store");
+      const [current] = await reconcileSubmissions(db, [transaction], wallet.signersAddresses);
+      const row = current ?? transaction;
+      const outcome = submissionState(row.txJson);
+      return res.status(200).json({
+        submitted: row.state === 1,
+        txHash: row.txHash,
+        submissionStatus: row.state === 1 ? "submitted" : outcome.status,
+        expectedTxHash: outcome.hash,
+      });
+    }
+
     if (transaction.state === 1) {
       return res
         .status(409)
         .json({ error: "Transaction already finalized" });
+    }
+
+    const outstanding = submissionState(transaction.txJson).hash;
+    if (outstanding) {
+      return res.status(409).json({
+        error: "Submission outcome unknown. Check the transaction status before signing again.",
+        submissionStatus: "unknown",
+        expectedTxHash: outstanding,
+      });
     }
 
     const alreadySigned = transaction.signedAddresses.includes(address);
@@ -234,8 +259,8 @@ export default async function handler(
       return res.status(409).json({ error: proxyAuditError });
     }
 
-    const signatureHex = normalizeHex(signature, "signature");
-    const keyHex = normalizeHex(key, "key");
+    const signatureHex = normalizeHex(signature as string, "signature");
+    const keyHex = normalizeHex(key as string, "key");
 
     let witnessPublicKey: ReturnType<typeof createVkeyWitnessFromHex>["publicKey"];
     let witnessSignature: ReturnType<typeof createVkeyWitnessFromHex>["signature"];
@@ -414,6 +439,8 @@ export default async function handler(
     let nextState = transaction.state;
     let finalTxHash = transaction.txHash ?? undefined;
     let submissionError: string | undefined;
+    let expectedTxHash: string | undefined;
+    let rejected = false;
     let pendingReason: string | undefined;
 
     const resolveNetworkId = (): number => {
@@ -477,6 +504,8 @@ export default async function handler(
           error: err,
         });
         submissionError = err.message ?? "Failed to submit transaction";
+        if (error instanceof SubmissionUnknown) expectedTxHash = error.hash;
+        rejected = error instanceof LedgerRejection;
       }
     }
 
@@ -502,6 +531,8 @@ export default async function handler(
           txHash: (finalTxHash ?? txHashHex).toLowerCase(),
           bodyHash: txHashHex,
           submissionError: submissionError ?? null,
+          ...(expectedTxHash ? { submissionStatus: "unknown", expectedTxHash } : {}),
+          ...(rejected ? { submissionStatus: "rejected" } : {}),
         },
       };
       txJsonForUpdate = JSON.stringify(enrichedTxJson);
@@ -594,9 +625,33 @@ export default async function handler(
       console.error("Failed to enqueue threshold notifications", toError(error));
     }
 
+    if (expectedTxHash) {
+      // Save the witness before checking the chain. Never repeat the POST.
+      const [checked] = await reconcileSubmissions(db, [updatedTransaction], wallet.signersAddresses);
+      if (checked?.state === 1 && checked.txHash === expectedTxHash) {
+        return res.status(200).json({ transaction: checked, submitted: true, txHash: expectedTxHash });
+      }
+      if (checked && submissionState(checked.txJson).status === "rejected") {
+        return res.status(502).json({
+          error: "On-chain script validation failed",
+          submissionStatus: "rejected",
+          submitted: false,
+          transaction: checked,
+        });
+      }
+      return res.status(502).json({
+        error: "Transaction witness recorded. Submission is unconfirmed. Check status before retrying.",
+        transaction: updatedTransaction,
+        submitted: false,
+        submissionStatus: "unknown",
+        expectedTxHash,
+        submissionError,
+      });
+    }
     if (submissionError) {
       return res.status(502).json({
         error: "Transaction witness recorded, but submission to network failed",
+        ...(rejected ? { submissionStatus: "rejected" } : {}),
         transaction: updatedTransaction,
         submitted: false,
         txHash: finalTxHash,

@@ -2,6 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Transaction } from "@prisma/client";
 import TransactionCard from "@/components/pages/wallet/transactions/transaction-card";
+import { SubmissionUnknown } from "@/lib/koios/transactions";
 import { assessTransactionRisks } from "@/lib/tx-risk/transaction";
 import { reviewPendingTransaction } from "@/lib/tx-risk/pending-review";
 import {
@@ -321,5 +322,21 @@ test("a signer can supply a missing stake signature without a second approval", 
 test("a fully witnessed pending card does not invite a duplicate approval", () => {
   mockRequiredKeys.mockReturnValue([]);
   render("{}", [address("key")]);
+  expect(mockSignClick).toBeUndefined();
+});
+
+test("keeps the signature and hides repeat signing during an unknown broadcast", async () => {
+  const hash = "ab".repeat(32);
+  render();
+  mockSubmit.mockRejectedValueOnce(new SubmissionUnknown(hash));
+  await mockSignClick!();
+  expect(mockUpdate).toHaveBeenCalledWith(expect.objectContaining({
+    state: 0, uncertainHash: hash, signedAddresses: [address("key")],
+  }));
+  mockSignClick = undefined;
+  const html = render(JSON.stringify({
+    multisig: { submissionStatus: "unknown", expectedTxHash: hash },
+  }));
+  expect(html).toContain("Waiting for network confirmation");
   expect(mockSignClick).toBeUndefined();
 });

@@ -758,6 +758,7 @@ export function PageHomepage() {
             >
               <ul className="mt-4 list-inside list-disc space-y-1 text-sm text-muted-foreground">
                 <li><code className="rounded bg-muted px-1">GET /api/v1/walletIds?address=&lt;paymentAddress&gt;</code> — list wallets for the bot</li>
+                <li><code className="rounded bg-muted px-1">GET /api/v1/signTransaction?walletId=&lt;id&gt;&amp;transactionId=&lt;id&gt;&amp;address=&lt;paymentAddress&gt;</code> — check submission status without signing again</li>
                 <li><code className="rounded bg-muted px-1">GET /api/v1/pendingTransactions?walletId=&lt;id&gt;&amp;address=&lt;paymentAddress&gt;</code> — pending transactions</li>
                 <li><code className="rounded bg-muted px-1">GET /api/v1/freeUtxos?walletId=&lt;id&gt;&amp;address=&lt;paymentAddress&gt;</code> — free UTxOs</li>
                 <li><code className="rounded bg-muted px-1">GET /api/v1/tasks?walletId=&lt;id&gt;&amp;address=&lt;paymentAddress&gt;</code> — project task board with payout state (read-only for bots)</li>

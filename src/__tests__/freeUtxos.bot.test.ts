@@ -111,6 +111,25 @@ beforeEach(() => {
 });
 
 describe("freeUtxos bot API", () => {
+  it.each([
+    { submissionStatus: "unknown", expectedTxHash: "ab".repeat(32), submissionError: "Timeout" },
+    { submissionError: `Submission outcome unknown. Check transaction ${"ab".repeat(32)} on chain before trying again.` },
+    { submissionError: "Transaction rejected" },
+  ])("reserves ambiguous inputs but releases rejected ones (%j)", async (multisig) => {
+    (findPendingTransactionsMock as any).mockResolvedValue([{
+      txJson: JSON.stringify({ multisig, inputs: [{ txIn: { txHash: "a", txIndex: 0 } }] }),
+    }]);
+    const res = createMockResponse();
+    await handler({
+      method: "GET", headers: makeBearerAuth(),
+      query: { walletId: "wallet-1", address: BOT_TEST_ADDRESS },
+    } as unknown as NextApiRequest, res);
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(
+      multisig.submissionError === "Transaction rejected" ? [expect.anything()] : [],
+    );
+  });
+
   it("returns 403 when bot lacks wallet access", async () => {
     (getBotWalletAccessMock as any).mockResolvedValue({ allowed: false });
     const req = {

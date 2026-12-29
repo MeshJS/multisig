@@ -11,6 +11,18 @@ describe("deriveBlockedUtxoRefs", () => {
   const HASH_A = "a".repeat(64);
   const HASH_B = "b".repeat(64);
 
+  it("keeps a broadcast reserved even in an open editor until the outcome is known", () => {
+    const tx = (submissionStatus: string) => ({
+      id: "editing",
+      txJson: JSON.stringify({
+        inputs: [{ txIn: { txHash: HASH_A, txIndex: 0 } }],
+        multisig: { submissionStatus, expectedTxHash: HASH_B },
+      }),
+    });
+    expect(deriveBlockedUtxoRefs([tx("unknown")], "editing")).toEqual([{ hash: HASH_A, index: 0 }]);
+    expect(deriveBlockedUtxoRefs([tx("rejected")])).toEqual([]);
+  });
+
   it("collects input refs from every pending transaction", () => {
     const refs = deriveBlockedUtxoRefs([
       pendingTx("tx-1", [{ txHash: HASH_A, txIndex: 0 }]),
