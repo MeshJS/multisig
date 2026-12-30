@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { csl } from "@meshsdk/core-csl";
@@ -19,6 +20,9 @@ import { auditPendingTxForProxyWallet } from "@/lib/server/proxyAuthTokenAudit";
 import { reconcileSubmissions } from "@/lib/server/koios/reconciliation";
 import { submissionState, SubmissionUnknown } from "@/lib/koios/transactions";
 import { transactionHash } from "@/lib/koios/contracts";
+
+export const TRANSACTION_CHANGED_MESSAGE =
+  "This transaction changed while you were signing. Refresh it and try again.";
 
 function toHex(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString("hex");
@@ -209,6 +213,17 @@ export const transactionRouter = createTRPCRouter({
         throw new TRPCError({ code: "CONFLICT", message: "Waiting for transaction confirmation" });
       }
       let uncertainJson: string | undefined;
+      // A submission record is already on its way to the chain, so it is
+      // merged rather than written over: when the card retries one after
+      // losing a race (transactionUpdateConflict.ts), its lists are stale and
+      // must not erase a signature or rejection recorded in between. Without
+      // a race the client's lists already contain the row's.
+      const signedAddresses = input.uncertainHash
+        ? [...new Set([...tx.signedAddresses, ...input.signedAddresses])]
+        : input.signedAddresses;
+      const rejectedAddresses = input.uncertainHash
+        ? [...new Set([...tx.rejectedAddresses, ...input.rejectedAddresses])]
+        : input.rejectedAddresses;
       if (input.uncertainHash) {
         if (tx.state !== 0 || input.state !== 0 || input.txHash ||
             resolveTxHash(tx.txCbor) !== input.uncertainHash ||
@@ -220,7 +235,7 @@ export const transactionRouter = createTRPCRouter({
           ...snapshot,
           multisig: {
             ...snapshot.multisig,
-            signedAddresses: input.signedAddresses,
+            signedAddresses,
             state: 0,
             submitted: false,
             submissionStatus: "unknown",
@@ -248,20 +263,38 @@ export const transactionRouter = createTRPCRouter({
         }
       }
 
-      const updated = await ctx.db.transaction.update({
-        where: {
-          id: input.transactionId,
-          updatedAt: tx.updatedAt,
-        },
-        data: {
-          ...(uncertainJson ? { txJson: uncertainJson } : {}),
-          signedAddresses: input.signedAddresses,
-          rejectedAddresses: input.rejectedAddresses,
-          txCbor: input.txCbor,
-          state: input.state,
-          txHash: input.txHash,
-        },
-      });
+      // The client builds signedAddresses and txCbor from the row it last read,
+      // so the write only lands if nobody (another signer, a status poll that
+      // reconciled the row) changed it since. Prisma reports a lost race as
+      // P2025; without this mapping it surfaces as a 500 whose message is
+      // Prisma's query dump, and the signer cannot tell a race from a crash.
+      const updated = await ctx.db.transaction
+        .update({
+          where: {
+            id: input.transactionId,
+            updatedAt: tx.updatedAt,
+          },
+          data: {
+            ...(uncertainJson ? { txJson: uncertainJson } : {}),
+            signedAddresses,
+            rejectedAddresses,
+            txCbor: input.txCbor,
+            state: input.state,
+            txHash: input.txHash,
+          },
+        })
+        .catch((error: unknown) => {
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === "P2025"
+          ) {
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: TRANSACTION_CHANGED_MESSAGE,
+            });
+          }
+          throw error;
+        });
       if (input.state === 1 && tx.state !== 1) {
         try {
           await markPayoutsPaid(ctx.db, { transactionId: tx.id, txHash: updated.txHash });
@@ -310,8 +343,8 @@ export const transactionRouter = createTRPCRouter({
         metadata: {
           walletId: tx.walletId,
           state: input.state,
-          signersCount: input.signedAddresses.length,
-          rejectionsCount: input.rejectedAddresses.length,
+          signersCount: signedAddresses.length,
+          rejectionsCount: rejectedAddresses.length,
           txHash: input.txHash ?? null,
         },
       });
