@@ -23,6 +23,10 @@ import { useUserStore } from "@/lib/zustand/user";
 import RecipientIdentity from "./recipient-identity";
 import { useWalletsStore } from "@/lib/zustand/wallets";
 import { api } from "@/utils/api";
+import {
+  isConflictError,
+  submissionRecordAfterConflict,
+} from "@/utils/transactionUpdateConflict";
 import useAppWallet from "@/hooks/useAppWallet";
 import type { WalletProfiles } from "@/hooks/useWalletProfiles";
 import { UserProfilePopover } from "@/components/common/UserProfile";
@@ -391,9 +395,31 @@ export default function TransactionCard({
         if (appWallet?.capabilities?.originalAddress)
           void ctx.transaction.originalFunds.invalidate({ walletId });
       },
-      onError: (e) => {
+      onError: (e, input) => {
         console.error(e);
+        if (isConflictError(e)) {
+          const retry = submissionRecordAfterConflict(input);
+          if (retry) {
+            updateTransaction(retry);
+            return;
+          }
+        }
         setLoading(false);
+        // A broadcast that could not be recorded has still left this browser:
+        // most likely another signer recorded the same submission first. A
+        // red "failed" here would invite signing and broadcasting again.
+        const broadcast = Boolean(input.txHash || input.uncertainHash);
+        toast({
+          title: broadcast ? "Transaction broadcast" : "Transaction not updated",
+          description: broadcast
+            ? `Its record changed meanwhile (${e.message}). Refresh to see its status before acting again.`
+            : e.message,
+          ...(broadcast ? {} : { variant: "destructive" as const }),
+          duration: 10000,
+        });
+        // Show the row as it is now, so the signer acts on current state.
+        void ctx.transaction.getPendingTransactions.invalidate();
+        void ctx.transaction.getAllTransactions.invalidate();
       },
     });
 
