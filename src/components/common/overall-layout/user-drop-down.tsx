@@ -1,5 +1,8 @@
 import { CircleUser } from "lucide-react";
-import { clearClientWalletState } from "@/lib/auth/clearClientWalletState";
+import {
+  clearClientWalletState,
+  reloadHomeAfterLogout,
+} from "@/lib/auth/clearClientWalletState";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -12,7 +15,6 @@ import {
 import { useWallet } from "@meshsdk/react";
 import useMeshWallet from "@/hooks/useMeshWallet";
 import { useToast } from "@/hooks/use-toast";
-import { useRouter } from "next/router";
 import { useUserStore } from "@/lib/zustand/user";
 import { api } from "@/utils/api";
 
@@ -22,7 +24,6 @@ export default function UserDropDown() {
   const { disconnect } = useWallet();
   const { wallet } = useMeshWallet();
   const { toast } = useToast();
-  const router = useRouter();
   const setPastWallet = useUserStore((state) => state.setPastWallet);
   const setPastUtxosEnabled = useUserStore((state) => state.setPastUtxosEnabled);
   const userAddress = useUserStore((state) => state.userAddress);
@@ -155,10 +156,7 @@ export default function UserDropDown() {
             setPastWallet(undefined);
             setPastUtxosEnabled(false);
             clearClientWalletState();
-            router.push("/");
-            setTimeout(() => {
-              router.reload();
-            }, 1000);
+            reloadHomeAfterLogout();
           }}
         >
           Logout

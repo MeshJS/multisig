@@ -1,7 +1,9 @@
 import { LogOut } from "lucide-react";
-import { clearClientWalletState } from "@/lib/auth/clearClientWalletState";
+import {
+  clearClientWalletState,
+  reloadHomeAfterLogout,
+} from "@/lib/auth/clearClientWalletState";
 import { useWallet } from "@meshsdk/react";
-import { useRouter } from "next/router";
 import { useUserStore } from "@/lib/zustand/user";
 import useUTXOS from "@/hooks/useUTXOS";
 
@@ -13,7 +15,6 @@ interface LogoutWrapperProps {
 export default function LogoutWrapper({ mode, onAction }: LogoutWrapperProps) {
   const { connected, disconnect } = useWallet();
   const { isEnabled: isUtxosEnabled, disable: disableUtxos } = useUTXOS();
-  const router = useRouter();
   const setPastWallet = useUserStore((state) => state.setPastWallet);
   const setPastUtxosEnabled = useUserStore((state) => state.setPastUtxosEnabled);
 
@@ -42,11 +43,8 @@ export default function LogoutWrapper({ mode, onAction }: LogoutWrapperProps) {
     setPastWallet(undefined);
     setPastUtxosEnabled(false);
     clearClientWalletState();
-    router.push("/");
-    setTimeout(() => {
-      router.reload();
-    }, 1000);
     if (onAction) onAction();
+    reloadHomeAfterLogout();
   }
 
   // For now, only menu-item mode is implemented
