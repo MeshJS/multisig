@@ -254,7 +254,8 @@ test("logout and connection of a second account clear the previous profile and b
   const menu = page.getByRole("button", { name: "Toggle user menu" });
   await menu.click();
   await expect(page.getByRole("menu")).toContainText("First profile");
-  // The app reloads after logout. Reconnect a different mock provider on that reload.
+  // Logout ends in one full-page load of "/". Reconnect a different mock
+  // provider on that load.
   await page.evaluate(() =>
     sessionStorage.setItem("fixture-wallet", "otherci"),
   );
@@ -264,6 +265,9 @@ test("logout and connection of a second account clear the previous profile and b
   );
   await page.getByRole("menuitem", { name: "Logout" }).click();
   await reload;
+  // Logout used to follow a client push with a reload on a 1 s timer, and that
+  // reload could interrupt the `goto` below. Logout now loads "/" once, so
+  // waiting for that load is enough.
   await page.waitForURL((url) => url.pathname === "/");
   await page.goto("/contacts");
   await expect(page.getByText("Second book", { exact: true })).toBeVisible();
