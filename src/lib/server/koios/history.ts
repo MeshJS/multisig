@@ -7,6 +7,7 @@ import {
 } from "../../koios/contracts";
 import { koiosBase, koiosRows, txInfoRows } from "./transport";
 import { collateralOutput } from "./collateral";
+import { mapWithConcurrency } from "../../../utils/concurrency";
 
 const index = z.number().int().nonnegative().safe();
 const coins = z.string().regex(/^\d+$/);
@@ -229,6 +230,12 @@ export async function transactionData(
   } satisfies TxFlowData;
 }
 
+// tx_info hashes per request, and how many of those requests one history page
+// may have in flight. The transport allows 8 per instance, so one history
+// page leaves half for other wallet reads, as the DRep directory does.
+const DETAIL_BATCH_SIZE = 25;
+const DETAIL_CONCURRENCY = 4;
+
 const listedTransaction = z.object({
   tx_hash: transactionHash,
   block_height: index,
@@ -263,17 +270,24 @@ export async function history(
   let skip = 0;
   const first = selected[0]!.block_height,
     last = selected.at(-1)!.block_height;
-  for (const height of new Set([first, last])) {
-    if (!(
+  // Which boundary blocks to complete depends only on the listing, so both
+  // block reads start together; the splices below still run first, then last.
+  const boundaries = [...new Set([first, last])].filter(
+    (height) =>
       (offset && height === rows[0]?.block_height && height === first) ||
-      (height === last && height === rows[start + count]?.block_height)
-    ))
-      continue;
-    const block = await koiosRows<ListedTransaction>(base, {
-      endpoint: "address_txs",
-      body,
-      query: { ...query, block_height: "eq." + index.parse(height) },
-    });
+      (height === last && height === rows[start + count]?.block_height),
+  );
+  const blocks = await Promise.all(
+    boundaries.map((height) =>
+      koiosRows<ListedTransaction>(base, {
+        endpoint: "address_txs",
+        body,
+        query: { ...query, block_height: "eq." + index.parse(height) },
+      }),
+    ),
+  );
+  boundaries.forEach((height, i) => {
+    const block = blocks[i]!;
     const at = selected.findIndex((r) => r.block_height === height);
     const before = block.findIndex((r) => r.tx_hash === selected[at]?.tx_hash);
     if (before < 0) throw new KoiosError(502, "History changed while paging");
@@ -283,35 +297,46 @@ export async function history(
       selected.filter((r) => r.block_height === height).length,
       ...block,
     );
-  }
-  const transactions = [];
-  for (let i = 0; i < selected.length; i += 25) {
-    const batch = listedTransaction.array().parse(selected.slice(i, i + 25));
-    const hashes = batch.map((r) => r.tx_hash);
-    // The address listing is authoritative. Only the optional history details
-    // may degrade to empty inputs and outputs, never direct transaction reads.
-    const { rows } = await txInfoRows<{
-      tx_hash: string;
-      tx_block_index?: number;
-    }>(base, hashes, flags).catch((error: unknown) => {
-      if (!(error instanceof KoiosError)) throw error;
-      return { rows: [] };
-    });
-    const byHash = new Map(rows.map((r) => [r.tx_hash.toLowerCase(), r]));
-    for (const listed of batch) {
-      const raw = byHash.get(listed.tx_hash);
-      const parsed = tx.safeParse(raw);
-      // Keep a known index even when the UTxOs are malformed. Unknown
-      // indexes sort together in the stable hash order from address_txs.
-      const tx_index = index.safeParse(raw?.tx_block_index).data ?? -1;
-      transactions.push({
-        tx: { ...listed, tx_index },
-        utxos: parsed.success
-          ? txUtxos(parsed.data)
-          : { hash: listed.tx_hash, inputs: [], outputs: [] },
+  });
+  const batches: ListedTransaction[][] = [];
+  for (let i = 0; i < selected.length; i += DETAIL_BATCH_SIZE)
+    batches.push(
+      listedTransaction.array().parse(selected.slice(i, i + DETAIL_BATCH_SIZE)),
+    );
+  // A 100-row page is four tx_info reads. They are independent, so run them
+  // together instead of one after another; results keep listing order, which
+  // the stable sort below relies on for transactions without a known index.
+  const detailed = await mapWithConcurrency(
+    batches,
+    DETAIL_CONCURRENCY,
+    async (batch) => {
+      const hashes = batch.map((r) => r.tx_hash);
+      // The address listing is authoritative. Only the optional history details
+      // may degrade to empty inputs and outputs, never direct transaction reads.
+      const { rows } = await txInfoRows<{
+        tx_hash: string;
+        tx_block_index?: number;
+      }>(base, hashes, flags).catch((error: unknown) => {
+        if (!(error instanceof KoiosError)) throw error;
+        return { rows: [] };
       });
-    }
-  }
+      const byHash = new Map(rows.map((r) => [r.tx_hash.toLowerCase(), r]));
+      return batch.map((listed) => {
+        const raw = byHash.get(listed.tx_hash);
+        const parsed = tx.safeParse(raw);
+        // Keep a known index even when the UTxOs are malformed. Unknown
+        // indexes sort together in the stable hash order from address_txs.
+        const tx_index = index.safeParse(raw?.tx_block_index).data ?? -1;
+        return {
+          tx: { ...listed, tx_index },
+          utxos: parsed.success
+            ? txUtxos(parsed.data)
+            : { hash: listed.tx_hash, inputs: [], outputs: [] },
+        };
+      });
+    },
+  );
+  const transactions = detailed.flat();
   return transactions
     .sort(
       (a, b) =>
