@@ -182,10 +182,13 @@ it("keeps summaries for a failed detail batch and still loads later batches", as
     block_height: 32 - i,
     block_time: 26 - i,
   }));
-  mock
-    .mockResolvedValueOnce(Response.json(listed))
-    .mockResolvedValueOnce(new Response(null, { status: 403 }))
-    .mockResolvedValueOnce(Response.json([tx]));
+  // Detail batches run concurrently, so answer by content, not call order.
+  mock.mockImplementation(async (url, init) => {
+    if (String(url).includes("/address_txs?")) return Response.json(listed);
+    return String(init?.body).includes(hash)
+      ? Response.json([tx])
+      : new Response(null, { status: 403 });
+  });
   const result = await provider.fetchHistory(own);
   expect(result).toHaveLength(26);
   expect(result[0]?.utxos).toEqual({
@@ -196,6 +199,7 @@ it("keeps summaries for a failed detail batch and still loads later batches", as
   expect(result[25]?.utxos.outputs).toHaveLength(1);
   // Listing failures and direct UTxO lookups must still reject.
   mock
+    .mockReset()
     .mockResolvedValueOnce(new Response(null, { status: 403 }))
     .mockResolvedValueOnce(Response.json([]));
   await expect(provider.fetchHistory(own)).rejects.toMatchObject({
@@ -204,6 +208,83 @@ it("keeps summaries for a failed detail batch and still loads later batches", as
   await expect(provider.get(`/txs/${hash}/utxos`)).rejects.toMatchObject({
     status: 404,
   });
+});
+
+it("requests a full page's detail batches together and keeps listing order", async () => {
+  // One block, one ledger index: the sort ties on every row, so only the
+  // order batches are joined in can keep the listing order.
+  const listed = Array.from({ length: 100 }, (_, i) => ({
+    tx_hash: (i + 1).toString(16).padStart(64, "0"),
+    block_height: 200,
+    block_time: 200,
+  }));
+  // Hold every tx_info answer until all four batches have been requested: a
+  // serial loop never gets past the first one, so this would time out.
+  const held: Array<() => void> = [];
+  const allRequested = new Promise<void>((resolve) => {
+    mock.mockImplementation(async (url, init) => {
+      if (String(url).includes("/address_txs?")) return Response.json(listed);
+      const { _tx_hashes } = JSON.parse(String(init?.body)) as {
+        _tx_hashes: string[];
+      };
+      await new Promise<void>((release) => {
+        held.push(release);
+        if (held.length === 4) resolve();
+      });
+      return Response.json(
+        _tx_hashes.map((tx_hash) => ({ ...tx, tx_hash, tx_block_index: 0 })),
+      );
+    });
+  });
+  const pending = provider.fetchHistory(own, 1, 100);
+  await allRequested;
+  // Release the last batch first, so joining in completion order would fail.
+  held.reverse().forEach((release) => release());
+  const result = await pending;
+  expect(result.map((r) => r.tx.tx_hash)).toEqual(
+    listed.map((r) => r.tx_hash),
+  );
+  expect(result.every((r) => r.utxos.outputs.length === 1)).toBe(true);
+  expect(
+    mock.mock.calls.filter(([url]) => String(url).includes("/tx_info?")),
+  ).toHaveLength(4);
+});
+
+it("reads both boundary blocks of a middle page together", async () => {
+  const at = (n: number, block_height: number) => ({
+    tx_hash: n.toString(16).padStart(64, "0"),
+    block_height,
+    block_time: block_height,
+  });
+  // Page 2 of size 2, descending: the window (offset 1, count 4) shows
+  // block 9 straddling the start and block 7 straddling the end.
+  const window = [at(1, 9), at(2, 9), at(3, 7), at(4, 7)];
+  const blocks: Record<string, unknown[]> = {
+    "eq.9": [at(1, 9), at(2, 9)],
+    "eq.7": [at(3, 7), at(4, 7)],
+  };
+  let waiting = 0;
+  let release!: () => void;
+  const bothRequested = new Promise<void>((resolve) => (release = resolve));
+  mock.mockImplementation(async (url, init) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith("/tx_info")) {
+      const { _tx_hashes } = JSON.parse(String(init?.body)) as {
+        _tx_hashes: string[];
+      };
+      return Response.json(_tx_hashes.map((tx_hash) => ({ ...tx, tx_hash })));
+    }
+    const height = u.searchParams.get("block_height");
+    if (!height) return Response.json(window);
+    if (++waiting === 2) release();
+    await bothRequested;
+    return Response.json(blocks[height]);
+  });
+  const result = await provider.fetchHistory(own, 2, 2);
+  expect(result.map((r) => r.tx.tx_hash)).toEqual([
+    at(2, 9).tx_hash,
+    at(3, 7).tx_hash,
+  ]);
 });
 
 it("keeps CI balance totals exact and reports provider failures separately", async () => {
