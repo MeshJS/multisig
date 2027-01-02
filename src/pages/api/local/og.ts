@@ -3,48 +3,29 @@ import { checkRateLimit, getClientIP } from "@/lib/security/rateLimit";
 import { validateOrigin, validateUrlParameter } from "@/lib/security/validation";
 import { dappUrl } from "@/lib/security/domains";
 import { cappedFetch, CappedFetchError } from "@/lib/security/cappedFetch";
+import { readIconHref, readMetaTags, readTitle } from "@/lib/html/metaTags";
 
 const MAX_HTML_BYTES = 1024 * 1024;
 
-function extractMeta(html: string, property: string): string | null {
-  const propRegex = new RegExp(`<meta[^>]+property=["']${property}["'][^>]*content=["']([^"']+)["'][^>]*>`, "i");
-  const nameRegex = new RegExp(`<meta[^>]+name=["']${property}["'][^>]*content=["']([^"']+)["'][^>]*>`, "i");
-  const propMatch = propRegex.exec(html);
-  if (propMatch?.[1]) return propMatch[1];
-  const nameMatch = nameRegex.exec(html);
-  if (nameMatch?.[1]) return nameMatch[1];
-  return null;
-}
-
-function extractTwitterMeta(html: string, property: string): string | null {
-  const twitterRegex = new RegExp(`<meta[^>]+name=["']twitter:${property}["'][^>]*content=["']([^"']+)["'][^>]*>`, "i");
-  const match = twitterRegex.exec(html);
-  return match?.[1] ?? null;
-}
-
-function extractLink(html: string, rel: string): string | null {
-  const regex = new RegExp(`<link[^>]+rel=["'][^"']*${rel}[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>`, "i");
-  const match = regex.exec(html);
-  return match?.[1] ?? null;
-}
-
-function extractTitle(html: string): string | null {
-  const ogTitle = extractMeta(html, "og:title");
-  if (ogTitle) return ogTitle;
-  const twitterTitle = extractTwitterMeta(html, "title");
-  if (twitterTitle) return twitterTitle;
-  const titleRegex = /<title[^>]*>([^<]+)<\/title>/i;
-  const titleMatch = titleRegex.exec(html);
-  return titleMatch?.[1] ?? null;
-}
-
-function extractDescription(html: string): string | null {
-  const ogDesc = extractMeta(html, "og:description");
-  if (ogDesc) return ogDesc;
-  const twitterDesc = extractTwitterMeta(html, "description");
-  if (twitterDesc) return twitterDesc;
-  const metaDesc = extractMeta(html, "description");
-  return metaDesc;
+/**
+ * The card's fields, in the order of preference the dApp cards have always
+ * used. Every lookup goes through the linear scanner in metaTags.ts: the
+ * regexes this replaced (`<meta[^>]+property=…`, `<link[^>]+rel=…`) rescanned
+ * to the end of the page from every unterminated opening, so a hostile 1 MiB
+ * page cost tens of seconds of CPU per field on this public endpoint's event
+ * loop.
+ */
+function readCard(html: string) {
+  const meta = readMetaTags(html);
+  // A key was matched as `property=` or `name=` alike; twitter:* only as name=.
+  const either = (key: string) => meta.get(`property:${key}`) ?? meta.get(`name:${key}`);
+  return {
+    title: either("og:title") ?? meta.get("name:twitter:title") ?? readTitle(html) ?? null,
+    description:
+      either("og:description") ?? meta.get("name:twitter:description") ?? either("description") ?? null,
+    image: either("og:image") ?? meta.get("name:twitter:image") ?? null,
+    favicon: readIconHref(html) ?? null,
+  };
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -86,12 +67,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     });
     const html = body.toString("utf-8");
 
-    const ogImageRaw = extractMeta(html, "og:image") ?? extractTwitterMeta(html, "image");
-    const faviconRaw =
-      extractLink(html, "icon") ?? extractLink(html, "shortcut icon") ?? extractLink(html, "apple-touch-icon");
-
-    const title = extractTitle(html);
-    const description = extractDescription(html);
+    const { title, description, image: ogImageRaw, favicon: faviconRaw } = readCard(html);
 
     const resolvedImage = ogImageRaw ? dappUrl(ogImageRaw, base)?.href : null;
     const resolvedFavicon =
@@ -106,8 +82,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       "public, s-maxage=3600, stale-while-revalidate=7200",
     );
     return res.status(200).json({
-      title: title ?? null,
-      description: description ?? null,
+      title,
+      description,
       image: proxiedImage,
       favicon: proxiedFavicon,
     });
