@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@jest/globals";
 
-import { MAX_META_TAG_CHARS, readMetaTags, readTitle } from "@/lib/html/metaTags";
+import { MAX_META_TAG_CHARS, readIconHref, readMetaTags, readTitle } from "@/lib/html/metaTags";
 
 // readMetaTags parses <meta> tags from pages fetched off the internet on behalf
 // of anonymous callers, so it has to be cheap on hostile input as well as
@@ -86,5 +86,76 @@ describe("readTitle", () => {
 
   it("is undefined when there is no title text", () => {
     expect(readTitle("<title></title>")).toBeUndefined();
+  });
+
+  it("reads a title whose opening tag carries attributes", () => {
+    expect(readTitle(`<title data-rh="true">Framework</title>`)).toBe("Framework");
+  });
+
+  it("skips an empty title and reads the next one", () => {
+    expect(readTitle("<title></title><title>Second</title>")).toBe("Second");
+  });
+
+  it("ignores tags that only start with 'title' and unclosed titles", () => {
+    expect(readTitle("<titlebar>No</titlebar>")).toBeUndefined();
+    expect(readTitle("<title>Cut off")).toBeUndefined();
+    expect(readTitle("<title>Wrong close</head>")).toBeUndefined();
+  });
+
+  const MiB = 1024 * 1024;
+  const fill = (unit: string) => unit.repeat(Math.floor(MiB / unit.length));
+  it.each([
+    ["unclosed openings", fill("<title " + "a".repeat(50))],
+    ["openings with text but no closing tag", fill("<title>a")],
+  ])("stays linear on 1 MiB of %s", (_shape, html) => {
+    const started = Date.now();
+    readTitle(html);
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});
+
+describe("readIconHref", () => {
+  it("reads rel=icon in any attribute order and case", () => {
+    expect(readIconHref(`<LINK HREF="/a.png" REL="Icon">`)).toBe("/a.png");
+  });
+
+  it("counts 'shortcut icon' as an icon", () => {
+    expect(readIconHref(`<link rel="shortcut icon" href="/s.ico">`)).toBe("/s.ico");
+  });
+
+  it("prefers a later rel=icon over an earlier apple-touch-icon", () => {
+    expect(
+      readIconHref(`<link rel="apple-touch-icon" href="/t.png"><link rel="icon" href="/i.png">`),
+    ).toBe("/i.png");
+  });
+
+  it("falls back to apple-touch-icon", () => {
+    expect(readIconHref(`<link rel="apple-touch-icon" href="/t.png">`)).toBe("/t.png");
+  });
+
+  it("matches rel by token, so mask-icon and stylesheets are not icons", () => {
+    expect(
+      readIconHref(`<link rel="mask-icon" href="/m.svg"><link rel="stylesheet" href="/s.css">`),
+    ).toBeUndefined();
+  });
+
+  it("skips an icon link without an href", () => {
+    expect(readIconHref(`<link rel="icon"><link rel="icon" href="/b.png">`)).toBe("/b.png");
+  });
+
+  it("does not read <linkage> as a link", () => {
+    expect(readIconHref(`<linkage rel="icon" href="/x.png">`)).toBeUndefined();
+  });
+
+  const MiB = 1024 * 1024;
+  const fill = (unit: string) => unit.repeat(Math.floor(MiB / unit.length));
+  it.each([
+    ["unclosed openings", fill("<link " + "a".repeat(50))],
+    ["unclosed rel quotes", fill(`<link rel="icon `)],
+    ["many non-icon links", fill(`<link rel="preload" href="/x.js">`)],
+  ])("stays linear on 1 MiB of %s", (_shape, html) => {
+    const started = Date.now();
+    readIconHref(html);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

@@ -369,4 +369,41 @@ describe("/api/local/og", () => {
     const res = await callOg("https://fluidtokens.com/");
     expect(res.statusCode).toBe(504);
   });
+
+  it("falls back from Open Graph to Twitter and plain meta tags, in any attribute order", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(
+        `<title>Plain</title>
+         <meta content="Tw title" name="twitter:title">
+         <meta name="description" content="Plain description">
+         <meta content="/tw.png" name="twitter:image">
+         <link rel="apple-touch-icon" href="/touch.png">`,
+      ),
+    );
+    const res = await callOg("https://fluidtokens.com/");
+    expect(res.body).toEqual({
+      title: "Tw title",
+      description: "Plain description",
+      image: `/api/local/proxy?src=${encodeURIComponent("https://fluidtokens.com/tw.png")}`,
+      favicon: `/api/local/proxy?src=${encodeURIComponent("https://fluidtokens.com/touch.png")}`,
+    });
+  });
+
+  it("answers a hostile 1 MiB page quickly instead of pinning the event loop", async () => {
+    // Unterminated openings of every tag the card reads: the regexes this
+    // endpoint used to run rescanned to the end of the page from each one.
+    const unit = "<meta " + "a".repeat(20) + "<link " + "a".repeat(20) + "<title " + "a".repeat(20);
+    const page = unit.repeat(Math.floor((1024 * 1024) / unit.length));
+    fetchMock.mockResolvedValue(new Response(page, { headers: { "content-type": "text/html" } }));
+    const started = Date.now();
+    const res = await callOg("https://fluidtokens.com/");
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(res.statusCode).toBe(200);
+    expect(res.body).toMatchObject({
+      title: null,
+      description: null,
+      image: null,
+      favicon: `/api/local/proxy?src=${encodeURIComponent("https://fluidtokens.com/favicon.ico")}`,
+    });
+  });
 });
